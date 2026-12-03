@@ -312,10 +312,123 @@ export function mantecaDb() {
     }),
   };
 
+  /**
+   * A table with the queries the local accounts write: unique keys checked
+   * on create and update (a null column takes no key, as in Postgres), and
+   * newest-first or oldest-first lists by `createdAt`.
+   */
+  const table = (prefix: string, defaults: Row, uniques: string[][]) => {
+    const rows: Row[] = [];
+    const taken = (candidate: Row, self: Row | null) =>
+      uniques.find((fields) =>
+        rows.some(
+          (other) =>
+            other !== self &&
+            fields.every(
+              (field) =>
+                candidate[field] != null && other[field] === candidate[field],
+            ),
+        ),
+      );
+    return {
+      rows,
+      findFirst: jest.fn(({ where }: { where: Row }) => {
+        const row = rows.find((candidate) => matches(candidate, where));
+        return Promise.resolve(row ? { ...row } : null);
+      }),
+      findMany: jest.fn(
+        ({
+          where,
+          orderBy,
+          take,
+          skip,
+        }: {
+          where: Row;
+          orderBy: { createdAt: 'asc' | 'desc' };
+          take: number;
+          skip: number;
+        }) =>
+          Promise.resolve(
+            rows
+              .filter((row) => matches(row, where))
+              .sort((a, b) => {
+                const delta =
+                  (a.createdAt as Date).getTime() -
+                  (b.createdAt as Date).getTime();
+                return orderBy.createdAt === 'asc' ? delta : -delta;
+              })
+              .slice(skip, skip + take)
+              .map((row) => ({ ...row })),
+          ),
+      ),
+      count: jest.fn(({ where }: { where: Row }) =>
+        Promise.resolve(rows.filter((row) => matches(row, where)).length),
+      ),
+      create: jest.fn(({ data }: { data: Row }) => {
+        const now = new Date(Date.now() + ++clock);
+        const row: Row = {
+          id: `${prefix}_${++sequence}`,
+          ...defaults,
+          createdAt: now,
+          updatedAt: now,
+          ...data,
+        };
+        const fields = taken(row, null);
+        if (fields) return Promise.reject(new UniqueViolation(fields));
+        rows.push(row);
+        return Promise.resolve({ ...row });
+      }),
+      update: jest.fn(({ where, data }: { where: Row; data: Row }) => {
+        const row = rows.find((candidate) => matches(candidate, where));
+        if (!row) return Promise.reject(new Error('memory db: no such row'));
+        const next = { ...row, ...data, updatedAt: new Date() };
+        const fields = taken(next, row);
+        if (fields) return Promise.reject(new UniqueViolation(fields));
+        Object.assign(row, next);
+        return Promise.resolve({ ...row });
+      }),
+      deleteMany: jest.fn(({ where }: { where: Row }) => {
+        const before = rows.length;
+        for (let i = rows.length - 1; i >= 0; i--) {
+          if (matches(rows[i], where)) rows.splice(i, 1);
+        }
+        return Promise.resolve({ count: before - rows.length });
+      }),
+    };
+  };
+
+  const localPaymentsAccount = table(
+    'acc',
+    {
+      status: 'pending',
+      providerAccountId: null,
+      rail: null,
+      address: null,
+      alias: null,
+      qrCode: null,
+      checkedAt: null,
+    },
+    [
+      ['consumerId', 'network', 'currency'],
+      ['network', 'address'],
+    ],
+  );
+  const localPaymentsAccountTransfer = table(
+    'trf',
+    {
+      counterpartyHint: null,
+      providerCreatedAt: null,
+      providerUpdatedAt: null,
+    },
+    [['network', 'providerTransferId']],
+  );
+
   return {
     localPaymentsVerification,
     localPaymentsWebhookEvent,
     localPaymentsRamp,
     localPaymentsQrPayment,
+    localPaymentsAccount,
+    localPaymentsAccountTransfer,
   };
 }

@@ -387,3 +387,91 @@ export const QR_PAY_RATE_LIMIT = {
 
 /** The webhook event a refund of a QR payment arrives as. */
 export const MANTECA_REFUND_EVENT = 'PAYMENT_REFUND';
+
+// --- Local accounts: a bank account of the person's own, in local money -------
+
+/**
+ * The currencies a local account is opened in, one account per currency and
+ * person: a CVU in Argentina, a PIX key in Brazil, a CLABE (SPEI) in Mexico,
+ * a Bre-B key in Colombia.
+ */
+export const ACCOUNT_CURRENCIES = ['ARS', 'BRL', 'MXN', 'COP'] as const;
+export type AccountCurrency = (typeof ACCOUNT_CURRENCIES)[number];
+
+/**
+ * A local account as the partner reports it: `pending` while the bank
+ * registers it, `active` (it receives money), `failed` (the bank refused to
+ * register it; opening it again retries), `inactive` (closed).
+ */
+export const ACCOUNT_STATUSES = [
+  'pending',
+  'active',
+  'failed',
+  'inactive',
+] as const;
+export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
+
+/** The partner's account statuses, by name. */
+export const ACCOUNT_STATUS_OF: Record<string, AccountStatus> = {
+  PENDING: 'pending',
+  ACTIVE: 'active',
+  FAILED: 'failed',
+  INACTIVE: 'inactive',
+};
+
+/**
+ * Where an account may go from each status. The account event carries no
+ * timestamp, so a late `PENDING` must not undo an `ACTIVE`, nor an `ACTIVE`
+ * revive a closed account: only these moves are applied.
+ */
+export const ACCOUNT_TRANSITIONS: Record<
+  AccountStatus,
+  readonly AccountStatus[]
+> = {
+  pending: ['active', 'failed', 'inactive'],
+  active: ['inactive'],
+  failed: ['pending', 'active'],
+  inactive: [],
+};
+
+/** A transfer into (`deposit`) or out of (`withdrawal`) a local account. */
+export const ACCOUNT_TRANSFER_DIRECTIONS = ['deposit', 'withdrawal'] as const;
+export type AccountTransferDirection =
+  (typeof ACCOUNT_TRANSFER_DIRECTIONS)[number];
+
+/** The partner's transfer types, by name. */
+export const ACCOUNT_TRANSFER_DIRECTION_OF: Record<
+  string,
+  AccountTransferDirection
+> = { DEPOSIT: 'deposit', WITHDRAW: 'withdrawal', WITHDRAWAL: 'withdrawal' };
+
+/**
+ * A transfer: `pending`, `completed` (a partial return keeps it `completed`
+ * with a lower `filledAmount`), `cancelled` (rejected, or returned in full).
+ */
+export const ACCOUNT_TRANSFER_STATUSES = [
+  'pending',
+  'completed',
+  'cancelled',
+] as const;
+export type AccountTransferStatus = (typeof ACCOUNT_TRANSFER_STATUSES)[number];
+
+/** The partner's transfer statuses, by name. */
+export const ACCOUNT_TRANSFER_STATUS_OF: Record<string, AccountTransferStatus> =
+  { PENDING: 'pending', COMPLETED: 'completed', CANCELLED: 'cancelled' };
+
+/** How many characters of a counterparty's account a transfer keeps. */
+export const ACCOUNT_COUNTERPARTY_HINT_LENGTH = 4;
+
+/** Opening an account registers one at a bank: a person opens a few, ever. */
+export const ACCOUNT_OPEN_RATE_LIMIT = {
+  name: 'local-payments:accounts',
+  limit: 5,
+  windowMs: 60 * 1000,
+};
+
+/** The webhook events of local accounts: the account's status, a transfer's, a return of one. */
+export const MANTECA_ACCOUNT_EVENT = 'VIRTUAL_ACCOUNT_STATUS_UPDATE';
+export const MANTECA_ACCOUNT_TRANSFER_EVENT = 'VIRTUAL_ACCOUNT_TRANSFER_STATUS';
+export const MANTECA_ACCOUNT_REVERSAL_EVENT =
+  'VIRTUAL_ACCOUNT_TRANSFER_REVERTED';

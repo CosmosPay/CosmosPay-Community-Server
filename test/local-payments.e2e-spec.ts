@@ -129,6 +129,25 @@ describe('Local payments (e2e)', () => {
             { status: 200 },
           );
         }
+        if (
+          method === 'POST' &&
+          path === '/wallet/v1/user-actions/assign-virtual-account'
+        ) {
+          const account = body as { asset: string; externalId: string };
+          return new Response(
+            JSON.stringify({
+              id: 'va_e2e',
+              address: '0000003100098765432100',
+              alias: 'ANA.COSMOS.ARS',
+              legalId: '20123456789',
+              status: 'PENDING',
+              bank: 'BANK_TRANSFER',
+              currency: account.asset,
+              externalId: account.externalId,
+            }),
+            { status: 200 },
+          );
+        }
         if (method === 'POST' && path === '/crypto/v2/payment-locks') {
           const destination = (body as { paymentDestination: string })
             .paymentDestination;
@@ -578,5 +597,111 @@ describe('Local payments (e2e)', () => {
       id: preview.body.id,
       refundedAmount: '12',
     });
+  });
+
+  it('opens a local account, activates it and lists the money paid into it, from the webhook', async () => {
+    const scope = await asPayer(
+      request(http())
+        .post('/v1/local-payments/accounts')
+        .send({ currency: 'ARS' }),
+    ).expect(403);
+    expect(scope.body.code).toBe('insufficient_scope');
+    await asPublicKey(
+      request(http())
+        .post('/v1/local-payments/accounts')
+        .send({ currency: 'ARS' }),
+    ).expect(403);
+    await asAna(
+      request(http())
+        .post('/v1/local-payments/accounts')
+        .send({ currency: 'CLP' }),
+    ).expect(400);
+
+    const opened = await asAna(
+      request(http())
+        .post('/v1/local-payments/accounts')
+        .send({ currency: 'ars' }),
+    ).expect(201);
+    expect(opened.body).toMatchObject({
+      currency: 'ARS',
+      status: 'pending',
+      details: null,
+    });
+    expect(JSON.stringify(opened.body)).not.toContain('20123456789');
+    expect(sent.at(-1)).toMatchObject({
+      path: '/wallet/v1/user-actions/assign-virtual-account',
+      body: { asset: 'ARS', externalId: opened.body.id },
+    });
+
+    const active = delivery({
+      event: 'VIRTUAL_ACCOUNT_STATUS_UPDATE',
+      data: {
+        address: '0000003100098765432100',
+        alias: 'ANA.COSMOS.ARS',
+        legalId: '20123456789',
+        platform: 'WALLET',
+        status: 'ACTIVE',
+        externalId: opened.body.id,
+      },
+    });
+    await request(http())
+      .post('/v1/local-payments/webhooks')
+      .set('content-type', 'application/json')
+      .set('md-webhook-signature', active.signature)
+      .send(active.raw)
+      .expect(200);
+    const view = await asReader(
+      request(http()).get(`/v1/local-payments/accounts/${opened.body.id}`),
+    ).expect(200);
+    expect(view.body).toMatchObject({
+      status: 'active',
+      details: { address: '0000003100098765432100', alias: 'ANA.COSMOS.ARS' },
+    });
+
+    const deposit = delivery({
+      event: 'VIRTUAL_ACCOUNT_TRANSFER_STATUS',
+      data: {
+        id: 'dep_e2e',
+        type: 'DEPOSIT',
+        from: '0140000003000012345678',
+        fromName: 'Juan Pérez',
+        fromLegalId: '20-87654321-0',
+        to: '0000003100098765432100',
+        currency: 'ARS',
+        amount: '50000.00',
+        status: 'COMPLETED',
+        creationTime: '2026-12-03T15:10:00.000Z',
+        updatedAt: '2026-12-03T15:10:05.000Z',
+      },
+    });
+    await request(http())
+      .post('/v1/local-payments/webhooks')
+      .set('content-type', 'application/json')
+      .set('md-webhook-signature', deposit.signature)
+      .send(deposit.raw)
+      .expect(200);
+    const transfers = await asReader(
+      request(http()).get(
+        `/v1/local-payments/accounts/${opened.body.id}/transfers`,
+      ),
+    ).expect(200);
+    expect(transfers.body.total).toBe(1);
+    expect(transfers.body.data[0]).toMatchObject({
+      direction: 'deposit',
+      status: 'completed',
+      amount: '50000',
+      counterpartyHint: '5678',
+    });
+    expect(JSON.stringify(transfers.body)).not.toMatch(/Juan|20-87654321-0/);
+
+    await asAnaProduction(
+      request(http()).get(`/v1/local-payments/accounts/${opened.body.id}`),
+    ).expect(404);
+    const listed = await asReader(
+      request(http()).get('/v1/local-payments/accounts'),
+    ).expect(200);
+    expect(listed.body.data.map((a: { id: string }) => a.id)).toEqual([
+      opened.body.id,
+    ]);
   });
 });

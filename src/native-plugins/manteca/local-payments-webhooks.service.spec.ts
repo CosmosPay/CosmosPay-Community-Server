@@ -60,14 +60,20 @@ function setup() {
     applyReported: jest.fn(() => Promise.resolve(true)),
     applyRefund: jest.fn(() => Promise.resolve(true)),
   };
+  const accounts = {
+    applyReported: jest.fn(() => Promise.resolve(true)),
+    applyTransfer: jest.fn(() => Promise.resolve(true)),
+    applyReversal: jest.fn(() => Promise.resolve(true)),
+  };
   const webhooks = new LocalPaymentsWebhooks(
     config as never,
     db as never,
     verifications as never,
     ramps as never,
     qrPayments as never,
+    accounts as never,
   );
-  return { db, verifications, ramps, qrPayments, webhooks };
+  return { db, verifications, ramps, qrPayments, accounts, webhooks };
 }
 
 async function failure(promise: Promise<unknown>) {
@@ -170,14 +176,14 @@ describe('LocalPaymentsWebhooks', () => {
     const { db, verifications, ramps, webhooks } = setup();
 
     await webhooks.receive(
-      signed({ event: 'VIRTUAL_ACCOUNT_STATUS_UPDATE', data: { id: 'va_1' } }),
+      signed({ event: 'CRYPTO_WITHDRAWAL_STATUS_UPDATE', data: { id: 'w_1' } }),
     );
 
     expect(verifications.applyReported).not.toHaveBeenCalled();
     expect(ramps.applyReported).not.toHaveBeenCalled();
     expect(db.localPaymentsWebhookEvent.rows).toEqual([
       expect.objectContaining({
-        event: 'VIRTUAL_ACCOUNT_STATUS_UPDATE',
+        event: 'CRYPTO_WITHDRAWAL_STATUS_UPDATE',
         processedAt: null,
       }),
     ]);
@@ -261,5 +267,44 @@ describe('LocalPaymentsWebhooks', () => {
       signed({ event: 'USER_STATUS_UPDATE', data: { status: 'ACTIVE' } }),
     );
     expect(verifications.applyReported).not.toHaveBeenCalled();
+  });
+
+  it('hands the local accounts’ events to the accounts, each to its own rule', async () => {
+    const { accounts, webhooks } = setup();
+    const account = {
+      address: '0000003100098765432100',
+      status: 'ACTIVE',
+      externalId: 'acc_1',
+    };
+    const transfer = {
+      id: 't1',
+      type: 'DEPOSIT',
+      to: '0000003100098765432100',
+      amount: '50000.00',
+      status: 'COMPLETED',
+    };
+    const reversal = {
+      transferId: 't1',
+      reversalId: 'r1',
+      filledAmount: '0',
+      partial: false,
+    };
+
+    await webhooks.receive(
+      signed({ event: 'VIRTUAL_ACCOUNT_STATUS_UPDATE', data: account }),
+    );
+    await webhooks.receive(
+      signed({ event: 'VIRTUAL_ACCOUNT_TRANSFER_STATUS', data: transfer }),
+    );
+    accounts.applyReversal.mockResolvedValueOnce(false);
+    await expect(
+      webhooks.receive(
+        signed({ event: 'VIRTUAL_ACCOUNT_TRANSFER_REVERTED', data: reversal }),
+      ),
+    ).resolves.toEqual({ received: true });
+
+    expect(accounts.applyReported).toHaveBeenCalledWith('testnet', account);
+    expect(accounts.applyTransfer).toHaveBeenCalledWith('testnet', transfer);
+    expect(accounts.applyReversal).toHaveBeenCalledWith('testnet', reversal);
   });
 });

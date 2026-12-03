@@ -3,6 +3,7 @@ import {
   divideDecimals,
   hintOf,
   isPositive,
+  minDecimal,
   multiply,
   parseDecimal,
 } from '@/native-plugins/manteca/local-decimal';
@@ -56,5 +57,14 @@ describe('local decimals', () => {
     expect(hintOf('0000003100010000000001')).toBe('0001');
     expect(hintOf('012-345-678 901')).toBe('8901');
     expect(hintOf('ana@example.com', 4)).toBe('.com');
+  });
+
+  it('takes the smaller of two amounts, exactly, and the one that is a decimal', () => {
+    expect(minDecimal('50000.00', '49999.5')).toBe('49999.5');
+    expect(minDecimal('10', '10.000')).toBe('10');
+    expect(minDecimal('0', '12')).toBe('0');
+    expect(minDecimal(null, '12.50')).toBe('12.5');
+    expect(minDecimal('3', 'nope')).toBe('3');
+    expect(minDecimal(null, null)).toBeNull();
   });
 });

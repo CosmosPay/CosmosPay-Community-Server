@@ -254,6 +254,10 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | POST | `/v1/defindex/vaults/{vault}/deposit` | `liquidity:write`、`swaps:write` 之一 |  |
 | POST | `/v1/defindex/vaults/{vault}/withdraw` | `liquidity:write`、`swaps:write` 之一 |  |
 | POST | `/v1/defindex/submit` | `liquidity:write`、`swaps:write` 之一 |  |
+| GET | `/v1/local-payments/accounts` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/accounts` | `onramp:write` | ✓ |
+| GET | `/v1/local-payments/accounts/{id}` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/accounts/{id}/transfers` | `onramp:read` | ✓ |
 | GET | `/v1/local-payments/qr-payments` | `offramp:read` | ✓ |
 | POST | `/v1/local-payments/qr-payments/preview` | `offramp:write` | ✓ |
 | GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | ✓ |
@@ -1607,7 +1611,7 @@ CREATED | AWAITING_FUNDING --merchant cancels--> CANCELLED
 > （`src/native-plugins/manteca/`），只有当 `PLUGINS_ENABLED` 列出 `manteca` 时才会提供。
 > 它的路由、错误和发布的契约都把该提供方称为“区域支付合作方”；只有它的变量和 slug 带有其名称。
 
-区域支付合作方在整个拉丁美洲流转本地货币：本地货币与稳定币之间的出入金通道、本地二维码支付（QR 3.0、PIX、Yape、Bre-B 等）以及虚拟账户。每一项都需要先验证账户持有人，因此本版本提供的正是这一步：在合作方处登记此人，由合作方执行 KYC（其终端用户模式），合作方的 webhook 会在每项任务推进时发出通知。基于该验证，本插件提供出入金：买入（本地货币入，USDC 或 USDT 发往此人自己的地址）和卖出（稳定币入，本地货币付至此人自己的账户）。它还可以用此人的稳定币支付商户的本地二维码和支付密钥。账户将在后续版本中提供。
+区域支付合作方在整个拉丁美洲流转本地货币：本地货币与稳定币之间的出入金通道、本地二维码支付（QR 3.0、PIX、Yape、Bre-B 等）以及虚拟账户。每一项都需要先验证账户持有人，因此本版本提供的正是这一步：在合作方处登记此人，由合作方执行 KYC（其终端用户模式），合作方的 webhook 会在每项任务推进时发出通知。基于该验证，本插件提供出入金：买入（本地货币入，USDC 或 USDT 发往此人自己的地址）和卖出（稳定币入，本地货币付至此人自己的账户）。它还可以用此人的稳定币支付商户的本地二维码和支付密钥。它还会为此人开立本地货币的自有银行账户，任何人都可以向其付款。
 
 | 方法 | 路径 | Scope | 用途 |
 | ---- | ---- | ----- | ---- |
@@ -1622,12 +1626,17 @@ CREATED | AWAITING_FUNDING --merchant cancels--> CANCELLED
 | POST | `/v1/local-payments/qr-payments/{id}/pay` | `offramp:write` | 支付一个预览，只付一次 |
 | GET | `/v1/local-payments/qr-payments` | `offramp:read` | 调用方在密钥所属网络上的二维码支付，最新的在前 |
 | GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | 单笔二维码支付，进行中时会从合作方刷新 |
+| POST | `/v1/local-payments/accounts` | `onramp:write` | 以某种货币为此人开立自有银行账户，或返回其已有账户 |
+| GET | `/v1/local-payments/accounts` | `onramp:read` | 调用方在密钥所属网络上的本地账户 |
+| GET | `/v1/local-payments/accounts/{id}` | `onramp:read` | 单个本地账户，`pending` 期间会从合作方刷新 |
+| GET | `/v1/local-payments/accounts/{id}/transfers` | `onramp:read` | 进出该账户的资金，最新的在前 |
 | POST | `/v1/local-payments/webhooks` | 无（`@Public()`，已签名） | 合作方用户的状态与开户进度变化 |
 
 - **每个账户、每个网络一个人。** 生产密钥在合作方的生产环境中验证，沙箱密钥在其沙箱中验证。共享公钥会被以 `403 account_required` 拒绝：所有匿名钱包都是同一个使用方。已在另一个账户下验证过的税号或邮箱返回 `409 identity_in_use`；合作方无法验证的人返回 `400 identity_refused`，不说明原因。
 - **保留哪些数据。** 合作方的用户编号、状态、每项已发布的任务、国家和税号的最后三位（`local_payments_verification`）。税号、邮箱、个人资料和证件只发往合作方，不去任何别处：证件直接上传到合作方的一次性链接（90 秒），从不经过本服务，合作方的错误文本也从不记录或转发。
 - **出入金。** 每笔出入金都是合作方端到端执行的一个操作：在 `deposit` 等待资金（买入时为转入银行账户、别名或支付码的本地货币；卖出时为在 `network` 上转入此人自己存款地址的稳定币），下单并付款。买入会在 Stellar、Solana、Ethereum、Polygon、Base、Arbitrum、BNB Chain 或 Tron 上把 USDC 或 USDT 交付到指定的 `address`（每个网络只承载合作方为其列出的稳定币）；卖出会把 ARS、BRL、MXN、CLP、PEN 或 COP 付至此人自己的账户，只保留账户的最后四个字符。在合作方确认如何区分 Stellar 上的存款之前，卖出暂不能用 Stellar 注资。状态：`creating`、`awaiting_deposit`、`processing`、`completed`、`cancelled`，由合作方的 `SYNTHETIC_STATUS_UPDATE` 和读取推动（未结束时最多每 15 秒一次）。出入金的 id 就是该操作在合作方处的 `externalId`，因此未获响应的创建可以凭它重新找到；相同的 `Idempotency-Key` 搭配相同条件返回同一笔出入金，搭配不同条件则为 `409 idempotency_conflict`。报价仅供参考：订单执行时会重新定价。
 - **二维码支付。** 商户的二维码或支付密钥（QR 3.0、PIX、Bre-B、Yape 与 Plin、巴拉圭和玻利维亚二维码）先做预览：合作方解码并锁定价格，付款人在 `expiresAt` 之前可以看到商户名称、商户收到的金额以及以 USDC 或 USDT 计的成本。没有自带金额的二维码在发送 `amount` 之前返回 `422 amount_required`；合作方无法支付的返回 `400 payment_destination_invalid`。支付预览会在合作方处执行一次操作，且只执行一次（再次调用会按当前状态返回；锁定过期后返回 `409 payment_lock_expired`）。合作方从此人的余额中扣除稳定币；若其公司设置让支付等待存款，支付会处于 `awaiting_deposit`，并给出此人在所选网络上自己的存款地址，由钱包把稳定币发到那里，因此在那一刻之前资金都留在钱包里。目的地只保留 SHA-256（密钥可能是电话、邮箱或税号），商户税号只保留三位。`PAYMENT_REFUND` 会累加到 `refundedAmount`；全额退款显示为 `cancelled`。
+- **本地账户。** 已验证的个人可开立本地货币的自有银行账户：CVU（ARS，阿根廷）、PIX 密钥（BRL，巴西）、CLABE（MXN，墨西哥）或 Bre-B 密钥（COP，哥伦比亚）。任何人都可以从银行或支付应用向其付款。合作方为已验证的个人开立（每人每种货币一个；再次请求会返回已有的账户，`failed` 的账户会以同一 id 重新开立）。银行登记期间为 `pending`，变为 `active` 后才显示其 `details`（账号、别名，巴西还有静态 PIX 码）。此人在本 Cosmos Pay 账户之外开立的账户返回 `409 local_account_exists`。合作方的 `VIRTUAL_ACCOUNT_STATUS_UPDATE` 只会让账户状态向前推进（该事件不带时间），`VIRTUAL_ACCOUNT_TRANSFER_STATUS` 按其变动的账户记录每笔转账，`VIRTUAL_ACCOUNT_TRANSFER_REVERTED` 只会降低 `filledAmount`（降为零即 `cancelled`）。转账只保留金额、状态和对方账户的最后四个字符：不保留姓名或税号。将本地货币兑换为稳定币尚未提供：需等待合作方答复账户余额如何用于购买。
 - **中途中断的创建不会丢失。** 该行的 id 就是此人在合作方处的 `externalId`。合作方未响应某次创建时，该行会保留，下一次尝试会接管合作方可能已创建的那个人；被拒绝时则删除该行，以便调用方重试。
 - **Webhook。** `POST /v1/local-payments/webhooks` 是 `@Public()`，且不在 OpenAPI 契约中。只有当 `md-webhook-signature` 是在 `MANTECA_WEBHOOK_SECRET` 或 `MANTECA_SANDBOX_WEBHOOK_SECRET` 下、对请求体或其按键排序的序列化计算出的十六进制 HMAC-SHA256 时（合作方两种都有文档说明），投递才会被接受；能验证通过的密钥决定网络。其他一律为 `401 webhook_signature_invalid`，合作方不会重试。信封没有 id，因此每次投递在应用前按其请求体的 SHA-256 存储，重试只应用一次。较旧的报告绝不会覆盖较新的状态（合作方的 `updatedAt`），只携带部分用户信息的事件也绝不会抹掉其余部分。读取最多每 30 秒从合作方刷新一次，在无法连接合作方时返回最后已知的状态。
 - **运维步骤。** 设置 `MANTECA_SANDBOX_API_KEY` 和 `MANTECA_SANDBOX_WEBHOOK_SECRET`（以及生产环境的一对），把 `manteca` 加入 `PLUGINS_ENABLED`，并用该环境的密钥在合作方处登记 `<gateway>/v1/local-payments/webhooks`（其 `PATCH /crypto/v2/company`，`notificationInfo`）。网关需要一条专门针对 `POST /v1/local-payments/webhooks` 的免密钥路由，并原样透传请求体；它可以只允许合作方的四个 webhook 地址（`18.229.68.94`、`15.229.180.233`、`177.71.146.43`、`18.230.111.80`）。
@@ -1828,7 +1837,7 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 | `defindex` | `/v1/defindex`——Stellar 上的 DeFindex vaults |
 | `eldorado` | `/v1/onramp/p2p` 和 `/v1/offramp/p2p`：El Dorado 的 P2P 市场所列每条链上的代币，用本地货币买入和卖出；二维码收款，经由无需 key 的 `/v1/payment-links/fiat/{id}` 支付；市场的订单 webhook |
 | `koywe` | `/v1/onramp/transfer/account` 和免密钥的 `/v1/payment-links/fiat/{id}/transfers`：通过 ARS 银行转账付入卖家在银行转账合作方处自有账户的付款请求，兑换为请求的代币；合作方的 webhook。需要 `eldorado` |
-| `manteca` | `/v1/local-payments/verification` 和 `/v1/local-payments/ramps`：在区域支付合作方处进行账户持有人身份验证，在拉丁美洲用本地货币买入和卖出 USDC 与 USDT，以及 `/v1/local-payments/qr-payments`：用稳定币支付商户二维码；合作方的 webhook |
+| `manteca` | `/v1/local-payments/verification` 和 `/v1/local-payments/ramps`：在区域支付合作方处进行账户持有人身份验证，在拉丁美洲用本地货币买入和卖出 USDC 与 USDT，以及 `/v1/local-payments/qr-payments`：用稳定币支付商户二维码，以及 `/v1/local-payments/accounts`：此人本地货币的自有银行账户；合作方的 webhook |
 | `trustless-work` | `/v1/protected-payments`、无需 key 的 `/v1/protected-payment-links` 以及 `/v1/admin/protected-payments`：Stellar 上基于 Trustless Work 的受保护付款 |
 
 - **未列出即不存在。** `PLUGINS_ENABLED` 未列出的原生插件永远不会被实例化：其路由返回
@@ -1850,6 +1859,12 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 - **受保护付款同样遵守 DeFindex 的规则**：Trustless Work 构建的每个 envelope 在被记录或签名之前都会经过检查，其 submit 只转发这些记录（见*受保护付款（Trustless Work）*）。其买家路由是原生插件中唯一不需要 API key 的路由组。
 
 ## 升级 — 破坏性变更与部署说明
+
+### 本地支付：本地账户，以及两张表
+
+- **迁移 `20261203210000_local_payments_accounts`** 创建 `local_payments_account` 和 `local_payments_account_transfer`。仅新增表。
+- **新路由**（插件 `manteca`）：`POST /v1/local-payments/accounts`、`GET /v1/local-payments/accounts`、`GET /v1/local-payments/accounts/{id}` 和 `GET /v1/local-payments/accounts/{id}/transfers`，使用 `onramp:*` scope。新错误码：`local_account_exists`（409）。新预算：`local-payments:accounts`（每分钟 5 次）。
+- **请合作方将账户事件**（`VIRTUAL_ACCOUNT_STATUS_UPDATE`、`VIRTUAL_ACCOUNT_TRANSFER_STATUS`、`VIRTUAL_ACCOUNT_TRANSFER_REVERTED`）发送到已登记的 webhook，使用同一密钥。没有这些事件时，账户在读取时仍会激活，但不会列出任何转账。
 
 ### 本地支付：二维码支付，以及一张表
 

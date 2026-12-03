@@ -16986,6 +16986,528 @@ paths:
       x-cosmos-public-key: true
       x-cosmos-scopes:
         - offramp:read
+  /v1/local-payments/accounts:
+    post:
+      description: >-
+        Opens a bank account of your own in `currency`: a CVU (ARS), a PIX key
+        (BRL), a CLABE (MXN) or a Bre-B key (COP), which anyone can pay into
+        from a bank or a payment app. Needs an `active` verification. One
+        account per currency: asking again answers the one you hold (a `failed`
+        one is opened again). It starts `pending` while the bank registers it;
+        its `details` appear once it is `active`. `409 local_account_exists`
+        when you already hold one in this currency outside this account. The
+        shared public key is refused with `403 account_required`.
+
+
+        Requires the `onramp:write` scope. The shared public key may call it.
+      operationId: LocalAccountsController_open_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OpenLocalAccountDto"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocalAccountEntity"
+          headers:
+            ratelimit-limit:
+              description: Requests allowed in the current window.
+              schema:
+                type: integer
+                example: 30
+            ratelimit-remaining:
+              description: Requests left in the current window.
+              schema:
+                type: integer
+                example: 0
+            ratelimit-reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+                example: 42
+        "400":
+          description: |-
+            `validation_failed`: The body, query or headers failed validation
+
+            `provider_error`: The upstream provider refused the request
+
+            `identity_refused`: The person cannot be verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                validation_failed:
+                  summary: "validation_failed: The body, query or headers failed validation"
+                  value:
+                    statusCode: 400
+                    code: validation_failed
+                    error: Bad Request
+                    message:
+                      - amount must be a positive decimal string
+                      - destination must be a valid Stellar public key
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                provider_error:
+                  summary: "provider_error: The upstream provider refused the request"
+                  value:
+                    statusCode: 400
+                    code: provider_error
+                    error: Bad Request
+                    message: The regional payments partner refused to open this account.
+                    path: /v1/local-payments/accounts
+                    timestamp: 2026-09-01T12:00:00.000Z
+                identity_refused:
+                  summary: "identity_refused: The person cannot be verified"
+                  value:
+                    statusCode: 400
+                    code: identity_refused
+                    error: Bad Request
+                    message: This person cannot be verified for local payments.
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >-
+            `insufficient_scope`: The API key does not hold the scope this route
+            requires
+
+
+            `gateway_required`: The request did not arrive through the APISIX
+            gateway
+
+
+            `account_required`: The shared public key cannot hold a bank
+            transfer account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                insufficient_scope:
+                  summary: "insufficient_scope: The API key does not hold the scope this route
+                    requires"
+                  value:
+                    statusCode: 403
+                    code: insufficient_scope
+                    error: Forbidden
+                    message: "This API key is missing the required scope(s): swaps:write"
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                gateway_required:
+                  summary: "gateway_required: The request did not arrive through the APISIX
+                    gateway"
+                  value:
+                    statusCode: 403
+                    code: gateway_required
+                    error: Forbidden
+                    message: Request did not originate from the gateway
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                account_required:
+                  summary: "account_required: The shared public key cannot hold a bank transfer
+                    account"
+                  value:
+                    statusCode: 403
+                    code: account_required
+                    error: Forbidden
+                    message: "Local payments need a Cosmos Pay account: sign in to use your own API
+                      key."
+                    path: /v1/local-payments/accounts
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "409":
+          description: >-
+            `verification_required`: No verification has been started yet
+
+
+            `local_account_exists`: The person already holds a local account in
+            this currency elsewhere
+
+
+            `identity_in_use`: The tax id or email belongs to another account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                verification_required:
+                  summary: "verification_required: No verification has been started yet"
+                  value:
+                    statusCode: 409
+                    code: verification_required
+                    error: Conflict
+                    message: "Start a verification first: POST /v1/local-payments/verification."
+                    path: /v1/local-payments/verification/documents
+                    timestamp: 2026-09-01T12:00:00.000Z
+                local_account_exists:
+                  summary: "local_account_exists: The person already holds a local account in this
+                    currency elsewhere"
+                  value:
+                    statusCode: 409
+                    code: local_account_exists
+                    error: Conflict
+                    message: You already hold a local account in this currency, opened outside this
+                      Cosmos Pay account.
+                    path: /v1/local-payments/accounts
+                    timestamp: 2026-09-01T12:00:00.000Z
+                identity_in_use:
+                  summary: "identity_in_use: The tax id or email belongs to another account"
+                  value:
+                    statusCode: 409
+                    code: identity_in_use
+                    error: Conflict
+                    message: This tax id or email is already verified under another account. Sign in
+                      with that account.
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          description: >-
+            `local_payments_unavailable`: Local payments cannot be served right
+            now
+
+
+            `misconfigured`: A server-side configuration error: retrying will
+            not help
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                local_payments_unavailable:
+                  summary: "local_payments_unavailable: Local payments cannot be served right now"
+                  value:
+                    statusCode: 503
+                    code: local_payments_unavailable
+                    error: Service Unavailable
+                    message: "Local payments are not available right now: retry shortly."
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+                misconfigured:
+                  summary: "misconfigured: A server-side configuration error: retrying will not
+                    help"
+                  value:
+                    statusCode: 503
+                    code: misconfigured
+                    error: Service Unavailable
+                    message: Local payments are not available on this deployment.
+                    path: /v1/local-payments/accounts
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "504":
+          $ref: "#/components/responses/UpstreamTimeout"
+      summary: Open a local account
+      tags:
+        - local-payments
+      x-cosmos-public-key: true
+      x-cosmos-rate-limit:
+        - name: local-payments:accounts
+          limit: 5
+          windowMs: 60000
+      x-cosmos-scopes:
+        - onramp:write
+      x-cosmos-upstream:
+        - Regional payments partner
+    get:
+      description: >-
+        Your local accounts on the key’s network, oldest first, as last stored
+        (read one to refresh a `pending` one). The shared public key is refused
+        with `403 account_required`.
+
+
+        Requires the `onramp:read` scope. The shared public key may call it.
+      operationId: LocalAccountsController_list_v1
+      parameters:
+        - name: take
+          required: false
+          in: query
+          description: "Page size: how many items to return (1 to 100)."
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: skip
+          required: false
+          in: query
+          description: How many items to skip before this page (offset).
+          schema:
+            minimum: 0
+            default: 0
+            type: number
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocalAccountListEntity"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >-
+            `insufficient_scope`: The API key does not hold the scope this route
+            requires
+
+
+            `gateway_required`: The request did not arrive through the APISIX
+            gateway
+
+
+            `account_required`: The shared public key cannot hold a bank
+            transfer account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                insufficient_scope:
+                  summary: "insufficient_scope: The API key does not hold the scope this route
+                    requires"
+                  value:
+                    statusCode: 403
+                    code: insufficient_scope
+                    error: Forbidden
+                    message: "This API key is missing the required scope(s): swaps:write"
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                gateway_required:
+                  summary: "gateway_required: The request did not arrive through the APISIX
+                    gateway"
+                  value:
+                    statusCode: 403
+                    code: gateway_required
+                    error: Forbidden
+                    message: Request did not originate from the gateway
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                account_required:
+                  summary: "account_required: The shared public key cannot hold a bank transfer
+                    account"
+                  value:
+                    statusCode: 403
+                    code: account_required
+                    error: Forbidden
+                    message: "Local payments need a Cosmos Pay account: sign in to use your own API
+                      key."
+                    path: /v1/local-payments/accounts
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "500":
+          $ref: "#/components/responses/InternalError"
+      summary: List your local accounts
+      tags:
+        - local-payments
+      x-cosmos-public-key: true
+      x-cosmos-scopes:
+        - onramp:read
+  /v1/local-payments/accounts/{id}:
+    get:
+      description: >-
+        One of your local accounts on the key’s network, refreshed from the
+        regional payments partner while it is `pending` (at most every 15
+        seconds; the last known state while the partner cannot be reached).
+        Another account’s or network’s is a 404. The shared public key is
+        refused with `403 account_required`.
+
+
+        Requires the `onramp:read` scope. The shared public key may call it.
+      operationId: LocalAccountsController_view_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          description: Cosmos Pay id of the local account.
+          schema:
+            example: cmi9a1b2c0001l70g3h4j5k6m
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocalAccountEntity"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >-
+            `insufficient_scope`: The API key does not hold the scope this route
+            requires
+
+
+            `gateway_required`: The request did not arrive through the APISIX
+            gateway
+
+
+            `account_required`: The shared public key cannot hold a bank
+            transfer account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                insufficient_scope:
+                  summary: "insufficient_scope: The API key does not hold the scope this route
+                    requires"
+                  value:
+                    statusCode: 403
+                    code: insufficient_scope
+                    error: Forbidden
+                    message: "This API key is missing the required scope(s): swaps:write"
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                gateway_required:
+                  summary: "gateway_required: The request did not arrive through the APISIX
+                    gateway"
+                  value:
+                    statusCode: 403
+                    code: gateway_required
+                    error: Forbidden
+                    message: Request did not originate from the gateway
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                account_required:
+                  summary: "account_required: The shared public key cannot hold a bank transfer
+                    account"
+                  value:
+                    statusCode: 403
+                    code: account_required
+                    error: Forbidden
+                    message: "Local payments need a Cosmos Pay account: sign in to use your own API
+                      key."
+                    path: /v1/local-payments/accounts
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+      summary: Read one local account
+      tags:
+        - local-payments
+      x-cosmos-public-key: true
+      x-cosmos-scopes:
+        - onramp:read
+  /v1/local-payments/accounts/{id}/transfers:
+    get:
+      description: >-
+        The money paid into (and out of) one of your local accounts, newest
+        first, as the regional payments partner reported it; a return lowers
+        `filledAmount`, and a full one makes the transfer `cancelled`. Of the
+        other side, only the last four characters of its account are kept. The
+        shared public key is refused with `403 account_required`.
+
+
+        Requires the `onramp:read` scope. The shared public key may call it.
+      operationId: LocalAccountsController_transfers_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          description: Cosmos Pay id of the local account.
+          schema:
+            example: cmi9a1b2c0001l70g3h4j5k6m
+            type: string
+        - name: take
+          required: false
+          in: query
+          description: "Page size: how many items to return (1 to 100)."
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: skip
+          required: false
+          in: query
+          description: How many items to skip before this page (offset).
+          schema:
+            minimum: 0
+            default: 0
+            type: number
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocalAccountTransferListEntity"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >-
+            `insufficient_scope`: The API key does not hold the scope this route
+            requires
+
+
+            `gateway_required`: The request did not arrive through the APISIX
+            gateway
+
+
+            `account_required`: The shared public key cannot hold a bank
+            transfer account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                insufficient_scope:
+                  summary: "insufficient_scope: The API key does not hold the scope this route
+                    requires"
+                  value:
+                    statusCode: 403
+                    code: insufficient_scope
+                    error: Forbidden
+                    message: "This API key is missing the required scope(s): swaps:write"
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                gateway_required:
+                  summary: "gateway_required: The request did not arrive through the APISIX
+                    gateway"
+                  value:
+                    statusCode: 403
+                    code: gateway_required
+                    error: Forbidden
+                    message: Request did not originate from the gateway
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                account_required:
+                  summary: "account_required: The shared public key cannot hold a bank transfer
+                    account"
+                  value:
+                    statusCode: 403
+                    code: account_required
+                    error: Forbidden
+                    message: "Local payments need a Cosmos Pay account: sign in to use your own API
+                      key."
+                    path: /v1/local-payments/accounts
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+      summary: List a local account’s transfers
+      tags:
+        - local-payments
+      x-cosmos-public-key: true
+      x-cosmos-scopes:
+        - onramp:read
   /v1/protected-payments:
     post:
       description: >-
@@ -35650,6 +36172,196 @@ components:
         - total
         - take
         - skip
+    OpenLocalAccountDto:
+      type: object
+      properties:
+        currency:
+          type: string
+          example: ARS
+          enum:
+            - ARS
+            - BRL
+            - MXN
+            - COP
+          description: ARS (a CVU, Argentina), BRL (a PIX key, Brazil), MXN (a CLABE,
+            Mexico) or COP (a Bre-B key, Colombia).
+      description: The local currency to open a bank account of your own in.
+      required:
+        - currency
+    LocalAccountDetailsEntity:
+      type: object
+      properties:
+        rail:
+          type: object
+          example: BANK_TRANSFER
+          nullable: true
+          description: "The network it is reached on: `BANK_TRANSFER` (a CVU), `PIX`,
+            `BREB`, or the bank behind a CLABE."
+        address:
+          type: string
+          example: "0000003100098765432100"
+          description: The CVU, PIX key, CLABE or Bre-B key.
+        alias:
+          type: object
+          example: ANA.COSMOS.ARS
+          nullable: true
+        qrCode:
+          type: object
+          example: 00020126580014br.gov.bcb.pix0136a1b2c3d4
+          nullable: true
+          description: "Brazil: a static PIX copy-and-paste code with no amount, to show
+            as a QR."
+      description: "What you share to be paid into a local account: its account number
+        or key, its alias and, in Brazil, its PIX code."
+      required:
+        - address
+    LocalAccountEntity:
+      type: object
+      properties:
+        id:
+          type: string
+          example: cmi9a1b2c0001l70g3h4j5k6m
+        currency:
+          type: string
+          example: ARS
+          enum:
+            - ARS
+            - BRL
+            - MXN
+            - COP
+        status:
+          type: string
+          example: active
+          enum:
+            - pending
+            - active
+            - failed
+            - inactive
+          description: "`pending` while the bank registers it, `active` (it receives
+            money), `failed` (open it again to retry) or `inactive` (closed)."
+        details:
+          nullable: true
+          description: Null until the account is `active`.
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/LocalAccountDetailsEntity"
+        createdAt:
+          type: string
+          example: 2026-12-03T15:00:00.000Z
+        updatedAt:
+          type: string
+          example: 2026-12-03T15:00:05.000Z
+      description: A bank account of your own in local money, opened through the
+        regional payments partner.
+      required:
+        - id
+        - currency
+        - status
+        - createdAt
+        - updatedAt
+    LocalAccountListEntity:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/LocalAccountEntity"
+        total:
+          type: number
+          example: 1
+        take:
+          type: number
+          example: 20
+        skip:
+          type: number
+          example: 0
+      description: A page of your local accounts.
+      required:
+        - data
+        - total
+        - take
+        - skip
+    LocalAccountTransferEntity:
+      type: object
+      properties:
+        id:
+          type: string
+          example: cmi9a1b2c0002l70g3h4j5k6n
+        direction:
+          type: string
+          example: deposit
+          enum:
+            - deposit
+            - withdrawal
+        status:
+          type: string
+          example: completed
+          enum:
+            - pending
+            - completed
+            - cancelled
+          description: "`pending`, `completed` (a partial return keeps it `completed` with
+            a lower `filledAmount`) or `cancelled` (rejected, or returned in
+            full)."
+        currency:
+          type: string
+          example: ARS
+          enum:
+            - ARS
+            - BRL
+            - MXN
+            - COP
+        amount:
+          type: string
+          example: "50000"
+        filledAmount:
+          type: string
+          example: "50000"
+          description: What is still delivered after returns.
+        counterpartyHint:
+          type: object
+          example: "5678"
+          nullable: true
+          description: The last four characters of the other side’s account.
+        createdAt:
+          type: string
+          example: 2026-12-03T15:10:00.000Z
+        updatedAt:
+          type: string
+          example: 2026-12-03T15:10:05.000Z
+      description: Money into or out of a local account. Of the other side, only the
+        last four characters of its account are kept.
+      required:
+        - id
+        - direction
+        - status
+        - currency
+        - amount
+        - filledAmount
+        - createdAt
+        - updatedAt
+    LocalAccountTransferListEntity:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/LocalAccountTransferEntity"
+        total:
+          type: number
+          example: 1
+        take:
+          type: number
+          example: 20
+        skip:
+          type: number
+          example: 0
+      description: A page of a local account’s transfers.
+      required:
+        - data
+        - total
+        - take
+        - skip
     CreateProtectedPaymentDto:
       type: object
       properties:
@@ -38235,6 +38947,7 @@ components:
             - amount_required
             - payment_destination_invalid
             - payment_lock_expired
+            - local_account_exists
             - session_expired
             - p2p_unavailable
             - invalid_email

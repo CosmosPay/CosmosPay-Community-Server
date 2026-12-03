@@ -238,6 +238,42 @@ export class MantecaClient {
     return this.call(network, 'POST', '/crypto/v2/synthetics/qr-payment', body);
   }
 
+  /**
+   * Opens a local bank account in `asset` (`ARS`, `BRL`, `MXN`, `COP`) for an
+   * active person; `externalId` is this service's id for it, which finds it
+   * again. One per person and currency (`409 BANK_ACCOUNT_EXISTS`).
+   */
+  assignAccount(
+    network: StellarNetwork,
+    body: { userAnyId: string; asset: string; externalId: string },
+  ): Promise<MantecaRecord> {
+    return this.call(
+      network,
+      'POST',
+      '/wallet/v1/user-actions/assign-virtual-account',
+      body,
+    );
+  }
+
+  /** A local account by its address, alias or our `externalId`, or null when there is none. */
+  async account(
+    network: StellarNetwork,
+    accountAnyId: string,
+  ): Promise<MantecaRecord | null> {
+    try {
+      return await this.call<MantecaRecord>(
+        network,
+        'GET',
+        `/wallet/v1/accounts/${encodeURIComponent(accountAnyId)}`,
+      );
+    } catch (error) {
+      if (error instanceof UpstreamStatusError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
   private environment(network: StellarNetwork): MantecaEnvironmentConfig {
     return this.config.get('manteca', { infer: true }).environments[network];
   }

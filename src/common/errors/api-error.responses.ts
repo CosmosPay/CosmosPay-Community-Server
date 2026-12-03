@@ -687,6 +687,14 @@ export const API_ERROR_CASES: Readonly<Record<ApiErrorCode, ApiErrorCase>> = {
     message: 'This preview has expired: preview the QR again to pay it.',
     path: '/v1/local-payments/qr-payments/cmi9a1b2c0001l70g3h4j5k6m/pay',
   },
+  [ApiErrorCode.LocalAccountExists]: {
+    statuses: [409],
+    summary:
+      'The person already holds a local account in this currency elsewhere',
+    message:
+      'You already hold a local account in this currency, opened outside this Cosmos Pay account.',
+    path: '/v1/local-payments/accounts',
+  },
   [ApiErrorCode.LocalPaymentsUnavailable]: {
     statuses: [503],
     summary: 'Local payments cannot be served right now',
