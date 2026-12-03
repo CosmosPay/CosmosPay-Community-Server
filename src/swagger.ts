@@ -210,6 +210,8 @@ const TAG_DESCRIPTIONS: Record<string, string> = {
     'A purchase paid to your wallet, offered to the buyer in every way you can be paid, reported with one webhook.',
   'checkout-pages':
     'A checkout session as its buyer sees it, read without an API key (for the hosted checkout page).',
+  'checkout-local-wallet':
+    'Your own local wallet account, connected so your checkout sessions priced in local money can also be paid from a local wallet into it.',
   'payment-links':
     'A payment link as its payer sees it, read without an API key (for hosted checkout pages).',
   swaps: 'Path payments between assets: quote, build, submit.',

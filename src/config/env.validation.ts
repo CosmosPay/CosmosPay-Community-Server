@@ -798,6 +798,39 @@ class EnvironmentVariables {
   @MinLength(32)
   MANTECA_SANDBOX_WEBHOOK_SECRET?: string;
 
+  // --- Local wallet checkout (native plugin `mercadopago`) ---
+  // The types only. That the set is complete (and the key not reused) is
+  // checked when the plugin boots (`assertMercadoPagoConfig`).
+  @ValidateIf(isSet)
+  @IsUrl(URL_OPTIONS)
+  MERCADOPAGO_API_URL?: string;
+
+  @ValidateIf(isSet)
+  @IsUrl(URL_OPTIONS)
+  MERCADOPAGO_AUTH_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  MERCADOPAGO_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  MERCADOPAGO_CLIENT_SECRET?: string;
+
+  @ValidateIf(isSet)
+  @IsUrl(URL_OPTIONS)
+  MERCADOPAGO_PUBLIC_BASE_URL?: string;
+
+  /** Seals the merchants' tokens at rest: long and random, and nobody else's secret. */
+  @ValidateIf(isSet)
+  @IsString()
+  @MinLength(32)
+  MERCADOPAGO_TOKEN_ENCRYPTION_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  MERCADOPAGO_WEBHOOK_SECRET?: string;
+
   /** Let Cosmos Pay's own merchant (KOYWE_MERCHANT_ID) take the requests of sellers without an account. */
   @ValidateIf(isSet)
   @IsBooleanString()

@@ -36,6 +36,8 @@ model Consumer {
   zkPayments       ZkPayment[]
   usdt0Transfers   Usdt0Transfer[]
   checkoutSessions CheckoutSession[]
+  mercadoPagoConnections MercadoPagoConnection[]
+  mercadoPagoOAuthStates MercadoPagoOAuthState[]
 
   // DeFindex vault transactions built for this consumer (native plugin `defindex`).
   defindexTransactions DefindexTransaction[]
@@ -3314,12 +3316,19 @@ model CheckoutSession {
   successUrl  String?
   cancelUrl   String?
 
+  // The price in local money, for the methods that charge it (a local wallet
+  // account): both or neither. The merchant's own figure, never converted here.
+  localAmount   String?
+  localCurrency String?
+
   idempotencyKey String?
   requestHash    String
 
-  paymentIntentId String?   @unique
-  completedMethod String?
-  completedAt     DateTime?
+  paymentIntentId    String?   @unique
+  completedMethod    String?
+  // The method's own id of the payment that completed it (null for `crypto`: the intent says it).
+  completedReference String?
+  completedAt        DateTime?
   // When the terminal webhook (COMPLETED or EXPIRED) of the current status was handed to the emitter.
   notifiedAt      DateTime?
   expiresAt       DateTime
@@ -3329,6 +3338,105 @@ model CheckoutSession {
 
   @@unique([consumerId, network, idempotencyKey])
   @@index([consumerId, network, createdAt])
+  methods     CheckoutSessionMethod[]
+  mercadoPago MercadoPagoCheckout?
+
   @@index([status, expiresAt])
   @@map("checkout_session")
+}
+
+/// A way to pay a checkout session that a native plugin serves (every method
+/// but `crypto`, which is the session's payment intent): where the buyer pays it.
+model CheckoutSessionMethod {
+  id        String          @id @default(cuid())
+  sessionId String
+  session   CheckoutSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  method    String
+  url       String
+  createdAt DateTime        @default(now())
+
+  @@unique([sessionId, method])
+  @@map("checkout_session_method")
+}
+
+/// A merchant's own account at the local wallet partner (native plugin
+/// `mercadopago`), connected by OAuth: one per consumer and network. Its tokens
+/// are kept sealed (AES-256-GCM, `MERCADOPAGO_TOKEN_ENCRYPTION_KEY`).
+model MercadoPagoConnection {
+  id         String   @id @default(cuid())
+  consumerId String
+  consumer   Consumer @relation(fields: [consumerId], references: [id], onDelete: Cascade)
+  network    String
+
+  // The partner's id of the account (its `user_id`), its site and that site's currency.
+  accountId String
+  siteId    String
+  currency  String
+  liveMode  Boolean
+
+  accessTokenSealed  String
+  refreshTokenSealed String
+  // When the access token stops working; refreshed well before.
+  expiresAt   DateTime
+  refreshedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  checkouts MercadoPagoCheckout[]
+
+  @@unique([consumerId, network])
+  @@index([expiresAt])
+  @@map("mercadopago_connection")
+}
+
+/// One OAuth authorization in flight: its `state` is this row's id, used once.
+model MercadoPagoOAuthState {
+  id                 String    @id
+  consumerId         String
+  consumer           Consumer  @relation(fields: [consumerId], references: [id], onDelete: Cascade)
+  network            String
+  returnUrl          String
+  codeVerifierSealed String
+  expiresAt          DateTime
+  usedAt             DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([expiresAt])
+  @@map("mercadopago_oauth_state")
+}
+
+/// The local wallet method of one checkout session: the partner's checkout
+/// (a preference) that charges it, and what was charged.
+model MercadoPagoCheckout {
+  id           String                 @id @default(cuid())
+  sessionId    String                 @unique
+  session      CheckoutSession        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  connectionId String?
+  connection   MercadoPagoConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  // The account paid, kept beyond a disconnect: a payment is checked against it.
+  accountId    String
+  network      String
+
+  preferenceId String
+  // The partner's page where the buyer pays it.
+  checkoutUrl  String
+  amount       String
+  currency     String
+  // The platform's commission, taken by the partner from the payment (`marketplace_fee`).
+  feeAmount    String
+
+  // `open`, `paid` (it completed the session), `duplicate` (paid after another
+  // method completed it: refund it) or `withdrawn` (expired at the partner).
+  status        String    @default("open")
+  paymentId     String?
+  paidAt        DateTime?
+  lastCheckedAt DateTime?
+  expiresAt     DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, lastCheckedAt])
+  @@map("mercadopago_checkout")
 }

@@ -125,6 +125,8 @@ src/
                                   instructions, partner का signed webhook, token में conversion, sweep
     manteca/                      Latin America में local payments: regional payments partner के यहाँ account holder
                                   की identity verification, partner का signed webhook
+    mercadopago/                  local wallet account से चुकाई गई checkout sessions: merchant का account (OAuth),
+                                  हर session पर partner का checkout, notifications, poller, token refresh
     trustless-work/               protected payments on Trustless Work (Stellar): client, envelope checks,
                                   sync / expiry / deadline jobs, the keyless buyer routes, admin/
   health/                         liveness/readiness probes (@Public)
@@ -167,6 +169,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | Payment intents   | `/v1/payment-intents`    | Stellar (SEP-7), Solana (Solana Pay) और Monad (EIP-681) पर `pay` intents, SEP-7 `tx`, validation, on-chain observer |
 | Payment links     | `/v1/payment-links`      | एक payment intent, जैसा payer उसे देखता है, hosted checkout pages के लिए, और स्थानीय मुद्रा में एक P2P charge (`/fiat/{id}`) — बिना API key (`@Public`) |
 | Checkout sessions | `/v1/checkout/sessions` | एक purchase, हर उस तरीके से जिससे आपको भुगतान हो सकता है, एक webhook; buyer का page `/v1/payment-links/checkout-sessions/{id}` पढ़ता है (`@Public`) |
+| Local wallet account | `/v1/checkout/local-wallet` | अपना local wallet account जोड़ें (OAuth) ताकि local money में priced sessions `local_wallet` भी offer करें (native plugin `mercadopago`) |
 | Swaps             | `/v1/swaps`              | Path-payment quote, unsigned XDR बनाना, signed XDR submit करना · Solana: Jupiter, Monad: Kuru Flow |
 | क्रॉस-चेन swaps | `/v1/cross-chain-swaps` | NEAR Intents के ज़रिए 35 networks के बीच (Stellar, Solana, Monad, EVM chains, Bitcoin और UTXO coins, ...): quote, deposit address, status |
 | USDT0             | `/v1/usdt0`              | LayerZero के ज़रिए Stellar से 21 EVM networks तक USDT0 (Ethereum पर native USDT), सिर्फ़ mainnet: quote, build, submit, status |
@@ -241,6 +244,9 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | GET | `/v1/assets` | — | ✓ |
 | GET | `/v1/balances` | `payments:read` |  |
 | POST | `/v1/blindpay/webhooks` | कोई नहीं — `@Public()`, Svix signature |  |
+| GET | `/v1/checkout/local-wallet` | `payments:read` |  |
+| DELETE | `/v1/checkout/local-wallet` | `payments:write` |  |
+| POST | `/v1/checkout/local-wallet/connect` | `payments:write` |  |
 | GET | `/v1/checkout/sessions` | `payments:read` |  |
 | POST | `/v1/checkout/sessions` | `payments:write` |  |
 | GET | `/v1/checkout/sessions/{id}` | `payments:read` |  |
@@ -368,6 +374,8 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | GET | `/v1/payment-links/{id}/deposits/{depositId}` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
 | POST | `/v1/payment-links/{id}/payer` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
 | GET | `/v1/payment-links/checkout-sessions/{id}` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
+| POST | `/v1/payment-links/checkout-sessions/{id}/local-wallet/notifications` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
+| GET | `/v1/payment-links/local-wallet/callback` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
 | GET | `/v1/payment-links/fiat/{id}` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
 | POST | `/v1/payment-links/fiat/{id}/sessions` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
 | POST | `/v1/payment-links/fiat/{id}/direct/login` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
@@ -1089,7 +1097,7 @@ Cross-chain route का कोई test network नहीं है, इसल�
 
 `POST /v1/checkout/sessions` एक hosted checkout है: merchant बताता है कि उसे क्या मिलेगा (`chain` पर किसी asset की `amount`, उसके अपने `destination` पर), buyer बाद में कहाँ जाए (`successUrl`, `cancelUrl`) और उसका अपना `reference`, फिर buyer को `url` पर भेजता है। Buyer जैसे भी भुगतान करे, session `completed` (`CHECKOUT_SESSION_COMPLETED`) या `expired` (`CHECKOUT_SESSION_EXPIRED`) पर खत्म होता है, हर एक का एक durable webhook।
 
-- **Methods.** यह release `crypto` देती है: session का payment intent, उसके network पर किसी भी wallet से या किसी दूसरे network से deposit address के ज़रिए भुगतान किया गया। Fiat methods बाद की releases में आते हैं और merchant की तरफ़ बिना बदलाव के `methods` में दिखते हैं।
+- **Methods.** `crypto` session का payment intent है, जो उसके network के किसी भी wallet से या किसी दूसरे network से deposit address के ज़रिए चुकाया जाता है। हर दूसरा method किसी native plugin का है और तभी offer होता है जब वह session charge कर सके: `local_wallet` (देखें *Local wallet checkout*) तब, जब session में merchant के connected account की currency में local price (`localAmount`, `localCurrency`) हो। जो भी method session complete करे, बाकी withdraw हो जाते हैं (intent cancel, plugin का checkout बंद), और `completedMethod` व `completedReference` बताते हैं कि किस payment ने यह किया।
 - **हर session का एक intent.** Intent merchant की key से, session की id से निकले memo के तहत बनता है, जो intent की idempotency key है, इसलिए retry कभी दूसरा intent नहीं बनाता। Session कभी उससे ज़्यादा नहीं चलता: `expiresAt` intent की deadline है, जब तक `expiresInMinutes` कम न माँगे।
 - **Completion.** Intent के `PAYMENT_INTENT_SUCCEEDED` पर, हर read पर, और observer के schedule (`OBSERVER_ENABLED`) पर चलने वाले sweep पर, जो `expiresAt` पार कर चुके sessions को expire भी करता है। उसके बाद आया भुगतान एक `expired` session को complete करता है: पैसा merchant तक पहुँच गया। `POST /v1/checkout/sessions/{id}/expire` पहले intent cancel करता है, ताकि cancel हुए order का भुगतान न हो सके।
 - **Page.** `GET /v1/payment-links/checkout-sessions/{id}` buyer का view है, keyless `/v1/payment-links/` route के तहत बिना key पढ़ा जाता है: session का uuid ही capability है, और इसमें न `reference`, न wallet, न account होता है।
@@ -2450,6 +2458,27 @@ Regional payments partner पूरे Latin America में local money च�
 - **Webhook.** `POST /v1/local-payments/webhooks` `@Public()` है और OpenAPI contract से बाहर है। Delivery तभी accept होती है जब `md-webhook-signature`, `MANTECA_WEBHOOK_SECRET` या `MANTECA_SANDBOX_WEBHOOK_SECRET` के तहत, body या उसके key-sorted serialization का hex HMAC-SHA256 हो (partner दोनों document करता है); जो secret verify करे वही network तय करता है। बाकी सब `401 webhook_signature_invalid` है, जिसे partner retry नहीं करता। Envelope में id नहीं होता, इसलिए हर delivery apply होने से पहले अपनी body के SHA-256 से store होती है, और retry एक बार ही apply होता है। पुरानी report कभी नई state को overwrite नहीं करती (partner का `updatedAt`), और user का सिर्फ़ हिस्सा लाने वाला event बाकी कभी नहीं मिटाता। Reads partner से ज़्यादा से ज़्यादा हर 30 seconds में refresh होते हैं और partner न मिलने पर आखिरी ज्ञात state serve करते हैं।
 - **Operator steps.** `MANTECA_SANDBOX_API_KEY` और `MANTECA_SANDBOX_WEBHOOK_SECRET` (और production जोड़ी) set करें, `manteca` को `PLUGINS_ENABLED` में जोड़ें, और `<gateway>/v1/local-payments/webhooks` को उस environment के secret के साथ partner के यहाँ register करें (उसका `PATCH /crypto/v2/company`, `notificationInfo`)। Gateway को ठीक `POST /v1/local-payments/webhooks` के लिए एक keyless route चाहिए जो body बिना बदले आगे भेजे; वह सिर्फ़ partner के चार webhook addresses (`18.229.68.94`, `15.229.180.233`, `177.71.146.43`, `18.230.111.80`) को आने दे सकता है।
 
+## Local wallet checkout
+
+> **एक native plugin.** इस section में सब कुछ `mercadopago` plugin है
+> (`src/native-plugins/mercadopago/`), जो तभी serve होता है जब `PLUGINS_ENABLED` में `mercadopago` हो।
+> इसके routes, इसकी errors और published contract provider को "local wallet partner" और method को
+> `local_wallet` कहते हैं; सिर्फ़ इसके variables, इसकी tables और इसका slug इसका नाम रखते हैं।
+
+Local money में priced checkout session (`localAmount`, `localCurrency`) buyer के local wallet account से भी चुकाई जा सकती है, सीधे उसी partner पर merchant के अपने account में। पैसा कभी Cosmos Pay से होकर नहीं जाता: platform का commission partner अपनी marketplace fee के रूप में काट लेता है।
+
+| Method | Path | Scope | Purpose |
+| ------ | ---- | ----- | ------- |
+| POST | `/v1/checkout/local-wallet/connect` | `payments:write` | Merchant के account के लिए partner का authorization page (दस मिनट) |
+| GET | `/v1/checkout/local-wallet` | `payments:read` | Key के network पर कोई account connected है या नहीं, और उसकी currency |
+| DELETE | `/v1/checkout/local-wallet` | `payments:write` | उसे disconnect करें: पहले उसके open checkouts बंद होते हैं |
+
+- **Connect करना.** इस deployment की application के साथ PKCE (S256) वाला OAuth। `state` एक random row है जो consumer, network और merchant के https `returnUrl` से बंधी है, दस मिनट valid और एक बार use होती है; verifier sealed रखा जाता है। Partner merchant को keyless `GET /v1/payment-links/local-wallet/callback` पर भेजता है, जो code exchange करता है, दोनों tokens `MERCADOPAGO_TOKEN_ENCRYPTION_KEY` के तहत sealed रखता है और `local_wallet=connected` या `local_wallet=error&reason=…` के साथ `returnUrl` पर redirect करता है। Test network सिर्फ़ partner के test accounts जोड़ता है (`test_token`), mainnet सिर्फ़ live accounts। Tokens 180 दिन चलते हैं और 30 दिन पहले refresh होते हैं (observer के switch पर एक job, lock `881_028`)।
+- **Offer करना.** नई session पर (और उस replay पर जिसमें यह न हो) plugin merchant के token से partner का checkout बनाता है: local price पर एक item, organization के plan rate पर commission (नीचे round), session की id `external_reference` के रूप में, सिर्फ़ approved या rejected, session के `expiresAt` तक payable। Local price न हो, उस network पर account न हो या दूसरी currency हो तो `local_wallet` नहीं; partner पर failure log होता है और session `crypto` के साथ चलती रहती है।
+- **Complete करना.** सिर्फ़ partner के अपने record पर, merchant के token से पढ़कर: इस session के लिए approved payment, merchant के account में, उसकी currency में, ठीक उसके local price के लिए, network के mode में। Partner के notifications (`POST /v1/payment-links/checkout-sessions/{id}/local-wallet/notifications`, keyless) सिर्फ़ वह read trigger करते हैं; जिसका `x-signature` `MERCADOPAGO_WEBHOOK_SECRET` के तहत verify न हो वह `401` है, और एक checkout के reads में 15 seconds का अंतर रहता है, चाहे कोई भी पूछे। एक poller (lock `881_027`, हर 30 seconds) open checkouts को उनकी deadline के एक घंटे बाद तक पढ़ता है। Session `completedMethod: local_wallet` और partner की payment id को `completedReference` के रूप में लेकर complete होती है, और उसका payment intent cancel होता है।
+- **Duplicates.** किसी दूसरे method के session complete करने के बाद आया payment `duplicate` के रूप में रखा और log किया जाता है: उसे merchant के account से refund करें। दूसरा method जीतते ही partner पर checkout बंद हो जाता है, इसलिए इसके लिए पहले से चल रहा payment चाहिए।
+- **Operator steps.** Partner पर एक marketplace application बनाएँ, उसका redirect URL `<MERCADOPAGO_PUBLIC_BASE_URL>/v1/payment-links/local-wallet/callback` रखें, PKCE चालू करें, *Environment variables* के variables set करें और `PLUGINS_ENABLED` में `mercadopago` जोड़ें। दोनों keyless routes `/v1/payment-links/` के नीचे हैं, जिसका keyless gateway route पहले से है। `MERCADOPAGO_TOKEN_ENCRYPTION_KEY` बदलने से सारे connections खो जाते हैं।
+
 ## Plugins — एक slug के तहत extensions
 
 दूसरी टीमें अपनी technology को इस service में एक **plugin** के रूप में जोड़ती हैं:
@@ -2702,6 +2731,13 @@ seal होती हैं और कभी लौटाई नहीं जा
   plugins का अकेला route group हैं जो कोई API key नहीं लेता।
 
 ## अपग्रेड — breaking changes और deploy नोट्स
+
+### Checkout sessions: एक local price, plugins के methods और local wallet plugin
+
+- **Migration `20261204120000_checkout_local_wallet`** `checkout_session` में `localAmount`, `localCurrency` और `completedReference` जोड़ता है, `checkout_session_method` बनाता है, और `mercadopago` plugin की tables `mercadopago_connection`, `mercadopago_oauth_state` और `mercadopago_checkout` भी।
+- **Response shape (additive):** sessions और उनके webhooks में `localAmount`, `localCurrency` और `completedReference` आते हैं, और `methods[].method` व `completedMethod` अब `local_wallet` हो सकते हैं। जो client `method` पर branch करता है उसे अनजानी values ignore करनी चाहिए।
+- **नए routes:** `POST /v1/checkout/local-wallet/connect`, `GET` और `DELETE /v1/checkout/local-wallet` (`payments:*`); keyless `GET /v1/payment-links/local-wallet/callback` और `POST /v1/payment-links/checkout-sessions/{id}/local-wallet/notifications`, पहले से मौजूद keyless `/v1/payment-links/*` route के नीचे।
+- **कुछ करना नहीं** जब तक आप यह method serve न करें; तब *Local wallet checkout* के operator steps follow करें।
 
 ### Checkout sessions: एक नया module, एक table और दो webhook events
 
@@ -3957,6 +3993,11 @@ type दोबारा बनाए बिना enum value drop नहीं �
 | `MANTECA_WEBHOOK_SECRET` | API key के साथ | — | Partner के webhooks के लिए उसके यहाँ registered secret (32 characters या ज़्यादा)। Sandbox वाले से अलग होना चाहिए |
 | `MANTECA_SANDBOX_API_URL` | नहीं | `https://sandbox.manteca.dev` | Partner का sandbox (`testnet` network; कोई असली पैसा नहीं चलता) |
 | `MANTECA_SANDBOX_API_KEY`, `MANTECA_SANDBOX_WEBHOOK_SECRET` | testnet पर local payments के लिए | — | Sandbox के लिए वही जोड़ी |
+| `MERCADOPAGO_CLIENT_ID`, `MERCADOPAGO_CLIENT_SECRET` | local wallet method के लिए | — | Partner पर application के credentials। नीचे के दो के साथ ये `local_wallet` method चालू करते हैं; इनके बिना इसके routes `503 misconfigured` देते हैं |
+| `MERCADOPAGO_PUBLIC_BASE_URL` | application के साथ | — | इस deployment का public gateway URL (https): OAuth redirect और notification URLs इसी से बनते हैं |
+| `MERCADOPAGO_TOKEN_ENCRYPTION_KEY` | application के साथ | — | Merchants के tokens को at rest seal करता है (32 या ज़्यादा characters, अपनी अलग value)। इसे बदलने से सारे connections खो जाते हैं |
+| `MERCADOPAGO_WEBHOOK_SECRET` | नहीं | — | Application का webhook secret: जो signed notification verify नहीं होता, वह refuse होता है |
+| `MERCADOPAGO_API_URL`, `MERCADOPAGO_AUTH_URL` | नहीं | `https://api.mercadopago.com`, `https://auth.mercadopago.com/authorization` | Partner का API और उसका authorization page |
 | `TRUSTLESS_WORK_API_KEY_TESTNET` | testnet पर सुरक्षित भुगतान के लिए | — | testnet के लिए Trustless Work की API key (`dev` keys)। Routes केवल `PLUGINS_ENABLED` में `trustless-work` होने पर मौजूद हैं; key के बिना वे testnet पर `503 misconfigured` लौटाते हैं। `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` भी ज़रूरी है |
 | `TRUSTLESS_WORK_BASE_URL_TESTNET` | नहीं | `https://dev.api.trustlesswork.com` | testnet के लिए Trustless Work की V1 API |
 | `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` | API key के साथ | — | Cosmos Pay का platform account (S...): deploys और platform के disputes sign करता है, उनका XLM चुकाता है और platform fee प्राप्त करता है। USDC को trust करना ज़रूरी है। एक hot key: इसकी fees sweep करें |

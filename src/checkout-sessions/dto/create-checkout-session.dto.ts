@@ -13,6 +13,9 @@ import {
 } from 'class-validator';
 import {
   CHECKOUT_DESCRIPTION_MAX,
+  CHECKOUT_LOCAL_AMOUNT_MAX_DIGITS,
+  CHECKOUT_LOCAL_CURRENCIES,
+  type CheckoutLocalCurrency,
   CHECKOUT_REFERENCE_MAX,
   CHECKOUT_SESSION_MAX_MINUTES,
   CHECKOUT_SESSION_MIN_MINUTES,
@@ -38,6 +41,11 @@ const trim = ({ value }: { value: unknown }) =>
 const SINGLE_LINE_RE =
   // eslint-disable-next-line no-control-regex -- refusing control characters is the point
   /^[^\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]*$/;
+
+/** A positive local price: up to ten integer digits and two decimals (the currency decides how many it takes). */
+const LOCAL_AMOUNT_RE = new RegExp(
+  `^(?!0+(?:\\.0+)?$)\\d{1,${CHECKOUT_LOCAL_AMOUNT_MAX_DIGITS}}(?:\\.\\d{1,2})?$`,
+);
 
 /** Only https pages the buyer is sent to: no credentials, a real host. */
 const URL_OPTIONS = {
@@ -158,6 +166,29 @@ export class CreateCheckoutSessionDto {
   @Min(CHECKOUT_SESSION_MIN_MINUTES)
   @Max(CHECKOUT_SESSION_MAX_MINUTES)
   expiresInMinutes?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'The price in local money, for the methods that charge it: with it, a buyer can also pay from a local wallet account into your own account there, once you connected it (`POST /v1/checkout/local-wallet/connect`). Your own figure, never converted. Give it with `localCurrency`.',
+    example: '25500.00',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(LOCAL_AMOUNT_RE, {
+    message:
+      'localAmount must be a positive decimal with at most 10 integer digits and 2 decimals',
+  })
+  localAmount?: string;
+
+  @ApiPropertyOptional({
+    enum: CHECKOUT_LOCAL_CURRENCIES,
+    description:
+      'The currency of `localAmount` (ISO 4217). The local wallet method is offered only when it is the currency of your connected account.',
+    example: 'ARS',
+  })
+  @IsOptional()
+  @IsIn(CHECKOUT_LOCAL_CURRENCIES)
+  localCurrency?: CheckoutLocalCurrency;
 }
 
 export class CheckoutSessionParamsDto {

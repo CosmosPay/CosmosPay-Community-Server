@@ -61,7 +61,7 @@ process.env.WALLET_AUTH_SESSION_SECRET =
 // through the real loader, signature check and registry. Pinned for the same
 // reason as the rest: a developer's .env may enable others, or none.
 process.env.PLUGINS_ENABLED =
-  'example,blindpay,defindex,eldorado,koywe,manteca,trustless-work';
+  'example,blindpay,defindex,eldorado,koywe,manteca,mercadopago,trustless-work';
 // No DeFindex key: the guards suite asserts `503 misconfigured`, and a developer's
 // .env usually carries a real key, which would send the suites to DeFindex. The
 // binding suite replaces DefindexClient instead. Empty rather than deleted, for
@@ -172,3 +172,16 @@ process.env.MANTECA_SANDBOX_API_URL = 'https://sandbox.manteca.example';
 process.env.MANTECA_SANDBOX_API_KEY = 'e2e-manteca-sandbox-key';
 process.env.MANTECA_SANDBOX_WEBHOOK_SECRET =
   'e2e-manteca-webhook-secret-e2e-manteca-webhook-secret';
+
+// Local wallet checkout (native plugin `mercadopago`): a fixture application
+// whose API is unreachable, so no suite reaches the partner and a developer's
+// real credentials never do either.
+process.env.MERCADOPAGO_API_URL = 'https://api.mercadopago.example';
+process.env.MERCADOPAGO_AUTH_URL =
+  'https://auth.mercadopago.example/authorization';
+process.env.MERCADOPAGO_CLIENT_ID = 'e2e-local-wallet-client';
+process.env.MERCADOPAGO_CLIENT_SECRET = 'e2e-local-wallet-secret';
+process.env.MERCADOPAGO_PUBLIC_BASE_URL = 'https://api.cosmospay.example';
+process.env.MERCADOPAGO_TOKEN_ENCRYPTION_KEY =
+  'e2e-local-wallet-token-key-e2e-local-wallet-token-key';
+process.env.MERCADOPAGO_WEBHOOK_SECRET = 'e2e-local-wallet-webhook-secret';

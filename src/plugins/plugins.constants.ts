@@ -32,6 +32,7 @@ export const NATIVE_PLUGIN_SLUGS = [
   'eldorado',
   'koywe',
   'manteca',
+  'mercadopago',
   'trustless-work',
 ] as const;
 export type NativePluginSlug = (typeof NATIVE_PLUGIN_SLUGS)[number];

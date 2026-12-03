@@ -204,6 +204,17 @@ export const DEFAULT_MANTECA_API_URL: Record<StellarNetwork, string> = {
 };
 
 /**
+ * The local wallet partner (native plugin `mercadopago`) when
+ * `MERCADOPAGO_API_URL` / `MERCADOPAGO_AUTH_URL` are unset: its API, and the
+ * page where a merchant authorizes this deployment's application (it asks
+ * the country first). One application serves both networks: the test network
+ * connects test accounts (`test_token`).
+ */
+export const DEFAULT_MERCADOPAGO_API_URL = 'https://api.mercadopago.com';
+export const DEFAULT_MERCADOPAGO_AUTH_URL =
+  'https://auth.mercadopago.com/authorization';
+
+/**
  * The most a DeFindex transaction may charge its signer in fees, in stroops
  * (1 XLM), when `DEFINDEX_MAX_FEE_STROOPS` is unset: the inclusion fee and the
  * Soroban resource fee together. A deposit that invests through a Blend

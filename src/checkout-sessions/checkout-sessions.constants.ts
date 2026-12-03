@@ -18,12 +18,43 @@ export const CHECKOUT_SESSION_STATUSES = [
 export type CheckoutSessionStatus = (typeof CHECKOUT_SESSION_STATUSES)[number];
 
 /**
- * The ways a session can be paid. `crypto` is the session's payment intent:
- * any wallet on its chain, or any token on another network through the
- * intent's deposits. The fiat methods are added by the releases that serve them.
+ * The ways a session can be paid, in the order a buyer is offered them.
+ * `crypto` is the session's payment intent: any wallet on its chain, or any
+ * token on another network through the intent's deposits. Every other method
+ * is served by a native plugin that registers into `CheckoutMethods`, and is
+ * offered only when that plugin is enabled and can charge the session:
+ * `local_wallet` charges the session's local price (`localAmount`,
+ * `localCurrency`) to the buyer's local wallet account, paid into the
+ * merchant's own account at the same partner.
  */
-export const CHECKOUT_METHODS = ['crypto'] as const;
+export const CHECKOUT_METHODS = ['crypto', 'local_wallet'] as const;
 export type CheckoutMethod = (typeof CHECKOUT_METHODS)[number];
+
+/** The methods a plugin serves: every one but the session's own `crypto`. */
+export type PluginCheckoutMethod = Exclude<CheckoutMethod, 'crypto'>;
+
+/**
+ * The local currencies a session may be priced in, with the decimals each is
+ * charged in (the Chilean and Colombian pesos have none at the partners that
+ * charge them).
+ */
+export const CHECKOUT_LOCAL_CURRENCY_DECIMALS = {
+  ARS: 2,
+  BRL: 2,
+  CLP: 0,
+  COP: 0,
+  MXN: 2,
+  PEN: 2,
+  UYU: 2,
+} as const satisfies Record<string, number>;
+export type CheckoutLocalCurrency =
+  keyof typeof CHECKOUT_LOCAL_CURRENCY_DECIMALS;
+export const CHECKOUT_LOCAL_CURRENCIES = Object.keys(
+  CHECKOUT_LOCAL_CURRENCY_DECIMALS,
+) as CheckoutLocalCurrency[];
+
+/** The largest local price accepted: ten billion, in any of those currencies. */
+export const CHECKOUT_LOCAL_AMOUNT_MAX_DIGITS = 10;
 
 /** The shortest session a merchant may ask for: enough to open a wallet and pay. */
 export const CHECKOUT_SESSION_MIN_MINUTES = 5;

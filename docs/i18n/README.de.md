@@ -127,6 +127,8 @@ src/
                                   Einzahlungsanweisungen, signierter Webhook des Partners, Umwandlung in den Token, Sweep
     manteca/                      lokale Zahlungen in Lateinamerika: die Identitätsprüfung des Kontoinhabers
                                   beim regionalen Zahlungspartner, der signierte Webhook des Partners
+    mercadopago/                  Checkout-Sessions, bezahlt aus einer lokalen Wallet: das Konto des Händlers (OAuth),
+                                  der Checkout des Partners je Session, Benachrichtigungen, Abfrage, Token-Erneuerung
     trustless-work/               protected payments on Trustless Work (Stellar): client, envelope checks,
                                   sync / expiry / deadline jobs, the keyless buyer routes, admin/
   health/                         liveness/readiness probes (@Public)
@@ -169,6 +171,7 @@ jedem CI-Lauf aus den Controllern und DTOs neu erzeugt wird
 | Zahlungsabsichten   | `/v1/payment-intents`    | `pay`-Absichten auf Stellar (SEP-7), Solana (Solana Pay) und Monad (EIP-681), SEP-7-`tx`, Validierung, On-Chain-Beobachter |
 | Zahlungslinks       | `/v1/payment-links`      | Eine Zahlungsabsicht, wie der Zahlende sie sieht, für gehostete Checkout-Seiten, und eine P2P-Zahlungsanforderung in Landeswährung (`/fiat/{id}`) — ohne API-Key (`@Public`) |
 | Checkout-Sessions | `/v1/checkout/sessions` | Ein Kauf, angeboten auf jede Art, wie Sie bezahlt werden können, ein Webhook; die Seite des Käufers liest `/v1/payment-links/checkout-sessions/{id}` (`@Public`) |
+| Lokales Wallet-Konto | `/v1/checkout/local-wallet` | Verbinde dein eigenes lokales Wallet-Konto (OAuth), damit Sessions mit Preis in Landeswährung auch `local_wallet` anbieten (natives Plugin `mercadopago`) |
 | Swaps             | `/v1/swaps`              | Path-Payment-Quote, unsigniertes XDR bauen, signiertes übermitteln · Solana über Jupiter, Monad über Kuru Flow |
 | Chain-übergreifende Swaps | `/v1/cross-chain-swaps` | Zwischen 35 Netzwerken über NEAR Intents (Stellar, Solana, Monad, EVM-Chains, Bitcoin und die UTXO-Coins, ...): Quote, Einzahlungsadresse, Status |
 | USDT0             | `/v1/usdt0`              | USDT0 von Stellar an 21 EVM-Netzwerke über LayerZero (natives USDT auf Ethereum), nur Mainnet: Quote, Bauen, Übermitteln, Status |
@@ -244,6 +247,9 @@ Konsolen-Backend erreicht sie. Pfade verwenden die OpenAPI-Form `{param}`.
 | GET | `/v1/assets` | — | ✓ |
 | GET | `/v1/balances` | `payments:read` |  |
 | POST | `/v1/blindpay/webhooks` | keiner — `@Public()`, Svix-Signatur |  |
+| GET | `/v1/checkout/local-wallet` | `payments:read` |  |
+| DELETE | `/v1/checkout/local-wallet` | `payments:write` |  |
+| POST | `/v1/checkout/local-wallet/connect` | `payments:write` |  |
 | GET | `/v1/checkout/sessions` | `payments:read` |  |
 | POST | `/v1/checkout/sessions` | `payments:write` |  |
 | GET | `/v1/checkout/sessions/{id}` | `payments:read` |  |
@@ -371,6 +377,8 @@ Konsolen-Backend erreicht sie. Pfade verwenden die OpenAPI-Form `{param}`.
 | GET | `/v1/payment-links/{id}/deposits/{depositId}` | keiner: `@Public()`, Budget pro Client-Adresse |  |
 | POST | `/v1/payment-links/{id}/payer` | keiner: `@Public()`, Budget pro Client-Adresse |  |
 | GET | `/v1/payment-links/checkout-sessions/{id}` | keiner: `@Public()`, Budget pro Client-Adresse |  |
+| POST | `/v1/payment-links/checkout-sessions/{id}/local-wallet/notifications` | keiner: `@Public()`, Budget pro Client-Adresse |  |
+| GET | `/v1/payment-links/local-wallet/callback` | keiner: `@Public()`, Budget pro Client-Adresse |  |
 | GET | `/v1/payment-links/fiat/{id}` | keiner: `@Public()`, Budget pro Client-Adresse |  |
 | POST | `/v1/payment-links/fiat/{id}/sessions` | keiner: `@Public()`, Budget pro Client-Adresse |  |
 | POST | `/v1/payment-links/fiat/{id}/direct/login` | keiner: `@Public()`, Budget pro Client-Adresse |  |
@@ -1138,7 +1146,7 @@ Die netzübergreifende Route hat kein Testnetz, deshalb wird der Link eines `dev
 
 `POST /v1/checkout/sessions` ist ein gehosteter Checkout: Der Händler sagt, was er erhält (`amount` eines Assets auf `chain`, an sein eigenes `destination`), wohin der Käufer danach geht (`successUrl`, `cancelUrl`) und seine eigene `reference`, und schickt den Käufer zu `url`. Wie auch immer der Käufer bezahlt, die Session endet `completed` (`CHECKOUT_SESSION_COMPLETED`) oder `expired` (`CHECKOUT_SESSION_EXPIRED`), mit je einem dauerhaften Webhook.
 
-- **Methoden.** Diese Version bietet `crypto`: die Payment-Intent der Session, bezahlt aus jeder Wallet in ihrem Netzwerk oder aus einem anderen Netzwerk über eine Einzahlungsadresse. Fiat-Methoden folgen in späteren Versionen und erscheinen in `methods`, ohne dass der Händler etwas ändert.
+- **Methoden.** `crypto` ist der Payment Intent der Session, bezahlt aus jeder Wallet in seinem Netzwerk oder aus einem anderen Netzwerk über eine Einzahlungsadresse. Jede andere Methode gehört einem nativen Plugin und wird nur angeboten, wenn sie die Session belasten kann: `local_wallet` (siehe *Checkout mit lokaler Wallet*), wenn die Session einen lokalen Preis (`localAmount`, `localCurrency`) in der Währung des verbundenen Kontos des Händlers trägt. Welche Methode die Session auch abschließt, die anderen werden zurückgezogen (der Intent storniert, der Checkout eines Plugins beendet), und `completedMethod` und `completedReference` sagen, welche Zahlung es war.
 - **Eine Intent pro Session.** Die Intent wird mit dem Schlüssel des Händlers unter einem aus der id der Session abgeleiteten Memo angelegt, dem Idempotenzschlüssel der Intent, sodass eine Wiederholung nie eine zweite anlegt. Die Session lebt nie länger als sie: `expiresAt` ist die Frist der Intent, es sei denn, `expiresInMinutes` verlangt weniger.
 - **Abschluss.** Mit dem `PAYMENT_INTENT_SUCCEEDED` der Intent, bei jedem Lesen und mit einem Durchlauf im Takt des Observers (`OBSERVER_ENABLED`), der auch Sessions nach `expiresAt` ablaufen lässt. Eine Zahlung, die danach eingeht, schließt eine `expired`-Session ab: Das Geld hat den Händler erreicht. `POST /v1/checkout/sessions/{id}/expire` storniert zuerst die Intent, sodass eine stornierte Bestellung nicht bezahlt werden kann.
 - **Die Seite.** `GET /v1/payment-links/checkout-sessions/{id}` ist die Sicht des Käufers, ohne Schlüssel unter der schlüssellosen Route `/v1/payment-links/` gelesen: Die uuid der Session ist die Berechtigung, und sie enthält weder `reference` noch Wallet noch Konto.
@@ -2589,6 +2597,27 @@ Der regionale Zahlungspartner bewegt lokales Geld in ganz Lateinamerika: Rampen 
 - **Der Webhook.** `POST /v1/local-payments/webhooks` ist `@Public()` und nicht im OpenAPI-Vertrag. Eine Zustellung wird nur angenommen, wenn `md-webhook-signature` der hexadezimale HMAC-SHA256 unter `MANTECA_WEBHOOK_SECRET` oder `MANTECA_SANDBOX_WEBHOOK_SECRET` über den Body oder über seine Serialisierung mit sortierten Schlüsseln ist (der Partner dokumentiert beides); das Geheimnis, das passt, bestimmt das Netzwerk. Alles andere ist `401 webhook_signature_invalid`, was der Partner nicht wiederholt. Der Umschlag trägt keine Id, daher wird jede Zustellung vor der Anwendung unter dem SHA-256 ihres Bodys gespeichert, und eine Wiederholung wird einmal angewendet. Eine ältere Meldung überschreibt nie einen neueren Stand (das `updatedAt` des Partners), und ein Ereignis, das nur einen Teil des Nutzers trägt, löscht nie den Rest. Lesezugriffe aktualisieren sich höchstens alle 30 Sekunden beim Partner und liefern den letzten bekannten Stand, solange er nicht erreichbar ist.
 - **Schritte für den Betreiber.** `MANTECA_SANDBOX_API_KEY` und `MANTECA_SANDBOX_WEBHOOK_SECRET` setzen (und das Produktionspaar), `manteca` zu `PLUGINS_ENABLED` hinzufügen und `<gateway>/v1/local-payments/webhooks` beim Partner mit dem Geheimnis dieser Umgebung registrieren (sein `PATCH /crypto/v2/company`, `notificationInfo`). Das Gateway braucht eine schlüssellose Route genau für `POST /v1/local-payments/webhooks`, die den Body unverändert durchreicht; es darf nur die vier Webhook-Adressen des Partners zulassen (`18.229.68.94`, `15.229.180.233`, `177.71.146.43`, `18.230.111.80`).
 
+## Checkout mit lokaler Wallet
+
+> **Ein natives Plugin.** Alles in diesem Abschnitt ist das Plugin `mercadopago`
+> (`src/native-plugins/mercadopago/`), das nur bedient wird, wenn `PLUGINS_ENABLED` `mercadopago` enthält.
+> Seine Routen, seine Fehler und der veröffentlichte Vertrag nennen den Anbieter „den Partner für
+> lokale Wallets“ und die Methode `local_wallet`; nur seine Variablen, seine Tabellen und sein Slug tragen seinen Namen.
+
+Eine Checkout-Session mit Preis in Landeswährung (`localAmount`, `localCurrency`) kann auch aus dem lokalen Wallet-Konto des Käufers bezahlt werden, direkt auf das eigene Konto des Händlers beim selben Partner. Das Geld geht nie über Cosmos Pay: die Provision der Plattform behält der Partner als seine Marketplace-Gebühr ein.
+
+| Methode | Pfad | Scope | Zweck |
+| ------- | ---- | ----- | ----- |
+| POST | `/v1/checkout/local-wallet/connect` | `payments:write` | Die Autorisierungsseite des Partners für das Konto des Händlers (zehn Minuten) |
+| GET | `/v1/checkout/local-wallet` | `payments:read` | Ob im Netzwerk des Schlüssels ein Konto verbunden ist, und seine Währung |
+| DELETE | `/v1/checkout/local-wallet` | `payments:write` | Es trennen: seine offenen Checkouts werden vorher beendet |
+
+- **Verbinden.** OAuth mit PKCE (S256) gegen die Anwendung dieses Deployments. Der `state` ist eine zufällige Zeile, gebunden an den Consumer, das Netzwerk und die https-`returnUrl` des Händlers, zehn Minuten gültig und einmal verwendbar; der Verifier bleibt versiegelt. Der Partner schickt den Händler an die schlüssellose Route `GET /v1/payment-links/local-wallet/callback`, die den Code eintauscht, beide Tokens versiegelt unter `MERCADOPAGO_TOKEN_ENCRYPTION_KEY` speichert und mit `local_wallet=connected` oder `local_wallet=error&reason=…` auf `returnUrl` weiterleitet. Das Testnetzwerk verbindet nur Testkonten des Partners (`test_token`), Mainnet nur echte. Tokens gelten 180 Tage und werden 30 Tage vorher erneuert (ein Job am Schalter des Observers, Lock `881_028`).
+- **Anbieten.** Bei einer neuen Session (und bei einem Replay, dem er fehlt) legt das Plugin mit dem Token des Händlers den Checkout des Partners an: ein Artikel zum lokalen Preis, die Provision zum Plan-Satz der Organisation (abgerundet), die Session-ID als `external_reference`, nur genehmigt oder abgelehnt, zahlbar bis zum `expiresAt` der Session. Kein lokaler Preis, kein Konto in diesem Netzwerk oder eine andere Währung heißt kein `local_wallet`; ein Fehler beim Partner wird protokolliert und die Session läuft mit `crypto` weiter.
+- **Abschließen.** Nur anhand des eigenen Datensatzes des Partners, gelesen mit dem Token des Händlers: eine genehmigte Zahlung für diese Session, auf das Konto des Händlers, in seiner Währung, für genau seinen lokalen Preis, im Modus des Netzwerks. Die Benachrichtigungen des Partners (`POST /v1/payment-links/checkout-sessions/{id}/local-wallet/notifications`, ohne Schlüssel) lösen nur dieses Lesen aus; eine, deren `x-signature` unter `MERCADOPAGO_WEBHOOK_SECRET` nicht verifiziert, ist `401`, und Lesevorgänge eines Checkouts liegen 15 Sekunden auseinander, egal wer fragt. Eine Abfrage (Lock `881_027`, alle 30 Sekunden) liest offene Checkouts bis eine Stunde nach ihrer Frist. Die Session schließt mit `completedMethod: local_wallet` und der Zahlungs-ID des Partners als `completedReference` ab, und ihr Payment Intent wird storniert.
+- **Duplikate.** Eine Zahlung, die ankommt, nachdem eine andere Methode die Session abgeschlossen hat, bleibt als `duplicate` erhalten und wird protokolliert: erstatte sie aus dem Konto des Händlers. Der Checkout wird beim Partner beendet, sobald eine andere Methode gewinnt; das setzt also eine bereits laufende Zahlung voraus.
+- **Schritte für Betreiber.** Beim Partner eine Marketplace-Anwendung anlegen, ihre Weiterleitungs-URL auf `<MERCADOPAGO_PUBLIC_BASE_URL>/v1/payment-links/local-wallet/callback` setzen, PKCE einschalten, die Variablen aus *Umgebungsvariablen* setzen und `mercadopago` zu `PLUGINS_ENABLED` hinzufügen. Beide schlüssellosen Routen liegen unter `/v1/payment-links/`, dessen schlüssellose Gateway-Route schon existiert. Ein Wechsel von `MERCADOPAGO_TOKEN_ENCRYPTION_KEY` verliert alle Verbindungen.
+
 ## Plugins — Erweiterungen unter einem Slug
 
 Andere Teams integrieren ihre Technologie als **Plugin** in diesen Service: ein Ordner
@@ -2864,6 +2893,13 @@ eingeschaltet werden.
   einzige Routengruppe eines nativen Plugins, die keinen API-Key verlangt.
 
 ## Upgrade — Breaking Changes und Deploy-Hinweise
+
+### Checkout-Sessions: ein lokaler Preis, Methoden aus Plugins und das Plugin für lokale Wallets
+
+- **Die Migration `20261204120000_checkout_local_wallet`** fügt `checkout_session` die Spalten `localAmount`, `localCurrency` und `completedReference` hinzu, legt `checkout_session_method` an und die Tabellen des Plugins `mercadopago`: `mercadopago_connection`, `mercadopago_oauth_state` und `mercadopago_checkout`.
+- **Antwortform (additiv):** Sessions und ihre Webhooks tragen `localAmount`, `localCurrency` und `completedReference`, und `methods[].method` und `completedMethod` können jetzt `local_wallet` sein. Ein Client, der nach `method` verzweigt, muss unbekannte Werte ignorieren.
+- **Neue Routen:** `POST /v1/checkout/local-wallet/connect`, `GET` und `DELETE /v1/checkout/local-wallet` (`payments:*`); die schlüssellosen `GET /v1/payment-links/local-wallet/callback` und `POST /v1/payment-links/checkout-sessions/{id}/local-wallet/notifications`, unter der schon existierenden schlüssellosen Route `/v1/payment-links/*`.
+- **Nichts zu tun**, außer du bietest die Methode an; dann gelten die Schritte für Betreiber aus *Checkout mit lokaler Wallet*.
 
 ### Checkout-Sessions: ein neues Modul, eine Tabelle und zwei Webhook-Ereignisse
 
@@ -4192,6 +4228,11 @@ passen Sie mindestens `DATABASE_URL` und `APISIX_GATEWAY_SECRET` an.
 | `MANTECA_WEBHOOK_SECRET` | mit dem API-Schlüssel | — | Das beim Partner für seine Webhooks registrierte Geheimnis (32 Zeichen oder mehr). Muss sich vom Sandbox-Geheimnis unterscheiden |
 | `MANTECA_SANDBOX_API_URL` | nein | `https://sandbox.manteca.dev` | Die Sandbox des Partners (das Netzwerk `testnet`; kein echtes Geld) |
 | `MANTECA_SANDBOX_API_KEY`, `MANTECA_SANDBOX_WEBHOOK_SECRET` | für lokale Zahlungen im Testnet | — | Dasselbe Paar für die Sandbox |
+| `MERCADOPAGO_CLIENT_ID`, `MERCADOPAGO_CLIENT_SECRET` | für die Methode der lokalen Wallet | — | Die Zugangsdaten der Anwendung beim Partner. Mit den beiden folgenden schalten sie die Methode `local_wallet` ein; ohne sie antworten ihre Routen `503 misconfigured` |
+| `MERCADOPAGO_PUBLIC_BASE_URL` | mit der Anwendung | — | Die öffentliche Gateway-URL dieses Deployments (https): an ihr hängen die OAuth-Weiterleitung und die Benachrichtigungs-URLs |
+| `MERCADOPAGO_TOKEN_ENCRYPTION_KEY` | mit der Anwendung | — | Versiegelt die Tokens der Händler im Ruhezustand (32 Zeichen oder mehr, ein eigener Wert). Ein Wechsel verliert alle Verbindungen |
+| `MERCADOPAGO_WEBHOOK_SECRET` | nein | — | Das Webhook-Geheimnis der Anwendung: eine signierte Benachrichtigung, die nicht verifiziert, wird abgelehnt |
+| `MERCADOPAGO_API_URL`, `MERCADOPAGO_AUTH_URL` | nein | `https://api.mercadopago.com`, `https://auth.mercadopago.com/authorization` | Die API des Partners und seine Autorisierungsseite |
 | `TRUSTLESS_WORK_API_KEY_TESTNET` | für geschützte Zahlungen auf Testnet | — | API-Key von Trustless Work für Testnet (`dev`-Keys). Die Routen existieren nur mit `trustless-work` in `PLUGINS_ENABLED`; ohne den Key antworten sie auf Testnet mit `503 misconfigured`. Erfordert `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` |
 | `TRUSTLESS_WORK_BASE_URL_TESTNET` | nein | `https://dev.api.trustlesswork.com` | V1-API von Trustless Work für Testnet |
 | `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` | wenn API-Key gesetzt | — | Das Plattformkonto von Cosmos Pay (S...): signiert Deploys und Streitfälle der Plattform, bezahlt deren XLM und erhält die Plattformgebühr. Muss eine USDC-Trustline haben. Ein Hot Key: Schöpfen Sie seine Gebühren ab |

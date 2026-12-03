@@ -55,15 +55,19 @@ const ROW = {
   reference: 'order_1234',
   successUrl: 'https://shop.example.com/paid',
   cancelUrl: null,
+  localAmount: null,
+  localCurrency: null,
   idempotencyKey: 'order_1234',
   requestHash: 'hash',
   paymentIntentId: 'cmh4x2k9a0001l70g8v5q3z2w',
   completedMethod: null,
+  completedReference: null,
   completedAt: null,
   notifiedAt: null,
   expiresAt: new Date(Date.now() + 3_600_000),
   createdAt: new Date(),
   updatedAt: new Date(),
+  methods: [],
 };
 
 describe('Checkout sessions (e2e)', () => {
