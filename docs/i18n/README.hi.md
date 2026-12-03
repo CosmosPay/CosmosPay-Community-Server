@@ -79,6 +79,8 @@ src/
   payment-intents/                payment intents on Stellar, Solana and Monad: controller, service, DTOs,
                                   per-chain link builders and verifiers, the observer — emits events
                                   + GET /v1/payment-links/{id}: the payer's view, read with no API key
+  checkout-sessions/              checkout sessions: एक purchase, हर उस तरीके से जिससे merchant को भुगतान हो सकता है,
+                                  एक webhook; GET /v1/payment-links/checkout-sessions/{id}: buyer का view, बिना key
   chains/                         chain list, per-chain address rules, units, message signatures, JSON-RPC
   solana/                         Solana RPC client (cluster-checked), Solana Pay links
   evm/                            EVM RPC client for Monad (chain-id-checked), EIP-681 links
@@ -164,6 +166,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | ----------------- | ------------------------ | -------------------------------------------------------- |
 | Payment intents   | `/v1/payment-intents`    | Stellar (SEP-7), Solana (Solana Pay) और Monad (EIP-681) पर `pay` intents, SEP-7 `tx`, validation, on-chain observer |
 | Payment links     | `/v1/payment-links`      | एक payment intent, जैसा payer उसे देखता है, hosted checkout pages के लिए, और स्थानीय मुद्रा में एक P2P charge (`/fiat/{id}`) — बिना API key (`@Public`) |
+| Checkout sessions | `/v1/checkout/sessions` | एक purchase, हर उस तरीके से जिससे आपको भुगतान हो सकता है, एक webhook; buyer का page `/v1/payment-links/checkout-sessions/{id}` पढ़ता है (`@Public`) |
 | Swaps             | `/v1/swaps`              | Path-payment quote, unsigned XDR बनाना, signed XDR submit करना · Solana: Jupiter, Monad: Kuru Flow |
 | क्रॉस-चेन swaps | `/v1/cross-chain-swaps` | NEAR Intents के ज़रिए 35 networks के बीच (Stellar, Solana, Monad, EVM chains, Bitcoin और UTXO coins, ...): quote, deposit address, status |
 | USDT0             | `/v1/usdt0`              | LayerZero के ज़रिए Stellar से 21 EVM networks तक USDT0 (Ethereum पर native USDT), सिर्फ़ mainnet: quote, build, submit, status |
@@ -238,6 +241,10 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | GET | `/v1/assets` | — | ✓ |
 | GET | `/v1/balances` | `payments:read` |  |
 | POST | `/v1/blindpay/webhooks` | कोई नहीं — `@Public()`, Svix signature |  |
+| GET | `/v1/checkout/sessions` | `payments:read` |  |
+| POST | `/v1/checkout/sessions` | `payments:write` |  |
+| GET | `/v1/checkout/sessions/{id}` | `payments:read` |  |
+| POST | `/v1/checkout/sessions/{id}/expire` | `payments:write` |  |
 | GET | `/v1/cross-chain-swaps` | `swaps:read` |  |
 | POST | `/v1/cross-chain-swaps` | `swaps:write` | ✓ |
 | GET | `/v1/cross-chain-swaps/assets` | `swaps:read` | ✓ |
@@ -360,6 +367,7 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | POST | `/v1/payment-links/{id}/deposits` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
 | GET | `/v1/payment-links/{id}/deposits/{depositId}` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
 | POST | `/v1/payment-links/{id}/payer` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
+| GET | `/v1/payment-links/checkout-sessions/{id}` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
 | GET | `/v1/payment-links/fiat/{id}` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
 | POST | `/v1/payment-links/fiat/{id}/sessions` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
 | POST | `/v1/payment-links/fiat/{id}/direct/login` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
@@ -656,7 +664,7 @@ Event types: `PAYMENT_INTENT_CREATED`, `PAYMENT_INTENT_UPDATED`,
 `SWAP_FAILED`, `LIQUIDITY_CREATED`, `LIQUIDITY_SUBMITTED`, `LIQUIDITY_SUCCEEDED`,
 `LIQUIDITY_FAILED`, `CROSS_CHAIN_SWAP_CREATED`, `CROSS_CHAIN_SWAP_UPDATED`, `CROSS_CHAIN_SWAP_SUCCEEDED`, `CROSS_CHAIN_SWAP_REFUNDED`, `CROSS_CHAIN_SWAP_FAILED`, `CROSS_CHAIN_SWAP_EXPIRED`, और साथ में BlindPay से आने वाले `RECEIVER_UPDATED`, `PAYIN_CREATED`,
 `PAYIN_UPDATED`, `PAYIN_COMPLETED`, `PAYOUT_CREATED`, `PAYOUT_UPDATED` और
-`PAYOUT_COMPLETED`, साथ ही `ZK_PAYMENT_SUCCEEDED`, और सुरक्षित भुगतानों के `PROTECTED_PAYMENT_CREATED`, `PROTECTED_PAYMENT_FUNDED`, `PROTECTED_PAYMENT_SHIPPED`, `PROTECTED_PAYMENT_APPROVED`, `PROTECTED_PAYMENT_RELEASED`, `PROTECTED_PAYMENT_DISPUTED`, `PROTECTED_PAYMENT_RESOLVED`, `PROTECTED_PAYMENT_DEADLINE_PASSED`, `PROTECTED_PAYMENT_EXPIRED`, `PROTECTED_PAYMENT_CANCELLED`। आधिकारिक सूची `prisma/schema.prisma` में मौजूद
+`PAYOUT_COMPLETED`, साथ ही `ZK_PAYMENT_SUCCEEDED`, और सुरक्षित भुगतानों के `PROTECTED_PAYMENT_CREATED`, `PROTECTED_PAYMENT_FUNDED`, `PROTECTED_PAYMENT_SHIPPED`, `PROTECTED_PAYMENT_APPROVED`, `PROTECTED_PAYMENT_RELEASED`, `PROTECTED_PAYMENT_DISPUTED`, `PROTECTED_PAYMENT_RESOLVED`, `PROTECTED_PAYMENT_DEADLINE_PASSED`, `PROTECTED_PAYMENT_EXPIRED`, `PROTECTED_PAYMENT_CANCELLED`, और checkout sessions के `CHECKOUT_SESSION_COMPLETED` और `CHECKOUT_SESSION_EXPIRED`। आधिकारिक सूची `prisma/schema.prisma` में मौजूद
 `WebhookEventType` enum है।
 
 **BlindPay से आई bodies।** `RECEIVER_UPDATED` / `PAYIN_*` / `PAYOUT_*` में केवल पहचान
@@ -1076,6 +1084,16 @@ Cross-chain route का कोई test network नहीं है, इसल�
 - **कहाँ settle होता है।** Test USDC: Sepolia, Base Sepolia, Arbitrum Sepolia, OP Sepolia, Polygon Amoy, Avalanche Fuji, Plasma Testnet, X Layer Testnet, XRP Ledger Testnet, NEAR Testnet, Sui Testnet और Aptos Testnet, और Monad Testnet पर भुगतान करने वाले network के रूप में (Monad link native तरीके से भुगतान होता है)। cUSD: BNB Smart Chain Testnet, Gnosis Chiado, Berachain Bepolia और Robinhood Chain Testnet, जब `SANDBOX_CUSD_ADDRESSES` उसका deployment बताए। हर test USDC ने on-chain अपना symbol और 6 decimals लौटाए। हर node पर भरोसा करने से पहले उसे जाँचा जाता है, इसलिए कोई भी sandbox client किसी mainnet तक नहीं पहुँच सकता: EVM chain id (chainlist से भी जाँचा गया), XRP Ledger का `network_id` 1, NEAR का `chain_id` `testnet`, Sui का testnet chain identifier, Aptos का `chain_id` 2। Scroll का test network बंद कर दिया गया, इसलिए Scroll link settle नहीं होता। Abstract (EraVM), HyperCore, Starknet (उसका test USDC मौजूद है, लेकिन treasury से भुगतान के लिए एक deployed Starknet account और Stark-curve signing चाहिए) और बाकी networks अभी settle नहीं होते; networks route कारण बताता है।
 - **चलाना।** Treasury हर payout और refund देती है, इसलिए उसे हर network का gas coin और test stablecoin चाहिए; बिना funds की treasury से deposits बस इंतज़ार करते हैं (जो transfer वह अभी नहीं दे सकती, वह sign नहीं होता)। EVM networks पर यह `SANDBOX_TREASURY_PRIVATE_KEY` का address है; XRP Ledger, NEAR, Sui और Aptos पर यह हर network की अपनी key है, उसी से derive की गई (network के label के साथ HKDF-SHA256), इसलिए कोई और variable नहीं चाहिए। `npm run sandbox:keys -- --out <file>` repo के बाहर एक file में seed, treasury और cUSD deployer key बनाता है, `npm run sandbox:status -- --secrets-file <file>` हर network पर treasury का address और balances print करता है, और `npm run sandbox:deploy-cusd -- --network bsc --secrets-file <file>` cUSD deploy करके `SANDBOX_CUSD_ADDRESSES` की entry print करता है। Set न हो तो sandbox बंद रहता है और deposit addresses वाला हर network `dev` key को `available: false` देता है।
 - **हर network के लिए।** XRP Ledger और NEAR को, treasury के पास उनका gas coin आते ही, एक बार का setup चाहिए: `npm run sandbox:prepare -- --secrets-file <file>` XRP Ledger पर test USDC की trustline जोड़ता है (तब तक treasury को किया गया payer का भुगतान उसके अपने wallet में ही fail होता है, और funds उसी के पास रहते हैं) और NEAR पर treasury को test USDC के साथ register करता है। XRP Ledger पर payout तब तक इंतज़ार करता है जब तक मर्चेंट के account पर test USDC की trustline न हो (उसे सिर्फ़ वही account जोड़ सकता है) और वह deposit authorization के बिना payments स्वीकार न करे। NEAR पर किसी account को token रखने से पहले उसके साथ register होना ज़रूरी है: treasury payer का इंतज़ार करते हुए हर deposit account को register करती है, और हर payout और refund अपने recipient को उसी transaction में register करता है। Sui पर treasury सिर्फ़ coin objects खर्च करती है: उसके address balance में credit हुआ test SUI या USDC खर्च नहीं होता, और `sandbox:status` उसे अलग दिखाता है। Sui को उसकी GraphQL service से पढ़ा जाता है, क्योंकि उसके public nodes अब JSON-RPC का जवाब नहीं देते। Payers के deposits अपने deposit addresses पर रहते हैं, और XRP Ledger पर treasury में (अभी sweep नहीं)।
+
+### Checkout sessions: एक purchase, उसे चुकाने का हर तरीका
+
+`POST /v1/checkout/sessions` एक hosted checkout है: merchant बताता है कि उसे क्या मिलेगा (`chain` पर किसी asset की `amount`, उसके अपने `destination` पर), buyer बाद में कहाँ जाए (`successUrl`, `cancelUrl`) और उसका अपना `reference`, फिर buyer को `url` पर भेजता है। Buyer जैसे भी भुगतान करे, session `completed` (`CHECKOUT_SESSION_COMPLETED`) या `expired` (`CHECKOUT_SESSION_EXPIRED`) पर खत्म होता है, हर एक का एक durable webhook।
+
+- **Methods.** यह release `crypto` देती है: session का payment intent, उसके network पर किसी भी wallet से या किसी दूसरे network से deposit address के ज़रिए भुगतान किया गया। Fiat methods बाद की releases में आते हैं और merchant की तरफ़ बिना बदलाव के `methods` में दिखते हैं।
+- **हर session का एक intent.** Intent merchant की key से, session की id से निकले memo के तहत बनता है, जो intent की idempotency key है, इसलिए retry कभी दूसरा intent नहीं बनाता। Session कभी उससे ज़्यादा नहीं चलता: `expiresAt` intent की deadline है, जब तक `expiresInMinutes` कम न माँगे।
+- **Completion.** Intent के `PAYMENT_INTENT_SUCCEEDED` पर, हर read पर, और observer के schedule (`OBSERVER_ENABLED`) पर चलने वाले sweep पर, जो `expiresAt` पार कर चुके sessions को expire भी करता है। उसके बाद आया भुगतान एक `expired` session को complete करता है: पैसा merchant तक पहुँच गया। `POST /v1/checkout/sessions/{id}/expire` पहले intent cancel करता है, ताकि cancel हुए order का भुगतान न हो सके।
+- **Page.** `GET /v1/payment-links/checkout-sessions/{id}` buyer का view है, keyless `/v1/payment-links/` route के तहत बिना key पढ़ा जाता है: session का uuid ही capability है, और इसमें न `reference`, न wallet, न account होता है।
+- वही `Idempotency-Key` वही terms के साथ वही session लौटाती है; दूसरे terms के साथ `409 idempotency_conflict`। Shared public key refuse होती है।
 
 ### Solana और Monad पर wallet sign-in
 
@@ -2684,6 +2702,12 @@ seal होती हैं और कभी लौटाई नहीं जा
   plugins का अकेला route group हैं जो कोई API key नहीं लेता।
 
 ## अपग्रेड — breaking changes और deploy नोट्स
+
+### Checkout sessions: एक नया module, एक table और दो webhook events
+
+- **Migration `20261203230000_checkout_sessions`** `checkout_session` बनाता है और `WebhookEventType` में `CHECKOUT_SESSION_COMPLETED` और `CHECKOUT_SESSION_EXPIRED` जोड़ता है।
+- **नए routes:** `POST /v1/checkout/sessions`, `GET /v1/checkout/sessions`, `GET /v1/checkout/sessions/{id}` और `POST /v1/checkout/sessions/{id}/expire` (`payments:*`), और keyless `GET /v1/payment-links/checkout-sessions/{id}` (budget `payment-links-checkout:read`, 60 प्रति मिनट), जिसे पहले से मौजूद keyless `/v1/payment-links/*` route serve करता है।
+- **Configure करने को कुछ नहीं**: sweep observer के schedule पर चलता है (`OBSERVER_ENABLED`, `OBSERVER_INTERVAL_MS`)।
 
 ### Local payments: local accounts, और दो tables
 

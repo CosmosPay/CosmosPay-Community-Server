@@ -18,6 +18,7 @@ import { SwapsModule } from '@/swaps/swaps.module';
 import { CrossChainSwapsModule } from '@/cross-chain-swaps/cross-chain-swaps.module';
 import { ZkPaymentsModule } from '@/zk-payments/zk-payments.module';
 import { Usdt0Module } from '@/usdt0/usdt0.module';
+import { CheckoutSessionsModule } from '@/checkout-sessions/checkout-sessions.module';
 import { EasyRecoveryModule } from '@/easy-recovery/easy-recovery.module';
 import { AssetsModule } from '@/assets/assets.module';
 import { PublicKeyModule } from '@/public-key/public-key.module';
@@ -97,6 +98,10 @@ import { NativePluginsModule } from '@/native-plugins/native-plugins.module';
     // service cannot open (/v1/wallet/easy-recovery). Last, so the spec's
     // existing paths keep their order.
     EasyRecoveryModule,
+    // One purchase offered in every way the merchant can be paid, reported
+    // with one webhook (/v1/checkout/sessions). Last, so the spec's existing
+    // paths keep their order.
+    CheckoutSessionsModule,
   ],
   providers: [
     // Persist a RequestLog row per request (powers the API logs view).

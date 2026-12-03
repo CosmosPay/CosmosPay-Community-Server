@@ -206,6 +206,10 @@ const API_DOCS = {
  */
 const TAG_DESCRIPTIONS: Record<string, string> = {
   'payment-intents': 'Request a Stellar payment, then watch it settle.',
+  'checkout-sessions':
+    'A purchase paid to your wallet, offered to the buyer in every way you can be paid, reported with one webhook.',
+  'checkout-pages':
+    'A checkout session as its buyer sees it, read without an API key (for the hosted checkout page).',
   'payment-links':
     'A payment link as its payer sees it, read without an API key (for hosted checkout pages).',
   swaps: 'Path payments between assets: quote, build, submit.',
