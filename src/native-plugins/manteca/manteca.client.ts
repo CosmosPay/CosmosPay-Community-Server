@@ -56,6 +56,24 @@ export interface CreateMantecaUserRequest {
   personalData?: MantecaPersonalData;
 }
 
+/** `POST /crypto/v2/synthetics/ramp-on` and `ramp-off`, as far as this plugin sends them. */
+export interface RampRequest {
+  userAnyId: string;
+  externalId: string;
+  asset: string;
+  against: string;
+  assetAmount?: string;
+  againstAmount?: string;
+  destination: {
+    address: string;
+    network: string;
+    bankCode?: string;
+    accountType?: string;
+  };
+  /** A purchase in Argentina: a CVU of its own to transfer to, rather than a QR. */
+  preferDepositAddress?: boolean;
+}
+
 /** The fields this plugin reads of the provider's answers; everything is checked before use. */
 export type MantecaRecord = Record<string, unknown>;
 
@@ -133,6 +151,61 @@ export class MantecaClient {
       '/crypto/v2/onboarding-actions/upload-identity-image',
       body,
     );
+  }
+
+  /**
+   * The price of `ticker` (`USDC_ARS`), with the person's fees applied when
+   * `userAnyId` names them. Null when the partner prices no such pair.
+   */
+  async price(
+    network: StellarNetwork,
+    ticker: string,
+    userAnyId: string | null,
+  ): Promise<MantecaRecord | null> {
+    const query = userAnyId
+      ? `?${new URLSearchParams({ userAnyId }).toString()}`
+      : '';
+    try {
+      return await this.call<MantecaRecord>(
+        network,
+        'GET',
+        `/crypto/v2/prices/direct/${encodeURIComponent(ticker)}${query}`,
+      );
+    } catch (error) {
+      if (error instanceof UpstreamStatusError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /** A purchase: local money in, the stablecoin out to `destination`. `externalId` makes it idempotent. */
+  rampOn(network: StellarNetwork, body: RampRequest): Promise<MantecaRecord> {
+    return this.call(network, 'POST', '/crypto/v2/synthetics/ramp-on', body);
+  }
+
+  /** A sale: the stablecoin in, local money out to `destination`. `externalId` makes it idempotent. */
+  rampOff(network: StellarNetwork, body: RampRequest): Promise<MantecaRecord> {
+    return this.call(network, 'POST', '/crypto/v2/synthetics/ramp-off', body);
+  }
+
+  /** A synthetic by any of its ids (the partner's, or our `externalId`), or null when there is none. */
+  async synthetic(
+    network: StellarNetwork,
+    syntheticAnyId: string,
+  ): Promise<MantecaRecord | null> {
+    try {
+      return await this.call<MantecaRecord>(
+        network,
+        'GET',
+        `/crypto/v2/synthetics/${encodeURIComponent(syntheticAnyId)}`,
+      );
+    } catch (error) {
+      if (error instanceof UpstreamStatusError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   private environment(network: StellarNetwork): MantecaEnvironmentConfig {

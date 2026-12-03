@@ -290,6 +290,10 @@ Konsolen-Backend erreicht sie. Pfade verwenden die OpenAPI-Form `{param}`.
 | POST | `/v1/defindex/vaults/{vault}/deposit` | eines von `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/vaults/{vault}/withdraw` | eines von `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/submit` | eines von `liquidity:write`, `swaps:write` |  |
+| GET | `/v1/local-payments/ramps` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/ramps` | `onramp:write` | ✓ |
+| GET | `/v1/local-payments/ramps/quote` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/ramps/{id}` | `onramp:read` | ✓ |
 | GET | `/v1/local-payments/verification` | `onramp:read` | ✓ |
 | POST | `/v1/local-payments/verification` | `onramp:write` | ✓ |
 | POST | `/v1/local-payments/verification/documents` | `onramp:write` | ✓ |
@@ -2529,17 +2533,22 @@ Ein Zahlender in Argentinien bezahlt eine QR-Zahlung in Pesos per Banküberweisu
 > Seine Routen, seine Fehler und der veröffentlichte Vertrag nennen den Anbieter "den regionalen
 > Zahlungspartner"; nur seine Variablen und sein Slug tragen seinen Namen.
 
-Der regionale Zahlungspartner bewegt lokales Geld in ganz Lateinamerika: Rampen zwischen Landeswährung und Stablecoins, lokale QR-Zahlungen (QR 3.0, PIX, Yape, Bre-B und andere) und virtuelle Konten. Jedes davon braucht zuerst einen geprüften Kontoinhaber, daher bedient diese Version genau diesen Schritt: Die Person wird beim Partner registriert, der das KYC durchführt (sein Endnutzer-Modell), und der Webhook des Partners meldet jede Aufgabe, sobald sie vorankommt. Rampen, QR-Zahlungen und Konten folgen in späteren Versionen auf derselben Prüfung.
+Der regionale Zahlungspartner bewegt lokales Geld in ganz Lateinamerika: Rampen zwischen Landeswährung und Stablecoins, lokale QR-Zahlungen (QR 3.0, PIX, Yape, Bre-B und andere) und virtuelle Konten. Jedes davon braucht zuerst einen geprüften Kontoinhaber, daher bedient diese Version genau diesen Schritt: Die Person wird beim Partner registriert, der das KYC durchführt (sein Endnutzer-Modell), und der Webhook des Partners meldet jede Aufgabe, sobald sie vorankommt. Auf dieser Prüfung bedient sie Rampen: Käufe (Landeswährung rein, USDC oder USDT raus an die eigene Adresse der Person) und Verkäufe (der Stablecoin rein, Landeswährung raus auf das eigene Konto der Person). QR-Zahlungen und Konten folgen in späteren Versionen.
 
 | Methode | Pfad | Scope | Zweck |
 | ------- | ---- | ----- | ----- |
 | GET | `/v1/local-payments/verification` | `onramp:read` | Wo die Prüfung steht: Status, Aufgaben, was noch fehlt |
 | POST | `/v1/local-payments/verification` | `onramp:write` | Sie starten: Land, Steuernummer, E-Mail und optional persönliche Daten |
 | POST | `/v1/local-payments/verification/documents` | `onramp:write` | Ein einmaliger Link zum Hochladen einer Seite des Ausweisdokuments |
+| GET | `/v1/local-payments/ramps/quote` | `onramp:read` | Der aktuelle Preis eines Auftrags und seine andere Seite (unverbindlich) |
+| POST | `/v1/local-payments/ramps` | `onramp:write` | Einen Kauf oder Verkauf eröffnen (beachtet `Idempotency-Key`); braucht eine `active` Prüfung |
+| GET | `/v1/local-payments/ramps` | `onramp:read` | Die Rampen des Aufrufers im Netzwerk des Schlüssels, neueste zuerst |
+| GET | `/v1/local-payments/ramps/{id}` | `onramp:read` | Eine Rampe, beim Partner aktualisiert, solange sie offen ist |
 | POST | `/v1/local-payments/webhooks` | keiner (`@Public()`, signiert) | Status- und Onboarding-Änderungen der Nutzer des Partners |
 
 - **Eine Person pro Konto und Netzwerk.** Ein Produktionsschlüssel prüft in der Produktion des Partners, ein Sandbox-Schlüssel in seiner Sandbox. Der geteilte öffentliche Schlüssel wird mit `403 account_required` abgelehnt: Jede anonyme Wallet ist dieser eine Consumer. Eine Steuernummer oder E-Mail, die schon unter einem anderen Konto geprüft ist, ergibt `409 identity_in_use`; eine Person, die der Partner nicht prüfen kann, ergibt `400 identity_refused`, ohne den Grund zu nennen.
 - **Was gespeichert wird.** Die Nutzernummer des Partners, der Status, jede veröffentlichte Aufgabe, das Land und die letzten drei Ziffern der Steuernummer (`local_payments_verification`). Steuernummer, E-Mail, persönliche Daten und Dokument gehen an den Partner und nirgendwo sonst hin: Das Dokument wird direkt zum einmaligen Link des Partners hochgeladen (90 Sekunden), nie über diesen Dienst, und der Fehlertext des Partners wird nie protokolliert oder weitergegeben.
+- **Rampen.** Jede Rampe ist ein Vorgang, den der Partner vollständig ausführt: Er wartet auf das Geld bei `deposit` (Landeswährung auf ein Bankkonto, einen Alias oder einen Zahlungscode bei einem Kauf; den Stablecoin an die eigene Einzahlungsadresse der Person auf `network` bei einem Verkauf), ordert und zahlt aus. Ein Kauf liefert USDC oder USDT auf Stellar, Solana, Ethereum, Polygon, Base, Arbitrum, BNB Chain oder Tron (jedes Netzwerk trägt nur die Stablecoins, die der Partner dafür listet) an die angegebene `address`; ein Verkauf zahlt ARS, BRL, MXN, CLP, PEN oder COP auf das eigene Konto der Person, von dem nur die letzten vier Zeichen gespeichert werden. Ein Verkauf kann auf Stellar noch nicht finanziert werden, bis der Partner bestätigt, wie er eine Einzahlung dort zuordnet. Status: `creating`, `awaiting_deposit`, `processing`, `completed`, `cancelled`, bewegt durch das `SYNTHETIC_STATUS_UPDATE` des Partners und durch Lesezugriffe (höchstens alle 15 Sekunden, solange sie offen ist). Die Id der Rampe ist die `externalId` des Vorgangs beim Partner, daher wird eine Anlage ohne Antwort über sie wiedergefunden; derselbe `Idempotency-Key` mit denselben Bedingungen liefert dieselbe Rampe, mit anderen Bedingungen ergibt er `409 idempotency_conflict`. Angebote sind unverbindlich: Der Auftrag wird bei der Ausführung neu bepreist.
 - **Eine Anlage, die mittendrin abbricht, geht nicht verloren.** Die Id der Zeile ist die `externalId` der Person beim Partner. Antwortet der Partner auf eine Anlage nicht, bleibt die Zeile erhalten, und der nächste Versuch übernimmt die Person, die er vielleicht angelegt hat; eine Ablehnung löscht die Zeile, damit es erneut versucht werden kann.
 - **Der Webhook.** `POST /v1/local-payments/webhooks` ist `@Public()` und nicht im OpenAPI-Vertrag. Eine Zustellung wird nur angenommen, wenn `md-webhook-signature` der hexadezimale HMAC-SHA256 unter `MANTECA_WEBHOOK_SECRET` oder `MANTECA_SANDBOX_WEBHOOK_SECRET` über den Body oder über seine Serialisierung mit sortierten Schlüsseln ist (der Partner dokumentiert beides); das Geheimnis, das passt, bestimmt das Netzwerk. Alles andere ist `401 webhook_signature_invalid`, was der Partner nicht wiederholt. Der Umschlag trägt keine Id, daher wird jede Zustellung vor der Anwendung unter dem SHA-256 ihres Bodys gespeichert, und eine Wiederholung wird einmal angewendet. Eine ältere Meldung überschreibt nie einen neueren Stand (das `updatedAt` des Partners), und ein Ereignis, das nur einen Teil des Nutzers trägt, löscht nie den Rest. Lesezugriffe aktualisieren sich höchstens alle 30 Sekunden beim Partner und liefern den letzten bekannten Stand, solange er nicht erreichbar ist.
 - **Schritte für den Betreiber.** `MANTECA_SANDBOX_API_KEY` und `MANTECA_SANDBOX_WEBHOOK_SECRET` setzen (und das Produktionspaar), `manteca` zu `PLUGINS_ENABLED` hinzufügen und `<gateway>/v1/local-payments/webhooks` beim Partner mit dem Geheimnis dieser Umgebung registrieren (sein `PATCH /crypto/v2/company`, `notificationInfo`). Das Gateway braucht eine schlüssellose Route genau für `POST /v1/local-payments/webhooks`, die den Body unverändert durchreicht; es darf nur die vier Webhook-Adressen des Partners zulassen (`18.229.68.94`, `15.229.180.233`, `177.71.146.43`, `18.230.111.80`).
@@ -2782,7 +2791,7 @@ eingeschaltet werden.
 | `defindex` | `/v1/defindex` — DeFindex-Vaults auf Stellar |
 | `eldorado` | `/v1/onramp/p2p` und `/v1/offramp/p2p`: Tokens auf jeder Chain, die der P2P-Marktplatz von El Dorado listet, mit Landeswährung gekauft und gegen sie verkauft; Zahlungsanforderungen per QR-Code, bezahlt über das schlüssellose `/v1/payment-links/fiat/{id}`; der Order-Webhook des Marktplatzes |
 | `koywe` | `/v1/onramp/transfer/account` und das schlüssellose `/v1/payment-links/fiat/{id}/transfers`: Zahlungsanforderungen, per Banküberweisung in ARS auf das eigene Konto des Verkäufers beim Banküberweisungspartner bezahlt und in den Token der Anforderung umgewandelt; der Webhook des Partners. Braucht `eldorado` |
-| `manteca` | `/v1/local-payments/verification`: die Identitätsprüfung des Kontoinhabers beim regionalen Zahlungspartner, die lokale Zahlungen in Lateinamerika zuerst brauchen; der Webhook des Partners |
+| `manteca` | `/v1/local-payments/verification` und `/v1/local-payments/ramps`: die Identitätsprüfung des Kontoinhabers beim regionalen Zahlungspartner sowie Käufe und Verkäufe von USDC und USDT gegen Landeswährung in Lateinamerika; der Webhook des Partners |
 | `trustless-work` | `/v1/protected-payments`, das schlüssellose `/v1/protected-payment-links` und `/v1/admin/protected-payments`: geschützte Zahlungen auf Trustless Work (Stellar) |
 
 - **Nicht aufgeführt, nicht vorhanden.** Ein natives Plugin, das `PLUGINS_ENABLED`
@@ -2819,6 +2828,12 @@ eingeschaltet werden.
   einzige Routengruppe eines nativen Plugins, die keinen API-Key verlangt.
 
 ## Upgrade — Breaking Changes und Deploy-Hinweise
+
+### Lokale Zahlungen: Käufe und Verkäufe, und eine Tabelle
+
+- **Die Migration `20261203150000_local_payments_ramps`** legt `local_payments_ramp` an. Nur eine neue Tabelle.
+- **Neue Routen** (Plugin `manteca`): `GET /v1/local-payments/ramps/quote`, `POST` und `GET /v1/local-payments/ramps`, `GET /v1/local-payments/ramps/{id}`. Kein neuer Fehlercode: Eine Rampe, bevor die Prüfung `active` ist, ergibt `409 verification_required`. Neue Budgets: `local-payments:ramps` (10 pro Minute) und `local-payments:ramp-quotes` (60).
+- **Nichts zu konfigurieren** über die vorhandenen Variablen des Plugins hinaus; das `SYNTHETIC_STATUS_UPDATE` des Partners kommt am bereits registrierten Webhook an.
 
 ### Lokale Zahlungen: ein neues natives Plugin und zwei Tabellen
 

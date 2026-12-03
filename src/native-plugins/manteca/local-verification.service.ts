@@ -230,6 +230,39 @@ export class LocalVerificationService {
   }
 
   /**
+   * The partner's user number of the person who may operate for this
+   * consumer on this network: a verification that is `active`. Anything else
+   * is `409 verification_required`, saying what is missing.
+   */
+  async operatingUser(
+    consumerId: string,
+    network: StellarNetwork,
+  ): Promise<string> {
+    const row = await this.find(consumerId, network);
+    if (!row?.providerUserId) {
+      throw ApiError.conflict(
+        ApiErrorCode.VerificationRequired,
+        'Start a verification first: POST /v1/local-payments/verification.',
+      );
+    }
+    if (row.status !== 'active') {
+      throw ApiError.conflict(
+        ApiErrorCode.VerificationRequired,
+        `Your verification is ${row.status === 'inactive' ? 'inactive' : 'not complete yet'}: local payments need it active (GET /v1/local-payments/verification).`,
+      );
+    }
+    return row.providerUserId;
+  }
+
+  /** The partner's user number for this consumer on this network, active or not; null without one. */
+  async userNumber(
+    consumerId: string,
+    network: StellarNetwork,
+  ): Promise<string | null> {
+    return (await this.find(consumerId, network))?.providerUserId ?? null;
+  }
+
+  /**
    * Applies a user the partner reported in a webhook, unless it is older than
    * what the row holds. The row is found by the partner's user number, or by
    * its own id (the `externalId`) when the creation's answer was lost.
