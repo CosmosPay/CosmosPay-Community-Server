@@ -15289,6 +15289,497 @@ paths:
           limit: 10
           windowMs: 60000
       security: []
+  /v1/local-payments/verification:
+    get:
+      description: >-
+        Where your verification stands on the key’s network: `none` until you
+        start one, `onboarding` with the required tasks still `pendingTasks`,
+        `active` once you may operate, or `inactive`. Refreshed from the
+        regional payments partner at most every 30 seconds; while the partner
+        cannot be reached the last known state is answered. The shared public
+        key is refused with `403 account_required`.
+
+
+        Requires the `onramp:read` scope. The shared public key may call it.
+      operationId: LocalVerificationController_view_v1
+      parameters: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerificationEntity"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >-
+            `insufficient_scope`: The API key does not hold the scope this route
+            requires
+
+
+            `gateway_required`: The request did not arrive through the APISIX
+            gateway
+
+
+            `account_required`: The shared public key cannot hold a bank
+            transfer account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                insufficient_scope:
+                  summary: "insufficient_scope: The API key does not hold the scope this route
+                    requires"
+                  value:
+                    statusCode: 403
+                    code: insufficient_scope
+                    error: Forbidden
+                    message: "This API key is missing the required scope(s): swaps:write"
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                gateway_required:
+                  summary: "gateway_required: The request did not arrive through the APISIX
+                    gateway"
+                  value:
+                    statusCode: 403
+                    code: gateway_required
+                    error: Forbidden
+                    message: Request did not originate from the gateway
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                account_required:
+                  summary: "account_required: The shared public key cannot hold a bank transfer
+                    account"
+                  value:
+                    statusCode: 403
+                    code: account_required
+                    error: Forbidden
+                    message: "Local payments need a Cosmos Pay account: sign in to use your own API
+                      key."
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "500":
+          $ref: "#/components/responses/InternalError"
+      summary: Read your identity verification
+      tags:
+        - local-payments
+      x-cosmos-public-key: true
+      x-cosmos-scopes:
+        - onramp:read
+    post:
+      description: >-
+        Registers you, one person, with the regional payments partner on the
+        key’s network: your country, tax id and email, and optionally your
+        personal data and declarations. The partner runs the checks and reports
+        each task; upload your document next. Only the country and the last
+        three digits of the tax id are kept here. `409 verification_exists` once
+        one is started, `409 identity_in_use` when the tax id or email is
+        verified under another account, `400 identity_refused` when the partner
+        cannot verify the person. The shared public key is refused with `403
+        account_required`.
+
+
+        Requires the `onramp:write` scope. The shared public key may call it.
+      operationId: LocalVerificationController_start_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartVerificationDto"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerificationEntity"
+          headers:
+            ratelimit-limit:
+              description: Requests allowed in the current window.
+              schema:
+                type: integer
+                example: 30
+            ratelimit-remaining:
+              description: Requests left in the current window.
+              schema:
+                type: integer
+                example: 0
+            ratelimit-reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+                example: 42
+        "400":
+          description: |-
+            `validation_failed`: The body, query or headers failed validation
+
+            `identity_refused`: The person cannot be verified
+
+            `provider_error`: The upstream provider refused the request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                validation_failed:
+                  summary: "validation_failed: The body, query or headers failed validation"
+                  value:
+                    statusCode: 400
+                    code: validation_failed
+                    error: Bad Request
+                    message:
+                      - amount must be a positive decimal string
+                      - destination must be a valid Stellar public key
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                identity_refused:
+                  summary: "identity_refused: The person cannot be verified"
+                  value:
+                    statusCode: 400
+                    code: identity_refused
+                    error: Bad Request
+                    message: This person cannot be verified for local payments.
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+                provider_error:
+                  summary: "provider_error: The upstream provider refused the request"
+                  value:
+                    statusCode: 400
+                    code: provider_error
+                    error: Bad Request
+                    message: "The regional payments partner refused these details: check the tax id,
+                      the email and the personal data."
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >-
+            `insufficient_scope`: The API key does not hold the scope this route
+            requires
+
+
+            `gateway_required`: The request did not arrive through the APISIX
+            gateway
+
+
+            `account_required`: The shared public key cannot hold a bank
+            transfer account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                insufficient_scope:
+                  summary: "insufficient_scope: The API key does not hold the scope this route
+                    requires"
+                  value:
+                    statusCode: 403
+                    code: insufficient_scope
+                    error: Forbidden
+                    message: "This API key is missing the required scope(s): swaps:write"
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                gateway_required:
+                  summary: "gateway_required: The request did not arrive through the APISIX
+                    gateway"
+                  value:
+                    statusCode: 403
+                    code: gateway_required
+                    error: Forbidden
+                    message: Request did not originate from the gateway
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                account_required:
+                  summary: "account_required: The shared public key cannot hold a bank transfer
+                    account"
+                  value:
+                    statusCode: 403
+                    code: account_required
+                    error: Forbidden
+                    message: "Local payments need a Cosmos Pay account: sign in to use your own API
+                      key."
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "409":
+          description: |-
+            `verification_exists`: A verification already exists on this network
+
+            `identity_in_use`: The tax id or email belongs to another account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                verification_exists:
+                  summary: "verification_exists: A verification already exists on this network"
+                  value:
+                    statusCode: 409
+                    code: verification_exists
+                    error: Conflict
+                    message: "This account already started a verification on this network: read it
+                      with GET /v1/local-payments/verification."
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+                identity_in_use:
+                  summary: "identity_in_use: The tax id or email belongs to another account"
+                  value:
+                    statusCode: 409
+                    code: identity_in_use
+                    error: Conflict
+                    message: This tax id or email is already verified under another account. Sign in
+                      with that account.
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          description: >-
+            `local_payments_unavailable`: Local payments cannot be served right
+            now
+
+
+            `misconfigured`: A server-side configuration error: retrying will
+            not help
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                local_payments_unavailable:
+                  summary: "local_payments_unavailable: Local payments cannot be served right now"
+                  value:
+                    statusCode: 503
+                    code: local_payments_unavailable
+                    error: Service Unavailable
+                    message: "Local payments are not available right now: retry shortly."
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+                misconfigured:
+                  summary: "misconfigured: A server-side configuration error: retrying will not
+                    help"
+                  value:
+                    statusCode: 503
+                    code: misconfigured
+                    error: Service Unavailable
+                    message: Local payments are not available on this deployment.
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "504":
+          $ref: "#/components/responses/UpstreamTimeout"
+      summary: Start your identity verification
+      tags:
+        - local-payments
+      x-cosmos-public-key: true
+      x-cosmos-rate-limit:
+        - name: local-payments:verification
+          limit: 5
+          windowMs: 60000
+      x-cosmos-scopes:
+        - onramp:write
+      x-cosmos-upstream:
+        - Regional payments partner
+  /v1/local-payments/verification/documents:
+    post:
+      description: >-
+        A one-time link to upload one side of your identity document to: `PUT`
+        the file to `uploadUrl` within 90 seconds. The file goes straight to the
+        regional payments partner and never through Cosmos Pay. Upload both
+        `FRONT` and `BACK` (a one-page document sends the same image twice); the
+        `identity_document` task then moves on its own. `409
+        verification_required` before a verification is started. The shared
+        public key is refused with `403 account_required`.
+
+
+        Requires the `onramp:write` scope. The shared public key may call it.
+      operationId: LocalVerificationController_documentUpload_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DocumentUploadDto"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentUploadEntity"
+          headers:
+            ratelimit-limit:
+              description: Requests allowed in the current window.
+              schema:
+                type: integer
+                example: 30
+            ratelimit-remaining:
+              description: Requests left in the current window.
+              schema:
+                type: integer
+                example: 0
+            ratelimit-reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+                example: 42
+        "400":
+          description: |-
+            `validation_failed`: The body, query or headers failed validation
+
+            `provider_error`: The upstream provider refused the request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                validation_failed:
+                  summary: "validation_failed: The body, query or headers failed validation"
+                  value:
+                    statusCode: 400
+                    code: validation_failed
+                    error: Bad Request
+                    message:
+                      - amount must be a positive decimal string
+                      - destination must be a valid Stellar public key
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                provider_error:
+                  summary: "provider_error: The upstream provider refused the request"
+                  value:
+                    statusCode: 400
+                    code: provider_error
+                    error: Bad Request
+                    message: "The regional payments partner refused this upload: check the file name
+                      and its extension."
+                    path: /v1/local-payments/verification/documents
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >-
+            `insufficient_scope`: The API key does not hold the scope this route
+            requires
+
+
+            `gateway_required`: The request did not arrive through the APISIX
+            gateway
+
+
+            `account_required`: The shared public key cannot hold a bank
+            transfer account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                insufficient_scope:
+                  summary: "insufficient_scope: The API key does not hold the scope this route
+                    requires"
+                  value:
+                    statusCode: 403
+                    code: insufficient_scope
+                    error: Forbidden
+                    message: "This API key is missing the required scope(s): swaps:write"
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                gateway_required:
+                  summary: "gateway_required: The request did not arrive through the APISIX
+                    gateway"
+                  value:
+                    statusCode: 403
+                    code: gateway_required
+                    error: Forbidden
+                    message: Request did not originate from the gateway
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                account_required:
+                  summary: "account_required: The shared public key cannot hold a bank transfer
+                    account"
+                  value:
+                    statusCode: 403
+                    code: account_required
+                    error: Forbidden
+                    message: "Local payments need a Cosmos Pay account: sign in to use your own API
+                      key."
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "409":
+          description: "`verification_required`: No verification has been started yet"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                verification_required:
+                  summary: "verification_required: No verification has been started yet"
+                  value:
+                    statusCode: 409
+                    code: verification_required
+                    error: Conflict
+                    message: "Start a verification first: POST /v1/local-payments/verification."
+                    path: /v1/local-payments/verification/documents
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          description: >-
+            `local_payments_unavailable`: Local payments cannot be served right
+            now
+
+
+            `misconfigured`: A server-side configuration error: retrying will
+            not help
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                local_payments_unavailable:
+                  summary: "local_payments_unavailable: Local payments cannot be served right now"
+                  value:
+                    statusCode: 503
+                    code: local_payments_unavailable
+                    error: Service Unavailable
+                    message: "Local payments are not available right now: retry shortly."
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+                misconfigured:
+                  summary: "misconfigured: A server-side configuration error: retrying will not
+                    help"
+                  value:
+                    statusCode: 503
+                    code: misconfigured
+                    error: Service Unavailable
+                    message: Local payments are not available on this deployment.
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "504":
+          $ref: "#/components/responses/UpstreamTimeout"
+      summary: Get a link to upload your identity document
+      tags:
+        - local-payments
+      x-cosmos-public-key: true
+      x-cosmos-rate-limit:
+        - name: local-payments:documents
+          limit: 10
+          windowMs: 60000
+      x-cosmos-scopes:
+        - onramp:write
+      x-cosmos-upstream:
+        - Regional payments partner
   /v1/protected-payments:
     post:
       description: >-
@@ -18723,6 +19214,10 @@ tags:
     description: "Charges in pesos paid by bank transfer: your bank transfer
       account, opened in your name and verified on a hosted form, which payers
       of your QR charges transfer to."
+  - name: local-payments
+    description: Local money in Latin America through the regional payments partner.
+      Verify the account holder once (their country, tax id and identity
+      document) and read where the verification stands.
   - name: offramp
     description: "Fiat out: quotes and payouts."
   - name: p2p-offramp
@@ -33057,6 +33552,305 @@ components:
         - bank
         - documentHint
         - expiresAt
+    VerificationTaskEntity:
+      type: object
+      properties:
+        task:
+          type: string
+          example: identity_document
+          enum:
+            - email_validation
+            - identity_declaration
+            - personal_data
+            - personal_data_accounts
+            - terms_acceptance
+            - political_exposure
+            - security_validation
+            - bank_account
+            - fep_documentation
+            - pep_documentation
+            - identity_document
+            - selfie
+            - liveness
+        required:
+          type: boolean
+          example: true
+          description: Whether the person must complete it before operating.
+        status:
+          type: string
+          example: pending
+          enum:
+            - pending
+            - in_progress
+            - failed
+            - completed
+            - expired
+      description: One step of the person’s verification at the regional payments partner.
+      required:
+        - task
+        - required
+        - status
+    VerificationEntity:
+      type: object
+      properties:
+        status:
+          type: string
+          example: onboarding
+          enum:
+            - none
+            - onboarding
+            - active
+            - inactive
+          description: "`none` until a verification is started, `onboarding` while
+            required tasks are left (see `pendingTasks`), `active` once the
+            person may operate, `inactive` when the partner disabled them (a
+            politically exposed person waiting for documentation reads the
+            same)."
+        country:
+          type: string
+          example: AR
+          enum:
+            - AR
+            - BO
+            - BR
+            - CL
+            - CO
+            - CR
+            - GT
+            - MX
+            - PA
+            - PE
+            - PH
+            - PY
+          nullable: true
+          description: The country it was started for; null with `none`.
+        taxIdHint:
+          type: object
+          example: "006"
+          nullable: true
+          description: The last three digits of the tax id; null with `none`.
+        tasks:
+          type: array
+          items:
+            $ref: "#/components/schemas/VerificationTaskEntity"
+        pendingTasks:
+          example:
+            - identity_document
+          description: The required tasks not yet completed. `identity_document` is done
+            by uploading both sides of the document (`POST
+            /v1/local-payments/verification/documents`).
+          type: array
+          items:
+            type: string
+        updatedAt:
+          type: object
+          example: 2026-12-03T12:00:00.000Z
+          nullable: true
+          description: When this last changed; null with `none`.
+      description: Where the account holder’s identity verification stands on the
+        key’s network. The partner runs it; this mirrors what it reported.
+      required:
+        - status
+        - tasks
+        - pendingTasks
+    VerificationAddressDto:
+      type: object
+      properties:
+        street:
+          type: string
+          example: Av. Siempre Viva
+          description: The street.
+        numeration:
+          type: string
+          example: "742"
+          description: The street number.
+        floor:
+          type: string
+          example: "3"
+          description: The floor.
+        apartment:
+          type: string
+          example: B
+          description: The apartment.
+        locality:
+          type: string
+          example: Palermo
+          description: The city or locality.
+        province:
+          type: string
+          example: Buenos Aires
+          description: The province or state.
+        postalCode:
+          type: string
+          example: "1425"
+          description: The postal code.
+      description: The person’s home address.
+      required:
+        - street
+    VerificationPersonalDataDto:
+      type: object
+      properties:
+        name:
+          type: string
+          example: Ana
+          description: Given names, as on the document.
+        surname:
+          type: string
+          example: García
+          description: Surnames, as on the document.
+        sex:
+          type: string
+          example: F
+          enum:
+            - F
+            - M
+            - X
+          description: As on the document.
+        work:
+          type: string
+          example: Software developer
+          description: Occupation, free text.
+        birthDate:
+          type: string
+          example: 1990-01-31
+          description: Date of birth, `YYYY-MM-DD`.
+        phoneNumber:
+          type: string
+          example: "+5491123456789"
+          description: Phone number.
+        nationality:
+          type: string
+          example: Argentina
+          description: Nationality, the country’s full name.
+        maritalStatus:
+          type: string
+          example: Soltero
+          enum:
+            - Soltero
+            - Casado
+            - Divorciado
+            - Viudo
+            - Otros
+          description: Marital status, in the partner’s own words.
+        isPep:
+          type: boolean
+          example: false
+          description: "Whether the person is a politically exposed person. `true` is
+            final: a PEP needs proof of funds before operating."
+        isFep:
+          type: boolean
+          example: false
+          description: Whether the person is a foreign politically exposed person.
+        isFacta:
+          type: boolean
+          example: false
+          description: Whether the person is a United States person for FATCA.
+        address:
+          $ref: "#/components/schemas/VerificationAddressDto"
+      description: The person’s own data and declarations. In Argentina most of it is
+        read from official records by the tax id, so it may be left out;
+        elsewhere the partner may ask for it before the person can operate
+        (`pendingTasks`).
+      required:
+        - name
+        - surname
+        - sex
+        - work
+        - birthDate
+        - phoneNumber
+        - nationality
+        - maritalStatus
+        - isPep
+        - isFep
+        - isFacta
+    StartVerificationDto:
+      type: object
+      properties:
+        country:
+          type: string
+          example: AR
+          enum:
+            - AR
+            - BO
+            - BR
+            - CL
+            - CO
+            - CR
+            - GT
+            - MX
+            - PA
+            - PE
+            - PH
+            - PY
+          description: The country whose local money the person will use (ISO 3166-1
+            alpha-2).
+        taxId:
+          type: string
+          example: 20-12345678-6
+          description: The person’s national tax id in that country (a CUIT/CUIL in
+            Argentina, a CPF in Brazil), with or without dots, dashes or spaces.
+        email:
+          type: string
+          example: ana@example.com
+          description: The person’s email, printable ASCII only. One person per email.
+        personalData:
+          $ref: "#/components/schemas/VerificationPersonalDataDto"
+      description: "Who is being verified: one person, by their country, tax id and
+        email. Sent to the regional payments partner; only the country and the
+        last three digits of the tax id are kept here."
+      required:
+        - country
+        - taxId
+        - email
+    DocumentUploadDto:
+      type: object
+      properties:
+        side:
+          type: string
+          example: FRONT
+          enum:
+            - FRONT
+            - BACK
+        fileName:
+          type: string
+          example: dni-front.jpg
+          description: "The file’s name: letters, digits, dots, dashes or underscores,
+            ending in `.jpg`, `.jpeg`, `.png`, `.pdf`, `.heic` or `.webp` (the
+            extension must be the file’s)."
+      description: One side of the identity document. Send `FRONT` and `BACK`; a
+        one-page document (a passport) sends the same image as both.
+      required:
+        - side
+        - fileName
+    DocumentUploadEntity:
+      type: object
+      properties:
+        side:
+          type: string
+          example: FRONT
+          enum:
+            - FRONT
+            - BACK
+        method:
+          type: string
+          example: PUT
+          enum:
+            - PUT
+        uploadUrl:
+          type: string
+          example: https://storage.example.com/documents/upload?signature=abc
+          description: A one-time link; ask for a new one for every attempt.
+        expiresInSeconds:
+          type: number
+          example: 90
+      description: "Where to upload one side of the identity document: `PUT` the
+        file’s bytes to `uploadUrl` within `expiresInSeconds`. The file goes
+        straight to the partner, never through Cosmos Pay."
+      required:
+        - side
+        - method
+        - uploadUrl
+        - expiresInSeconds
     CreateProtectedPaymentDto:
       type: object
       properties:
@@ -35634,6 +36428,11 @@ components:
             - account_required
             - account_exists
             - invalid_tax_id
+            - verification_exists
+            - verification_required
+            - identity_in_use
+            - identity_refused
+            - local_payments_unavailable
             - session_expired
             - p2p_unavailable
             - invalid_email

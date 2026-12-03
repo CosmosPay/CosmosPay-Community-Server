@@ -325,6 +325,24 @@ export enum ApiErrorCode {
    */
   InvalidTaxId = 'invalid_tax_id',
 
+  // --- local payments: identity verification (native plugin `manteca`) -----
+  /** This consumer already started a verification on the key's network: read it, or continue it. */
+  VerificationExists = 'verification_exists',
+  /** The action needs a verification started first (`POST /v1/local-payments/verification`). */
+  VerificationRequired = 'verification_required',
+  /**
+   * The tax id or the email already belongs to a person verified under
+   * another account of this deployment: one person, one account.
+   */
+  IdentityInUse = 'identity_in_use',
+  /**
+   * The regional payments partner cannot verify this person. The reason is
+   * not given: it may be a compliance screening result the person is not to be told.
+   */
+  IdentityRefused = 'identity_refused',
+  /** The regional payments partner could not be reached or did not answer as expected. Retry shortly. */
+  LocalPaymentsUnavailable = 'local_payments_unavailable',
+
   // --- payment requests paid from the payer's page, P2P (direct, `eldorado`) --
   /**
    * The payer's `X-Payer-Session` is missing, altered, expired, or was issued

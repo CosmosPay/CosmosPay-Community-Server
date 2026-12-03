@@ -121,6 +121,8 @@ src/
     eldorado/                     P2P on-ramp और off-ramp: El Dorado पर स्थानीय मुद्रा और stablecoins (Arbitrum)
     koywe/                        QR charges के लिए ARS में bank transfers: sellers के accounts (hosted KYB), deposit
                                   instructions, partner का signed webhook, token में conversion, sweep
+    manteca/                      Latin America में local payments: regional payments partner के यहाँ account holder
+                                  की identity verification, partner का signed webhook
     trustless-work/               protected payments on Trustless Work (Stellar): client, envelope checks,
                                   sync / expiry / deadline jobs, the keyless buyer routes, admin/
   health/                         liveness/readiness probes (@Public)
@@ -285,6 +287,10 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | POST | `/v1/defindex/vaults/{vault}/deposit` | इनमें से कोई एक `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/vaults/{vault}/withdraw` | इनमें से कोई एक `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/submit` | इनमें से कोई एक `liquidity:write`, `swaps:write` |  |
+| GET | `/v1/local-payments/verification` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/verification` | `onramp:write` | ✓ |
+| POST | `/v1/local-payments/verification/documents` | `onramp:write` | ✓ |
+| POST | `/v1/local-payments/webhooks` | कोई नहीं: `@Public()`, regional payments partner द्वारा signed; OpenAPI contract में नहीं |  |
 | GET | `/v1/logs` | `payments:read` |  |
 | GET | `/v1/logs/webhooks` | `webhooks:read` |  |
 | GET | `/v1/offramp/p2p/market` | `offramp:read` | ✓ |
@@ -2377,6 +2383,28 @@ Argentina में payer एक QR charge को pesos में bank transfer 
 - **Webhook.** `POST /v1/onramp/transfer/webhooks` `@Public()` है और OpenAPI contract से बाहर है. Delivery तभी स्वीकार होती है जब `Koywe-Signature` raw body का `KOYWE_WEBHOOK_SECRET` या `KOYWE_SANDBOX_WEBHOOK_SECRET` के तहत lowercase hex HMAC-SHA256 हो, constant time में compare किया गया; जो secret verify करता है वही network तय करता है. बाकी सब `401 webhook_signature_invalid` है. कुछ भी apply करने से पहले हर envelope id रखा जाता है (redelivery कुछ नहीं बदलती), जवाब तुरंत जाता है और partner calls उसके बाद चलते हैं; केवल उसे store न कर पाने पर `5xx` जवाब जाता है, ताकि partner फिर भेजे.
 - **अटके conversions.** Partner की approval policy को API user के लिए हर merchant पर merchants बनाना, KYB trigger करना, virtual accounts, CRYPTO accounts और ONRAMP orders बनाना allow करना चाहिए. Policy द्वारा रोका गया order या account transfer को reason के साथ `converting` में रखता है, error के रूप में logged. एक sweep (हर minute, `OBSERVER_ENABLED` के साथ) बिना order वाले conversions फिर से try करता है (एक minute से, दोगुना होते हुए, अधिकतम एक घंटा), दस minute बाद अधूरे orders और हर दस minute pending KYB फिर से पढ़ता है. Failed order charge को merchant balance में pesos के साथ `processing` में छोड़ता है: ops.
 - **Operator steps.** हर environment के लिए एक बार webhook register करें `npm run bank-transfer:webhook -- register --network testnet` (और `public`) से; यह उस environment के webhook secret से sign करता है, और `list` और `ping --id <id>` उसे check करते हैं. Gateway को ठीक `POST /v1/onramp/transfer/webhooks` के लिए keyless route चाहिए जो body को बिना बदले आगे भेजे; `/v1/payment-links/*` पहले से keyless है. Sandbox पर `npm run bank-transfer:simulate -- --merchant <id> --amount 6000 --document 20123456786` शुरू से अंत तक एक deposit चलाता है. Scripts कोई secret print नहीं करते.
+## Latin America में local payments
+
+> **एक native plugin.** इस section की हर चीज़ `manteca` plugin है
+> (`src/native-plugins/manteca/`), जो तभी serve होता है जब `PLUGINS_ENABLED` में `manteca` हो।
+> इसके routes, इसके errors और published contract provider को "regional payments partner" कहते हैं;
+> सिर्फ़ इसके variables और इसके slug में उसका नाम है।
+
+Regional payments partner पूरे Latin America में local money चलाता है: local money और stablecoins के बीच ramps, local QR payments (QR 3.0, PIX, Yape, Bre-B और दूसरे) और virtual accounts। इनमें से हर एक को पहले verified account holder चाहिए, इसलिए यह release वही step serve करती है: व्यक्ति partner के यहाँ register होता है, partner KYC चलाता है (उसका end-user model), और partner का webhook हर task के आगे बढ़ने पर बताता है। Ramps, QR payments और accounts बाद की releases में, इसी verification पर आते हैं।
+
+| Method | Path | Scope | उद्देश्य |
+| ------ | ---- | ----- | -------- |
+| GET | `/v1/local-payments/verification` | `onramp:read` | Verification कहाँ है: status, tasks, क्या बाकी है |
+| POST | `/v1/local-payments/verification` | `onramp:write` | इसे शुरू करें: country, tax id, email और, चाहें तो, personal data |
+| POST | `/v1/local-payments/verification/documents` | `onramp:write` | Identity document की एक side upload करने का one-time link |
+| POST | `/v1/local-payments/webhooks` | कोई नहीं (`@Public()`, signed) | Partner के users के status और onboarding बदलाव |
+
+- **हर account और network पर एक व्यक्ति।** Production key partner के production में verify करती है, sandbox key उसके sandbox में। Shared public key `403 account_required` से refuse होती है: हर anonymous wallet वही एक consumer है। किसी दूसरे account में पहले से verified tax id या email `409 identity_in_use` है; जिस व्यक्ति को partner verify नहीं कर सकता वह `400 identity_refused` है, कारण बताए बिना।
+- **क्या रखा जाता है।** Partner का user number, status, हर published task, country और tax id के आखिरी तीन अंक (`local_payments_verification`)। Tax id, email, personal data और document partner के पास जाते हैं और कहीं नहीं: document सीधे partner के one-time link (90 seconds) पर upload होता है, कभी इस service से होकर नहीं, और partner का error text कभी log या relay नहीं होता।
+- **बीच में रुकी creation खोती नहीं।** Row का id partner के यहाँ व्यक्ति का `externalId` है। जब partner किसी creation का जवाब नहीं देता, row रखी जाती है और अगली कोशिश उस व्यक्ति को अपना लेती है जिसे partner ने शायद बना दिया हो; refusal row हटा देता है ताकि caller फिर कोशिश कर सके।
+- **Webhook.** `POST /v1/local-payments/webhooks` `@Public()` है और OpenAPI contract से बाहर है। Delivery तभी accept होती है जब `md-webhook-signature`, `MANTECA_WEBHOOK_SECRET` या `MANTECA_SANDBOX_WEBHOOK_SECRET` के तहत, body या उसके key-sorted serialization का hex HMAC-SHA256 हो (partner दोनों document करता है); जो secret verify करे वही network तय करता है। बाकी सब `401 webhook_signature_invalid` है, जिसे partner retry नहीं करता। Envelope में id नहीं होता, इसलिए हर delivery apply होने से पहले अपनी body के SHA-256 से store होती है, और retry एक बार ही apply होता है। पुरानी report कभी नई state को overwrite नहीं करती (partner का `updatedAt`), और user का सिर्फ़ हिस्सा लाने वाला event बाकी कभी नहीं मिटाता। Reads partner से ज़्यादा से ज़्यादा हर 30 seconds में refresh होते हैं और partner न मिलने पर आखिरी ज्ञात state serve करते हैं।
+- **Operator steps.** `MANTECA_SANDBOX_API_KEY` और `MANTECA_SANDBOX_WEBHOOK_SECRET` (और production जोड़ी) set करें, `manteca` को `PLUGINS_ENABLED` में जोड़ें, और `<gateway>/v1/local-payments/webhooks` को उस environment के secret के साथ partner के यहाँ register करें (उसका `PATCH /crypto/v2/company`, `notificationInfo`)। Gateway को ठीक `POST /v1/local-payments/webhooks` के लिए एक keyless route चाहिए जो body बिना बदले आगे भेजे; वह सिर्फ़ partner के चार webhook addresses (`18.229.68.94`, `15.229.180.233`, `177.71.146.43`, `18.230.111.80`) को आने दे सकता है।
+
 ## Plugins — एक slug के तहत extensions
 
 दूसरी टीमें अपनी technology को इस service में एक **plugin** के रूप में जोड़ती हैं:
@@ -2597,6 +2625,7 @@ seal होती हैं और कभी लौटाई नहीं जा
 | `defindex` | `/v1/defindex` — Stellar पर DeFindex vaults |
 | `eldorado` | `/v1/onramp/p2p` और `/v1/offramp/p2p`: El Dorado के P2P marketplace की सूची वाली हर chain पर tokens, स्थानीय मुद्रा से खरीदे और उसके बदले बेचे गए; QR से charges, जिनका भुगतान बिना key वाले `/v1/payment-links/fiat/{id}` से होता है; marketplace का order webhook |
 | `koywe` | `/v1/onramp/transfer/account` और keyless `/v1/payment-links/fiat/{id}/transfers`: bank transfer partner पर seller के अपने account में ARS bank transfer से चुकाए गए payment requests, request के token में converted; partner का webhook. `eldorado` चाहिए |
+| `manteca` | `/v1/local-payments/verification`: regional payments partner के यहाँ account holder की identity verification, जो Latin America में local payments को सबसे पहले चाहिए; partner का webhook |
 | `trustless-work` | `/v1/protected-payments`, बिना key वाले `/v1/protected-payment-links` और `/v1/admin/protected-payments`: Trustless Work (Stellar) पर सुरक्षित भुगतान |
 
 - **सूची में नहीं, तो मौजूद नहीं।** जिस native plugin का नाम `PLUGINS_ENABLED` में नहीं
@@ -2628,6 +2657,12 @@ seal होती हैं और कभी लौटाई नहीं जा
   plugins का अकेला route group हैं जो कोई API key नहीं लेता।
 
 ## अपग्रेड — breaking changes और deploy नोट्स
+
+### Local payments: एक नया native plugin और दो tables
+
+- **Migration `20261203120000_local_payments_verification`** `local_payments_verification` और `local_payments_webhook_event` बनाता है। सिर्फ़ नई tables।
+- **नए routes** (plugin `manteca`): `GET` और `POST /v1/local-payments/verification`, `POST /v1/local-payments/verification/documents` और `POST /v1/local-payments/webhooks`। नए error codes: `identity_refused` (400), `verification_exists`, `verification_required` और `identity_in_use` (409), `local_payments_unavailable` (503)। नए budgets: `local-payments:verification` (5 प्रति मिनट) और `local-payments:documents` (10)।
+- **Configure होने तक बंद:** `manteca` को `PLUGINS_ENABLED` में जोड़ें, हर environment के `MANTECA_*` variables set करें, gateway route जोड़ें और webhook register करें (देखें *Latin America में local payments*)।
 
 ### payer के page से P2P marketplace के ज़रिए चुकाए गए charges (direct)
 
@@ -3848,6 +3883,11 @@ type दोबारा बनाए बिना enum value drop नहीं �
 | `KOYWE_ACCOUNT_HOLDER` | नहीं | — | Pooled account के लिए दिखाया गया holder |
 | `KOYWE_ALIAS`, `KOYWE_CVU` | नहीं | — | Pooled account का alias और CVU (22 अंक) बदलते हैं |
 | `KOYWE_MIN_ARS`, `KOYWE_MAX_ARS` | नहीं | `1000`, `5000000` | वे amounts जो एक charge bank transfer से माँग सकता है |
+| `MANTECA_API_URL` | नहीं | `https://api.manteca.dev` | Regional payments partner का production API (`public` network) |
+| `MANTECA_API_KEY` | mainnet पर local payments के लिए | — | Partner की API key, पूरे account के लिए: सिर्फ़ server पर रखें। `MANTECA_WEBHOOK_SECRET` के साथ यह mainnet पर local payments चालू करती है। Sandbox वाली से अलग होनी चाहिए |
+| `MANTECA_WEBHOOK_SECRET` | API key के साथ | — | Partner के webhooks के लिए उसके यहाँ registered secret (32 characters या ज़्यादा)। Sandbox वाले से अलग होना चाहिए |
+| `MANTECA_SANDBOX_API_URL` | नहीं | `https://sandbox.manteca.dev` | Partner का sandbox (`testnet` network; कोई असली पैसा नहीं चलता) |
+| `MANTECA_SANDBOX_API_KEY`, `MANTECA_SANDBOX_WEBHOOK_SECRET` | testnet पर local payments के लिए | — | Sandbox के लिए वही जोड़ी |
 | `TRUSTLESS_WORK_API_KEY_TESTNET` | testnet पर सुरक्षित भुगतान के लिए | — | testnet के लिए Trustless Work की API key (`dev` keys)। Routes केवल `PLUGINS_ENABLED` में `trustless-work` होने पर मौजूद हैं; key के बिना वे testnet पर `503 misconfigured` लौटाते हैं। `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` भी ज़रूरी है |
 | `TRUSTLESS_WORK_BASE_URL_TESTNET` | नहीं | `https://dev.api.trustlesswork.com` | testnet के लिए Trustless Work की V1 API |
 | `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` | API key के साथ | — | Cosmos Pay का platform account (S...): deploys और platform के disputes sign करता है, उनका XLM चुकाता है और platform fee प्राप्त करता है। USDC को trust करना ज़रूरी है। एक hot key: इसकी fees sweep करें |

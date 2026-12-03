@@ -1,0 +1,197 @@
+import { createHmac } from 'node:crypto';
+import { Logger } from '@nestjs/common';
+import { ApiErrorCode } from '@/common/errors/api-error';
+import { LocalPaymentsWebhooks } from '@/native-plugins/manteca/local-payments-webhooks.service';
+import { mantecaDb } from '@/native-plugins/manteca/manteca-memory-db.fake-spec';
+
+const SANDBOX_SECRET = 'sandbox-webhook-secret-sandbox-webhook-secret';
+const PRODUCTION_SECRET = 'production-webhook-secret-production-secret';
+
+function signed(body: unknown, secret = SANDBOX_SECRET) {
+  const raw = Buffer.from(JSON.stringify(body));
+  return {
+    rawBody: raw,
+    signature: createHmac('sha256', secret).update(raw).digest('hex'),
+  };
+}
+
+const onboardingUpdate = (status = 'ACTIVE') => ({
+  event: 'USER_ONBOARDING_UPDATE',
+  data: {
+    user: {
+      numberId: '10001',
+      externalId: 'ver_1',
+      email: 'ana@example.com',
+      status,
+      updatedAt: '2026-12-03T13:00:00.000Z',
+      onboarding: {
+        IDENTITY_VALIDATION: { required: true, status: 'COMPLETED' },
+      },
+    },
+    updatedTasks: [],
+  },
+});
+
+function setup() {
+  const db = mantecaDb();
+  const config = {
+    get: jest.fn(() => ({
+      environments: {
+        public: {
+          apiUrl: 'https://api.manteca.example',
+          apiKey: 'p',
+          webhookSecret: PRODUCTION_SECRET,
+        },
+        testnet: {
+          apiUrl: 'https://sandbox.manteca.example',
+          apiKey: 's',
+          webhookSecret: SANDBOX_SECRET,
+        },
+      },
+    })),
+  };
+  const verifications = {
+    applyReported: jest.fn(() => Promise.resolve(true)),
+  };
+  const webhooks = new LocalPaymentsWebhooks(
+    config as never,
+    db as never,
+    verifications as never,
+  );
+  return { db, verifications, webhooks };
+}
+
+async function failure(promise: Promise<unknown>) {
+  try {
+    await promise;
+  } catch (error) {
+    return error as { code: string; getStatus(): number };
+  }
+  throw new Error('expected the call to fail');
+}
+
+describe('LocalPaymentsWebhooks', () => {
+  beforeEach(() => {
+    for (const level of ['log', 'warn', 'error'] as const) {
+      jest.spyOn(Logger.prototype, level).mockImplementation();
+    }
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('applies a user event to the network whose secret signed it, once per body', async () => {
+    const { db, verifications, webhooks } = setup();
+    const delivery = signed(onboardingUpdate());
+
+    await expect(webhooks.receive(delivery)).resolves.toEqual({
+      received: true,
+    });
+    await webhooks.receive(delivery);
+
+    expect(verifications.applyReported).toHaveBeenCalledTimes(1);
+    expect(verifications.applyReported).toHaveBeenCalledWith('testnet', {
+      numberId: '10001',
+      externalId: 'ver_1',
+      status: 'active',
+      tasks: { IDENTITY_VALIDATION: { required: true, status: 'completed' } },
+      updatedAt: new Date('2026-12-03T13:00:00.000Z'),
+    });
+    expect(db.localPaymentsWebhookEvent.rows).toHaveLength(1);
+    expect(db.localPaymentsWebhookEvent.rows[0]).toMatchObject({
+      network: 'testnet',
+      event: 'USER_ONBOARDING_UPDATE',
+      processedAt: expect.any(Date),
+    });
+    expect(JSON.stringify(db.localPaymentsWebhookEvent.rows)).not.toContain(
+      'ana@example.com',
+    );
+  });
+
+  it('accepts the key-sorted signature the provider’s sample computes', async () => {
+    const { verifications, webhooks } = setup();
+    const body = onboardingUpdate();
+    const raw = Buffer.from(JSON.stringify(body));
+    const sortedSignature = createHmac('sha256', PRODUCTION_SECRET)
+      .update(
+        '{"data":{"updatedTasks":[],"user":{"email":"ana@example.com","externalId":"ver_1","numberId":"10001","onboarding":{"IDENTITY_VALIDATION":{"required":true,"status":"COMPLETED"}},"status":"ACTIVE","updatedAt":"2026-12-03T13:00:00.000Z"}},"event":"USER_ONBOARDING_UPDATE"}',
+      )
+      .digest('hex');
+
+    await webhooks.receive({ rawBody: raw, signature: sortedSignature });
+
+    expect(verifications.applyReported).toHaveBeenCalledWith(
+      'public',
+      expect.anything(),
+    );
+  });
+
+  it('applies again a delivery recorded but never applied', async () => {
+    const { db, verifications, webhooks } = setup();
+    const delivery = signed(onboardingUpdate());
+    verifications.applyReported.mockRejectedValueOnce(new Error('db down'));
+
+    await expect(webhooks.receive(delivery)).rejects.toThrow('db down');
+    expect(db.localPaymentsWebhookEvent.rows[0].processedAt).toBeNull();
+
+    await webhooks.receive(delivery);
+    expect(verifications.applyReported).toHaveBeenCalledTimes(2);
+    expect(db.localPaymentsWebhookEvent.rows[0].processedAt).toBeInstanceOf(
+      Date,
+    );
+  });
+
+  it('refuses a forgery, an unsigned and an empty delivery with 401, writing nothing', async () => {
+    const { db, verifications, webhooks } = setup();
+    const forged = signed(onboardingUpdate(), 'x'.repeat(48));
+
+    for (const delivery of [
+      forged,
+      { rawBody: forged.rawBody, signature: undefined },
+      { rawBody: Buffer.alloc(0), signature: forged.signature },
+      { rawBody: undefined, signature: forged.signature },
+    ]) {
+      const error = await failure(webhooks.receive(delivery));
+      expect(error.code).toBe(ApiErrorCode.WebhookSignatureInvalid);
+      expect(error.getStatus()).toBe(401);
+    }
+    expect(db.localPaymentsWebhookEvent.rows).toEqual([]);
+    expect(verifications.applyReported).not.toHaveBeenCalled();
+  });
+
+  it('records and acknowledges an event this release does not act on', async () => {
+    const { db, verifications, webhooks } = setup();
+
+    await webhooks.receive(
+      signed({ event: 'SYNTHETIC_STATUS_UPDATE', data: { id: 's_1' } }),
+    );
+
+    expect(verifications.applyReported).not.toHaveBeenCalled();
+    expect(db.localPaymentsWebhookEvent.rows).toEqual([
+      expect.objectContaining({
+        event: 'SYNTHETIC_STATUS_UPDATE',
+        processedAt: null,
+      }),
+    ]);
+  });
+
+  it('acknowledges a signed body it cannot read, recording nothing', async () => {
+    const { db, webhooks } = setup();
+    const raw = Buffer.from('not json');
+    const signature = createHmac('sha256', SANDBOX_SECRET)
+      .update(raw)
+      .digest('hex');
+
+    await expect(
+      webhooks.receive({ rawBody: raw, signature }),
+    ).resolves.toEqual({ received: true });
+    await webhooks.receive(signed({ data: {} }));
+    expect(db.localPaymentsWebhookEvent.rows).toEqual([]);
+  });
+
+  it('acknowledges a user event that names no user', async () => {
+    const { verifications, webhooks } = setup();
+    await webhooks.receive(
+      signed({ event: 'USER_STATUS_UPDATE', data: { status: 'ACTIVE' } }),
+    );
+    expect(verifications.applyReported).not.toHaveBeenCalled();
+  });
+});
