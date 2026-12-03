@@ -163,5 +163,145 @@ export const MANTECA_USER_EVENTS = [
   'USER_CRIPTO_STATUS_UPDATE',
 ] as const;
 
+/** The webhook event a synthetic operation (a ramp, a QR payment) reports its progress with. */
+export const MANTECA_SYNTHETIC_EVENT = 'SYNTHETIC_STATUS_UPDATE';
+
 /** The longest event name kept (the provider's are short upper-case words). */
 export const MANTECA_EVENT_NAME_MAX = 64;
+
+// --- Ramps: local money <-> stablecoins (synthetics `ramp-on` / `ramp-off`) ---
+
+/** The stablecoins a ramp buys or sells. */
+export const RAMP_ASSETS = ['USDC', 'USDT'] as const;
+export type RampAsset = (typeof RAMP_ASSETS)[number];
+
+/** A purchase (local money in, a stablecoin out) or a sale (a stablecoin in, local money out). */
+export const RAMP_SIDES = ['buy', 'sell'] as const;
+export type RampSide = (typeof RAMP_SIDES)[number];
+
+/** Which side of the order `amount` names. */
+export const RAMP_AMOUNT_UNITS = ['fiat', 'token'] as const;
+export type RampAmountUnit = (typeof RAMP_AMOUNT_UNITS)[number];
+
+/**
+ * The local currencies a ramp moves, with the payout rails a sale may name
+ * (the first is the default) and whether the rail needs a bank code and an
+ * account type. The countries the partner pays in and out of instantly
+ * (its ramps coverage page); the batch-settled ones are left out until a
+ * product here needs them.
+ */
+export const RAMP_CURRENCIES = {
+  ARS: { payoutNetworks: ['BANK_TRANSFER'], bankDetails: false },
+  BRL: { payoutNetworks: ['PIX'], bankDetails: false },
+  MXN: { payoutNetworks: ['SPEI'], bankDetails: false },
+  CLP: { payoutNetworks: ['BANK_TRANSFER'], bankDetails: true },
+  PEN: { payoutNetworks: ['BANK_TRANSFER'], bankDetails: false },
+  COP: { payoutNetworks: ['BREB', 'BANK_TRANSFER'], bankDetails: false },
+} as const;
+export type RampCurrency = keyof typeof RAMP_CURRENCIES;
+export const RAMP_CURRENCY_CODES = Object.keys(
+  RAMP_CURRENCIES,
+) as RampCurrency[];
+
+/** Every payout rail any currency names. */
+export const RAMP_PAYOUT_NETWORKS = [
+  'BANK_TRANSFER',
+  'PIX',
+  'SPEI',
+  'BREB',
+] as const;
+
+/** The account types a payout that needs bank details may name (the partner's enum). */
+export const RAMP_ACCOUNT_TYPES = [
+  'SAVINGS',
+  'CHECKING',
+  'DEBIT',
+  'PHONE',
+  'VISTA',
+  'MASTER',
+  'RUT',
+] as const;
+
+/**
+ * The networks a stablecoin is delivered on (a purchase) or sent from (a
+ * sale), by the partner's name: the assets the partner lists per network,
+ * this service's own address rule for it (a cross-chain network id), and
+ * whether a sale may be funded on it.
+ *
+ * A sale on Stellar is off until the partner confirms how a deposit to the
+ * person's Stellar address is told apart (a memo): money sent without what
+ * it needs is money the partner cannot credit (the question is open with the
+ * partner, 2026-12-03).
+ */
+export const RAMP_CRYPTO_NETWORKS = {
+  STELLAR: { assets: ['USDC', 'USDT'], addressRule: 'stellar', sell: false },
+  SOLANA: { assets: ['USDC', 'USDT'], addressRule: 'solana', sell: true },
+  ETHEREUM: { assets: ['USDC', 'USDT'], addressRule: 'eth', sell: true },
+  POLYGON: { assets: ['USDC', 'USDT'], addressRule: 'pol', sell: true },
+  BASE: { assets: ['USDC'], addressRule: 'base', sell: true },
+  ARBITRUM: { assets: ['USDC'], addressRule: 'arb', sell: true },
+  BINANCE: { assets: ['USDC', 'USDT'], addressRule: 'bsc', sell: true },
+  TRON: { assets: ['USDT'], addressRule: 'tron', sell: true },
+} as const;
+export type RampCryptoNetwork = keyof typeof RAMP_CRYPTO_NETWORKS;
+export const RAMP_CRYPTO_NETWORK_IDS = Object.keys(
+  RAMP_CRYPTO_NETWORKS,
+) as RampCryptoNetwork[];
+
+/**
+ * A ramp as this service reports it:
+ *
+ * - `creating`: asked of the partner, no answer yet (read again to see it);
+ * - `awaiting_deposit`: waiting for the money (local money for a purchase,
+ *   the stablecoin for a sale) at `deposit`;
+ * - `processing`: the money arrived, the order and the payout are under way;
+ * - `completed`: delivered;
+ * - `cancelled`: the partner cancelled it (the money, if any arrived, is
+ *   refunded by the partner).
+ */
+export const RAMP_STATUSES = [
+  'creating',
+  'awaiting_deposit',
+  'processing',
+  'completed',
+  'cancelled',
+] as const;
+export type RampStatus = (typeof RAMP_STATUSES)[number];
+
+/** A ramp in one of these is final: never asked about again. */
+export const RAMP_FINAL_STATUSES: readonly RampStatus[] = [
+  'completed',
+  'cancelled',
+];
+
+/** How often a read of an open ramp may ask the partner again (the webhook says it first). */
+export const RAMP_REFRESH_MS = 15 * 1000;
+
+/** Decimals a local-money amount is entered and estimated with. */
+export const RAMP_FIAT_DECIMALS = 2;
+
+/** Decimals a stablecoin amount is entered and estimated with (USDC and USDT on every listed network carry at least 6). */
+export const RAMP_TOKEN_DECIMALS = 6;
+
+/** Whole digits an amount may have: a bound on input, never a limit of the partner's. */
+export const RAMP_AMOUNT_MAX_DIGITS = 15;
+
+/**
+ * Opening a ramp creates an operation at the partner: a person makes a few,
+ * and ten a minute is room to retry, not to fill the partner with orders.
+ */
+export const RAMP_RATE_LIMIT = {
+  name: 'local-payments:ramps',
+  limit: 10,
+  windowMs: 60 * 1000,
+};
+
+/** Quotes are read-only but call the partner: a form re-quoting as the user types. */
+export const RAMP_QUOTE_RATE_LIMIT = {
+  name: 'local-payments:ramp-quotes',
+  limit: 60,
+  windowMs: 60 * 1000,
+};
+
+/** The longest `Idempotency-Key` kept. */
+export const RAMP_IDEMPOTENCY_KEY_MAX = 128;

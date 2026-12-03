@@ -28,6 +28,18 @@ const asAnaProduction = keyed('cosmos_ana', 'user', SCOPES, 'prod');
 const asReader = keyed('cosmos_ana', 'user', 'onramp:read');
 const asPublicKey = keyed('cosmos_public', 'public', SCOPES);
 
+const SOLANA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+
+const PURCHASE = {
+  side: 'buy',
+  asset: 'USDC',
+  currency: 'ARS',
+  amount: '15000',
+  amountUnit: 'fiat',
+  network: 'SOLANA',
+  address: SOLANA,
+};
+
 const PERSON = {
   country: 'AR',
   taxId: '20-12345678-6',
@@ -101,6 +113,43 @@ describe('Local payments (e2e)', () => {
               },
               person: { legalId: '20123456786' },
               causedConflict: false,
+            }),
+            { status: 201 },
+          );
+        }
+        if (method === 'GET' && path === '/crypto/v2/prices/direct/USDC_ARS') {
+          return new Response(
+            JSON.stringify({
+              ticker: 'USDC_ARS',
+              buy: '1200',
+              sell: '1150',
+              effectivePrice: { buy: '1215.5', sell: '1140' },
+            }),
+            { status: 200 },
+          );
+        }
+        if (method === 'POST' && path === '/crypto/v2/synthetics/ramp-on') {
+          const ramp = body as { externalId: string };
+          return new Response(
+            JSON.stringify({
+              id: 'syn_1',
+              numberId: '5001',
+              externalId: ramp.externalId,
+              type: 'RAMP_OPERATION',
+              status: 'ACTIVE',
+              currentStage: 1,
+              details: {
+                assetAmount: '12.3406',
+                againstAmount: '15000',
+                price: '1215.5',
+                depositAddress: '0000003100099999999999',
+              },
+              stages: {
+                '1': { stageType: 'DEPOSIT' },
+                '2': { stageType: 'ORDER' },
+                '3': { stageType: 'WITHDRAW' },
+              },
+              updatedAt: '2026-12-03T15:00:00.000Z',
             }),
             { status: 201 },
           );
@@ -250,6 +299,13 @@ describe('Local payments (e2e)', () => {
     });
   });
 
+  it('refuses a purchase before the verification is active', async () => {
+    const res = await asAna(
+      request(http()).post('/v1/local-payments/ramps').send(PURCHASE),
+    ).expect(409);
+    expect(res.body.code).toBe('verification_required');
+  });
+
   it('applies the partner’s signed webhook, once, and refuses a forged one', async () => {
     const body = {
       event: 'USER_ONBOARDING_UPDATE',
@@ -290,5 +346,114 @@ describe('Local payments (e2e)', () => {
       request(http()).get('/v1/local-payments/verification'),
     ).expect(200);
     expect(view.body).toMatchObject({ status: 'active', pendingTasks: [] });
+  });
+
+  it('prices, opens, lists and reads a purchase once the verification is active (after the webhook above)', async () => {
+    const quote = await asAna(
+      request(http()).get('/v1/local-payments/ramps/quote').query({
+        side: 'buy',
+        asset: 'usdc',
+        currency: 'ars',
+        amount: '15000',
+      }),
+    ).expect(200);
+    expect(quote.body).toMatchObject({
+      price: '1215.5',
+      fiatAmount: '15000',
+      tokenAmount: '12.3406',
+    });
+
+    await asAna(
+      request(http())
+        .post('/v1/local-payments/ramps')
+        .send({
+          ...PURCHASE,
+          address: '0x52908400098527886E0F7030069857D2E4169EE7',
+        }),
+    ).expect(400);
+
+    const opened = await asAna(
+      request(http())
+        .post('/v1/local-payments/ramps')
+        .set('idempotency-key', 'e2e-buy-1')
+        .send(PURCHASE),
+    ).expect(201);
+    expect(opened.body).toMatchObject({
+      side: 'buy',
+      status: 'awaiting_deposit',
+      network: 'SOLANA',
+      address: SOLANA,
+      deposit: {
+        kind: 'fiat',
+        asset: 'ARS',
+        amount: '15000',
+        address: '0000003100099999999999',
+      },
+    });
+    expect(sent.at(-1)).toMatchObject({
+      method: 'POST',
+      path: '/crypto/v2/synthetics/ramp-on',
+      body: {
+        userAnyId: '10001',
+        externalId: opened.body.id,
+        againstAmount: '15000',
+        destination: { address: SOLANA, network: 'SOLANA' },
+      },
+    });
+
+    const replay = await asAna(
+      request(http())
+        .post('/v1/local-payments/ramps')
+        .set('idempotency-key', 'e2e-buy-1')
+        .send(PURCHASE),
+    ).expect(201);
+    expect(replay.body.id).toBe(opened.body.id);
+    const conflict = await asAna(
+      request(http())
+        .post('/v1/local-payments/ramps')
+        .set('idempotency-key', 'e2e-buy-1')
+        .send({ ...PURCHASE, amount: '20000' }),
+    ).expect(409);
+    expect(conflict.body.code).toBe('idempotency_conflict');
+
+    const listed = await asAna(
+      request(http()).get('/v1/local-payments/ramps'),
+    ).expect(200);
+    expect(listed.body).toMatchObject({ total: 1, take: 20, skip: 0 });
+
+    await asAna(
+      request(http()).get(`/v1/local-payments/ramps/${opened.body.id}`),
+    ).expect(200);
+    await asAnaProduction(
+      request(http()).get(`/v1/local-payments/ramps/${opened.body.id}`),
+    ).expect(404);
+    for (const call of [
+      () => request(http()).get('/v1/local-payments/ramps'),
+      () => request(http()).get(`/v1/local-payments/ramps/${opened.body.id}`),
+    ]) {
+      const res = await asPublicKey(call()).expect(403);
+      expect(res.body.code).toBe('account_required');
+    }
+
+    const completed = delivery({
+      event: 'SYNTHETIC_STATUS_UPDATE',
+      data: {
+        id: 'syn_1',
+        externalId: opened.body.id,
+        status: 'COMPLETED',
+        type: 'RAMP_OPERATION',
+        updatedAt: '2026-12-03T16:00:00.000Z',
+      },
+    });
+    await request(http())
+      .post('/v1/local-payments/webhooks')
+      .set('content-type', 'application/json')
+      .set('md-webhook-signature', completed.signature)
+      .send(completed.raw)
+      .expect(200);
+    const done = await asAna(
+      request(http()).get(`/v1/local-payments/ramps/${opened.body.id}`),
+    ).expect(200);
+    expect(done.body).toMatchObject({ status: 'completed', deposit: null });
   });
 });

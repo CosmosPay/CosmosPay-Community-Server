@@ -3,6 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { ApiError, ApiErrorCode } from '@/common/errors/api-error';
 import { isUniqueViolation } from '@/common/prisma-errors';
 import type { AppConfig, StellarNetwork } from '@/config/configuration';
+import { readSynthetic } from '@/native-plugins/manteca/local-ramp';
+import { LocalRampsService } from '@/native-plugins/manteca/local-ramps.service';
 import { readUser } from '@/native-plugins/manteca/local-verification';
 import { LocalVerificationService } from '@/native-plugins/manteca/local-verification.service';
 import {
@@ -15,6 +17,7 @@ import {
 } from '@/native-plugins/manteca/manteca-webhook';
 import {
   MANTECA_PROVIDER,
+  MANTECA_SYNTHETIC_EVENT,
   MANTECA_USER_EVENTS,
 } from '@/native-plugins/manteca/manteca.constants';
 import { PrismaService } from '@/prisma/prisma.service';
@@ -42,26 +45,31 @@ type Handler = (
  * a status write, well inside the partner's ten-second budget. Only a failure
  * to record or apply it answers 5xx, and the partner delivers it again.
  *
- * This release acts on the user events (`USER_ONBOARDING_UPDATE`,
- * `USER_STATUS_UPDATE`, `USER_CRIPTO_STATUS_UPDATE`); every other event is
- * recorded and acknowledged, for the releases that act on it.
+ * It acts on the user events (`USER_ONBOARDING_UPDATE`, `USER_STATUS_UPDATE`,
+ * `USER_CRIPTO_STATUS_UPDATE`) and on `SYNTHETIC_STATUS_UPDATE` for ramps;
+ * every other event is recorded and acknowledged, for the releases that act on it.
  */
 @Injectable()
 export class LocalPaymentsWebhooks {
   private readonly logger = new Logger(LocalPaymentsWebhooks.name);
 
-  private readonly handlers: Record<string, Handler> = Object.fromEntries(
-    MANTECA_USER_EVENTS.map((event) => [
-      event,
-      (network: StellarNetwork, envelope: MantecaEnvelope) =>
-        this.onUser(network, envelope),
-    ]),
-  );
+  private readonly handlers: Record<string, Handler> = {
+    ...Object.fromEntries(
+      MANTECA_USER_EVENTS.map((event) => [
+        event,
+        (network: StellarNetwork, envelope: MantecaEnvelope) =>
+          this.onUser(network, envelope),
+      ]),
+    ),
+    [MANTECA_SYNTHETIC_EVENT]: (network, envelope) =>
+      this.onSynthetic(network, envelope),
+  };
 
   constructor(
     private readonly config: ConfigService<AppConfig, true>,
     private readonly prisma: PrismaService,
     private readonly verifications: LocalVerificationService,
+    private readonly ramps: LocalRampsService,
   ) {}
 
   async receive(delivery: MantecaWebhookDelivery): Promise<{ received: true }> {
@@ -147,6 +155,26 @@ export class LocalPaymentsWebhooks {
     if (!changed) {
       this.logger.log(
         `${MANTECA_PROVIDER} ${envelope.event} (${network}) for user ${snapshot.numberId ?? snapshot.externalId} changed nothing here`,
+      );
+    }
+    return true;
+  }
+
+  /** A synthetic operation moved: a ramp's (QR payments come in a later release). */
+  private async onSynthetic(
+    network: StellarNetwork,
+    envelope: MantecaEnvelope,
+  ): Promise<boolean> {
+    const snapshot = readSynthetic(envelope.data);
+    if (!snapshot.id && !snapshot.externalId) {
+      this.logger.warn(
+        `${MANTECA_PROVIDER} ${envelope.event} (${network}) names no synthetic (keys: ${keyNames(envelope.data)}); ignored`,
+      );
+      return true;
+    }
+    if (!(await this.ramps.applyReported(network, snapshot))) {
+      this.logger.log(
+        `${MANTECA_PROVIDER} ${envelope.event} (${network}) for synthetic ${snapshot.id ?? snapshot.externalId} changed nothing here`,
       );
     }
     return true;

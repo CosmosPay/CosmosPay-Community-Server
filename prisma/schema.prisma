@@ -54,6 +54,7 @@ model Consumer {
   // Native plugin `manteca`: the identity verification its local payments
   // need, one per network.
   localPaymentsVerifications LocalPaymentsVerification[]
+  localPaymentsRamps         LocalPaymentsRamp[]
 
   // Protected payments this consumer created as the merchant, and the
   // transactions built for them (native plugin `trustless-work`).
@@ -2889,6 +2890,62 @@ model LocalPaymentsVerification {
   @@unique([consumerId, network])
   @@unique([network, providerUserId])
   @@map("local_payments_verification")
+}
+
+// Native plugin `manteca`: a purchase (local money in, a stablecoin out to the
+// person's own address) or a sale (a stablecoin in, local money out to the
+// person's own account), one synthetic operation at the regional payments
+// partner. The payout account is kept only as its last four characters.
+model LocalPaymentsRamp {
+  id         String   @id @default(cuid())
+  consumerId String
+  consumer   Consumer @relation(fields: [consumerId], references: [id], onDelete: Cascade)
+  network    String
+
+  // `buy` or `sell`; the stablecoin, the local currency, and the partner's
+  // name of the network the stablecoin moves on (`SOLANA`).
+  side          String
+  asset         String
+  currency      String
+  cryptoNetwork String
+  // A purchase: the address the stablecoin is delivered to.
+  address       String?
+  // A sale: the payout rail and the last four characters of the account.
+  payoutNetwork String?
+  payoutHint    String?
+  // What the caller asked: `fiat` or `token`, and the amount, a decimal string.
+  amountUnit    String
+  amount        String
+
+  // The caller's `Idempotency-Key` and a hash of the terms it was sent with.
+  idempotencyKey String?
+  requestHash    String
+
+  // The partner's synthetic, null until the partner answered the creation.
+  // This row's id is its `externalId` there, so a creation that died half
+  // way is found again by it.
+  syntheticId       String?
+  syntheticNumberId String?
+  // `creating`, `awaiting_deposit`, `processing`, `completed` or `cancelled`.
+  status            String    @default("creating")
+  depositAddress    String?
+  depositAlias      String?
+  depositExpiresAt  DateTime?
+  fiatAmount        String?
+  tokenAmount       String?
+  price             String?
+  // The stage error codes the partner reported (`C3`), never their text.
+  errorCodes        String[]  @default([])
+  providerUpdatedAt DateTime?
+  checkedAt         DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([consumerId, network, idempotencyKey])
+  @@unique([network, syntheticId])
+  @@index([consumerId, network, createdAt])
+  @@map("local_payments_ramp")
 }
 
 // Every signed delivery of the regional payments partner's webhook, by the

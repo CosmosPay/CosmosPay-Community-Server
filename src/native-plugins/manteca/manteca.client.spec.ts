@@ -125,6 +125,51 @@ describe('MantecaClient', () => {
     });
   });
 
+  it('prices a pair with the person’s fees, and answers null for a pair it does not price', async () => {
+    const { client, calls, reply } = setup();
+    reply(200, { ticker: 'USDC_ARS', buy: '1200' });
+    reply(404, { message: 'Price not found.' });
+
+    await expect(client.price('testnet', 'USDC_ARS', '10001')).resolves.toEqual(
+      { ticker: 'USDC_ARS', buy: '1200' },
+    );
+    await expect(client.price('testnet', 'XYZ_ARS', null)).resolves.toBeNull();
+    expect(calls.map((call) => call.url)).toEqual([
+      'https://sandbox.manteca.example/crypto/v2/prices/direct/USDC_ARS?userAnyId=10001',
+      'https://sandbox.manteca.example/crypto/v2/prices/direct/XYZ_ARS',
+    ]);
+  });
+
+  it('opens purchases and sales as synthetics, and reads one back by any id', async () => {
+    const { client, calls, reply } = setup();
+    const body = {
+      userAnyId: '10001',
+      externalId: 'ramp_1',
+      asset: 'USDC',
+      against: 'ARS',
+      againstAmount: '15000',
+      destination: { address: 'addr', network: 'SOLANA' },
+    };
+    reply(201, { id: 'syn_1' });
+    reply(201, { id: 'syn_2' });
+    reply(200, { id: 'syn_1' });
+    reply(404, { internalStatus: 'SYNTHETIC_NF' });
+
+    await client.rampOn('testnet', body);
+    await client.rampOff('testnet', body);
+    await expect(client.synthetic('testnet', 'ramp_1')).resolves.toEqual({
+      id: 'syn_1',
+    });
+    await expect(client.synthetic('testnet', 'nope')).resolves.toBeNull();
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      'POST https://sandbox.manteca.example/crypto/v2/synthetics/ramp-on',
+      'POST https://sandbox.manteca.example/crypto/v2/synthetics/ramp-off',
+      'GET https://sandbox.manteca.example/crypto/v2/synthetics/ramp_1',
+      'GET https://sandbox.manteca.example/crypto/v2/synthetics/nope',
+    ]);
+    expect(calls[0].body).toEqual(body);
+  });
+
   it('throws a refusal for the caller to map, logging its key names and never its text', async () => {
     const { client, reply } = setup();
     reply(409, {

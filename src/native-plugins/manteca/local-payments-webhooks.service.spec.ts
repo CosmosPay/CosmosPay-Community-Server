@@ -53,12 +53,16 @@ function setup() {
   const verifications = {
     applyReported: jest.fn(() => Promise.resolve(true)),
   };
+  const ramps = {
+    applyReported: jest.fn(() => Promise.resolve(true)),
+  };
   const webhooks = new LocalPaymentsWebhooks(
     config as never,
     db as never,
     verifications as never,
+    ramps as never,
   );
-  return { db, verifications, webhooks };
+  return { db, verifications, ramps, webhooks };
 }
 
 async function failure(promise: Promise<unknown>) {
@@ -158,19 +162,51 @@ describe('LocalPaymentsWebhooks', () => {
   });
 
   it('records and acknowledges an event this release does not act on', async () => {
-    const { db, verifications, webhooks } = setup();
+    const { db, verifications, ramps, webhooks } = setup();
 
     await webhooks.receive(
-      signed({ event: 'SYNTHETIC_STATUS_UPDATE', data: { id: 's_1' } }),
+      signed({ event: 'VIRTUAL_ACCOUNT_STATUS_UPDATE', data: { id: 'va_1' } }),
     );
 
     expect(verifications.applyReported).not.toHaveBeenCalled();
+    expect(ramps.applyReported).not.toHaveBeenCalled();
     expect(db.localPaymentsWebhookEvent.rows).toEqual([
       expect.objectContaining({
-        event: 'SYNTHETIC_STATUS_UPDATE',
+        event: 'VIRTUAL_ACCOUNT_STATUS_UPDATE',
         processedAt: null,
       }),
     ]);
+  });
+
+  it('applies a synthetic’s progress to the ramp of the network that signed it', async () => {
+    const { db, ramps, webhooks } = setup();
+
+    await webhooks.receive(
+      signed({
+        event: 'SYNTHETIC_STATUS_UPDATE',
+        data: {
+          id: 'syn_1',
+          externalId: 'ramp_1',
+          status: 'COMPLETED',
+          type: 'RAMP_OPERATION',
+          details: { assetAmount: '12.34', againstAmount: '15000' },
+          updatedAt: '2026-12-03T13:00:00.000Z',
+        },
+      }),
+    );
+
+    expect(ramps.applyReported).toHaveBeenCalledWith(
+      'testnet',
+      expect.objectContaining({
+        id: 'syn_1',
+        externalId: 'ramp_1',
+        status: 'COMPLETED',
+        assetAmount: '12.34',
+      }),
+    );
+    expect(db.localPaymentsWebhookEvent.rows[0].processedAt).toBeInstanceOf(
+      Date,
+    );
   });
 
   it('acknowledges a signed body it cannot read, recording nothing', async () => {
