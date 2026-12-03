@@ -342,6 +342,16 @@ export enum ApiErrorCode {
   IdentityRefused = 'identity_refused',
   /** The regional payments partner could not be reached or did not answer as expected. Retry shortly. */
   LocalPaymentsUnavailable = 'local_payments_unavailable',
+  /** The QR or payment key has no amount of its own: send it again with `amount`. */
+  AmountRequired = 'amount_required',
+  /**
+   * The QR or payment key cannot be paid: unknown, expired or inactive, over
+   * the rail's cap for one payment, or (Brazil) the payer's name does not
+   * match their tax id.
+   */
+  PaymentDestinationInvalid = 'payment_destination_invalid',
+  /** The preview's price lock lapsed before it was paid: preview the QR again. */
+  PaymentLockExpired = 'payment_lock_expired',
 
   // --- payment requests paid from the payer's page, P2P (direct, `eldorado`) --
   /**

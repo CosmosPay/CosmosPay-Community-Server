@@ -287,6 +287,10 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | POST | `/v1/defindex/vaults/{vault}/deposit` | इनमें से कोई एक `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/vaults/{vault}/withdraw` | इनमें से कोई एक `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/submit` | इनमें से कोई एक `liquidity:write`, `swaps:write` |  |
+| GET | `/v1/local-payments/qr-payments` | `offramp:read` | ✓ |
+| POST | `/v1/local-payments/qr-payments/preview` | `offramp:write` | ✓ |
+| GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | ✓ |
+| POST | `/v1/local-payments/qr-payments/{id}/pay` | `offramp:write` | ✓ |
 | GET | `/v1/local-payments/ramps` | `onramp:read` | ✓ |
 | POST | `/v1/local-payments/ramps` | `onramp:write` | ✓ |
 | GET | `/v1/local-payments/ramps/quote` | `onramp:read` | ✓ |
@@ -2394,7 +2398,7 @@ Argentina में payer एक QR charge को pesos में bank transfer 
 > इसके routes, इसके errors और published contract provider को "regional payments partner" कहते हैं;
 > सिर्फ़ इसके variables और इसके slug में उसका नाम है।
 
-Regional payments partner पूरे Latin America में local money चलाता है: local money और stablecoins के बीच ramps, local QR payments (QR 3.0, PIX, Yape, Bre-B और दूसरे) और virtual accounts। इनमें से हर एक को पहले verified account holder चाहिए, इसलिए यह release वही step serve करती है: व्यक्ति partner के यहाँ register होता है, partner KYC चलाता है (उसका end-user model), और partner का webhook हर task के आगे बढ़ने पर बताता है। उसी verification पर यह ramps serve करती है: purchases (local money अंदर, USDC या USDT व्यक्ति के अपने address पर बाहर) और sales (stablecoin अंदर, local money व्यक्ति के अपने account में बाहर)। QR payments और accounts बाद की releases में आते हैं।
+Regional payments partner पूरे Latin America में local money चलाता है: local money और stablecoins के बीच ramps, local QR payments (QR 3.0, PIX, Yape, Bre-B और दूसरे) और virtual accounts। इनमें से हर एक को पहले verified account holder चाहिए, इसलिए यह release वही step serve करती है: व्यक्ति partner के यहाँ register होता है, partner KYC चलाता है (उसका end-user model), और partner का webhook हर task के आगे बढ़ने पर बताता है। उसी verification पर यह ramps serve करती है: purchases (local money अंदर, USDC या USDT व्यक्ति के अपने address पर बाहर) और sales (stablecoin अंदर, local money व्यक्ति के अपने account में बाहर)। यह व्यक्ति के stablecoin से merchants के local QR codes और payment keys का भुगतान भी करती है। Accounts बाद की release में आते हैं।
 
 | Method | Path | Scope | उद्देश्य |
 | ------ | ---- | ----- | -------- |
@@ -2405,11 +2409,16 @@ Regional payments partner पूरे Latin America में local money च�
 | POST | `/v1/local-payments/ramps` | `onramp:write` | Purchase या sale खोलें (`Idempotency-Key` माना जाता है); `active` verification चाहिए |
 | GET | `/v1/local-payments/ramps` | `onramp:read` | Key के network पर caller के ramps, सबसे नया पहले |
 | GET | `/v1/local-payments/ramps/{id}` | `onramp:read` | एक ramp, खुला रहने तक partner से refresh होता है |
+| POST | `/v1/local-payments/qr-payments/preview` | `offramp:write` | किसी merchant का QR या payment key decode और price करें (partner का lock) |
+| POST | `/v1/local-payments/qr-payments/{id}/pay` | `offramp:write` | एक preview का भुगतान करें, एक बार |
+| GET | `/v1/local-payments/qr-payments` | `offramp:read` | Key के network पर caller के QR payments, सबसे नया पहले |
+| GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | एक QR payment, चलते रहने तक partner से refresh होता है |
 | POST | `/v1/local-payments/webhooks` | कोई नहीं (`@Public()`, signed) | Partner के users के status और onboarding बदलाव |
 
 - **हर account और network पर एक व्यक्ति।** Production key partner के production में verify करती है, sandbox key उसके sandbox में। Shared public key `403 account_required` से refuse होती है: हर anonymous wallet वही एक consumer है। किसी दूसरे account में पहले से verified tax id या email `409 identity_in_use` है; जिस व्यक्ति को partner verify नहीं कर सकता वह `400 identity_refused` है, कारण बताए बिना।
 - **क्या रखा जाता है।** Partner का user number, status, हर published task, country और tax id के आखिरी तीन अंक (`local_payments_verification`)। Tax id, email, personal data और document partner के पास जाते हैं और कहीं नहीं: document सीधे partner के one-time link (90 seconds) पर upload होता है, कभी इस service से होकर नहीं, और partner का error text कभी log या relay नहीं होता।
 - **Ramps.** हर ramp एक operation है जिसे partner शुरू से अंत तक चलाता है: वह `deposit` पर पैसे का इंतज़ार करता है (purchase में local money किसी bank account, alias या payment code पर; sale में stablecoin व्यक्ति के अपने deposit address पर `network` पर), order करता है और payout करता है। Purchase USDC या USDT को Stellar, Solana, Ethereum, Polygon, Base, Arbitrum, BNB Chain या Tron पर (हर network पर सिर्फ़ वही stablecoins जो partner उसके लिए list करता है) माँगे गए `address` पर देता है; sale ARS, BRL, MXN, CLP, PEN या COP व्यक्ति के अपने account में देता है, जिसके सिर्फ़ आखिरी चार characters रखे जाते हैं। Sale अभी Stellar पर fund नहीं हो सकता, जब तक partner यह confirm न करे कि वहाँ deposit को कैसे पहचाना जाता है। Statuses: `creating`, `awaiting_deposit`, `processing`, `completed`, `cancelled`, जो partner के `SYNTHETIC_STATUS_UPDATE` और reads से बदलते हैं (खुला रहने तक ज़्यादा से ज़्यादा हर 15 seconds)। Ramp का id partner के यहाँ operation का `externalId` है, इसलिए बिना जवाब वाली creation उसी से फिर मिलती है; वही `Idempotency-Key` उन्हीं terms के साथ वही ramp देती है, और दूसरे terms के साथ `409 idempotency_conflict`। Quotes indicative हैं: order चलते समय फिर से price होता है।
+- **QR payments.** किसी merchant का QR या payment key (QR 3.0, PIX, Bre-B, Yape और Plin, Paraguay और Bolivia के QR) पहले preview होता है: partner उसे decode करता है और उसकी price lock करता है, और payer `expiresAt` तक merchant का नाम, merchant को क्या मिलता है और USDC या USDT में उसकी कीमत देखता है। जिस QR की अपनी कोई amount नहीं है वह `amount` भेजे जाने तक `422 amount_required` है; जिसका partner भुगतान नहीं कर सकता वह `400 payment_destination_invalid` है। Preview का भुगतान partner का एक operation चलाता है, एक बार (दूसरी call उसे जैसा है वैसा लौटाती है; lock के बाद `409 payment_lock_expired`)। Partner व्यक्ति के balance से stablecoin debit करता है; जहाँ उसकी company setting payment को deposit का इंतज़ार कराती है, payment `awaiting_deposit` में रहता है जिसमें चुने गए network पर व्यक्ति का अपना deposit address होता है, और wallet stablecoin वहाँ भेजता है, इसलिए पैसा उस पल तक wallet में रहता है। Destination का सिर्फ़ SHA-256 रखा जाता है (key कोई phone, email या tax id हो सकती है), और merchant के tax id के तीन अंक। `PAYMENT_REFUND` `refundedAmount` में जुड़ता है; पूरा refund `cancelled` है।
 - **बीच में रुकी creation खोती नहीं।** Row का id partner के यहाँ व्यक्ति का `externalId` है। जब partner किसी creation का जवाब नहीं देता, row रखी जाती है और अगली कोशिश उस व्यक्ति को अपना लेती है जिसे partner ने शायद बना दिया हो; refusal row हटा देता है ताकि caller फिर कोशिश कर सके।
 - **Webhook.** `POST /v1/local-payments/webhooks` `@Public()` है और OpenAPI contract से बाहर है। Delivery तभी accept होती है जब `md-webhook-signature`, `MANTECA_WEBHOOK_SECRET` या `MANTECA_SANDBOX_WEBHOOK_SECRET` के तहत, body या उसके key-sorted serialization का hex HMAC-SHA256 हो (partner दोनों document करता है); जो secret verify करे वही network तय करता है। बाकी सब `401 webhook_signature_invalid` है, जिसे partner retry नहीं करता। Envelope में id नहीं होता, इसलिए हर delivery apply होने से पहले अपनी body के SHA-256 से store होती है, और retry एक बार ही apply होता है। पुरानी report कभी नई state को overwrite नहीं करती (partner का `updatedAt`), और user का सिर्फ़ हिस्सा लाने वाला event बाकी कभी नहीं मिटाता। Reads partner से ज़्यादा से ज़्यादा हर 30 seconds में refresh होते हैं और partner न मिलने पर आखिरी ज्ञात state serve करते हैं।
 - **Operator steps.** `MANTECA_SANDBOX_API_KEY` और `MANTECA_SANDBOX_WEBHOOK_SECRET` (और production जोड़ी) set करें, `manteca` को `PLUGINS_ENABLED` में जोड़ें, और `<gateway>/v1/local-payments/webhooks` को उस environment के secret के साथ partner के यहाँ register करें (उसका `PATCH /crypto/v2/company`, `notificationInfo`)। Gateway को ठीक `POST /v1/local-payments/webhooks` के लिए एक keyless route चाहिए जो body बिना बदले आगे भेजे; वह सिर्फ़ partner के चार webhook addresses (`18.229.68.94`, `15.229.180.233`, `177.71.146.43`, `18.230.111.80`) को आने दे सकता है।
@@ -2634,7 +2643,7 @@ seal होती हैं और कभी लौटाई नहीं जा
 | `defindex` | `/v1/defindex` — Stellar पर DeFindex vaults |
 | `eldorado` | `/v1/onramp/p2p` और `/v1/offramp/p2p`: El Dorado के P2P marketplace की सूची वाली हर chain पर tokens, स्थानीय मुद्रा से खरीदे और उसके बदले बेचे गए; QR से charges, जिनका भुगतान बिना key वाले `/v1/payment-links/fiat/{id}` से होता है; marketplace का order webhook |
 | `koywe` | `/v1/onramp/transfer/account` और keyless `/v1/payment-links/fiat/{id}/transfers`: bank transfer partner पर seller के अपने account में ARS bank transfer से चुकाए गए payment requests, request के token में converted; partner का webhook. `eldorado` चाहिए |
-| `manteca` | `/v1/local-payments/verification` और `/v1/local-payments/ramps`: regional payments partner के यहाँ account holder की identity verification, और Latin America में local money के बदले USDC और USDT की purchases और sales; partner का webhook |
+| `manteca` | `/v1/local-payments/verification` और `/v1/local-payments/ramps`: regional payments partner के यहाँ account holder की identity verification, Latin America में local money के बदले USDC और USDT की purchases और sales, और `/v1/local-payments/qr-payments`, stablecoin से भुगतान किए गए merchants के QR; partner का webhook |
 | `trustless-work` | `/v1/protected-payments`, बिना key वाले `/v1/protected-payment-links` और `/v1/admin/protected-payments`: Trustless Work (Stellar) पर सुरक्षित भुगतान |
 
 - **सूची में नहीं, तो मौजूद नहीं।** जिस native plugin का नाम `PLUGINS_ENABLED` में नहीं
@@ -2666,6 +2675,12 @@ seal होती हैं और कभी लौटाई नहीं जा
   plugins का अकेला route group हैं जो कोई API key नहीं लेता।
 
 ## अपग्रेड — breaking changes और deploy नोट्स
+
+### Local payments: QR payments, और एक table
+
+- **Migration `20261203180000_local_payments_qr_payments`** `local_payments_qr_payment` बनाता है। सिर्फ़ एक नई table।
+- **नए routes** (plugin `manteca`): `POST /v1/local-payments/qr-payments/preview`, `POST /v1/local-payments/qr-payments/{id}/pay`, `GET /v1/local-payments/qr-payments` और `GET /v1/local-payments/qr-payments/{id}`, `offramp:*` scopes के तहत। नए error codes: `payment_destination_invalid` (400), `payment_lock_expired` (409), `amount_required` (422)। नए budgets: `local-payments:qr-preview` (20 प्रति मिनट) और `local-payments:qr-pay` (10)।
+- **Configure करने को कुछ नहीं**; partner का `PAYMENT_REFUND` पहले से registered webhook पर आता है। Payment deposit का इंतज़ार करे या नहीं, यह company के लिए partner की setting है: self-custody wallets के लिए deposit stage चालू करने को कहें।
 
 ### Local payments: purchases और sales, और एक table
 

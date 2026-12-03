@@ -668,6 +668,25 @@ export const API_ERROR_CASES: Readonly<Record<ApiErrorCode, ApiErrorCase>> = {
     message: 'This person cannot be verified for local payments.',
     path: '/v1/local-payments/verification',
   },
+  [ApiErrorCode.AmountRequired]: {
+    statuses: [422],
+    summary: 'The QR or key has no amount of its own',
+    message: 'This QR has no amount of its own: preview it again with amount.',
+    path: '/v1/local-payments/qr-payments/preview',
+  },
+  [ApiErrorCode.PaymentDestinationInvalid]: {
+    statuses: [400],
+    summary: 'The QR or payment key cannot be paid',
+    message:
+      'This QR or payment key cannot be paid: it is unknown, expired or over the amount one payment may carry.',
+    path: '/v1/local-payments/qr-payments/preview',
+  },
+  [ApiErrorCode.PaymentLockExpired]: {
+    statuses: [409],
+    summary: 'The preview lapsed before it was paid',
+    message: 'This preview has expired: preview the QR again to pay it.',
+    path: '/v1/local-payments/qr-payments/cmi9a1b2c0001l70g3h4j5k6m/pay',
+  },
   [ApiErrorCode.LocalPaymentsUnavailable]: {
     statuses: [503],
     summary: 'Local payments cannot be served right now',

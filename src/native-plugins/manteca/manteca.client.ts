@@ -74,6 +74,16 @@ export interface RampRequest {
   preferDepositAddress?: boolean;
 }
 
+/** `POST /crypto/v2/payment-locks`, as far as this plugin sends it. */
+export interface PaymentLockRequest {
+  userAnyId: string;
+  paymentDestination: string;
+  against: string;
+  amount?: string;
+  country?: string;
+  network?: string;
+}
+
 /** The fields this plugin reads of the provider's answers; everything is checked before use. */
 export type MantecaRecord = Record<string, unknown>;
 
@@ -206,6 +216,26 @@ export class MantecaClient {
       }
       throw error;
     }
+  }
+
+  /**
+   * Decodes a QR or key and locks its payment: the merchant, the amount and
+   * what it costs in `against`. A destination without an amount answers a
+   * partial lock (`code` empty): ask again with `amount`.
+   */
+  paymentLock(
+    network: StellarNetwork,
+    body: PaymentLockRequest,
+  ): Promise<MantecaRecord> {
+    return this.call(network, 'POST', '/crypto/v2/payment-locks', body);
+  }
+
+  /** Pays a lock: `qrCode` is its `code`; `externalId` makes it idempotent. */
+  qrPayment(
+    network: StellarNetwork,
+    body: { qrCode: string; externalId: string },
+  ): Promise<MantecaRecord> {
+    return this.call(network, 'POST', '/crypto/v2/synthetics/qr-payment', body);
   }
 
   private environment(network: StellarNetwork): MantecaEnvironmentConfig {

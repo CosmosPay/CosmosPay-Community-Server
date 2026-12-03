@@ -263,6 +263,20 @@ export function sidePrice(record: unknown, side: RampSide): string | null {
   return flat && flat !== '0' ? flat : null;
 }
 
+/** A partner user's deposit address on `cryptoNetwork` (`addresses.depositAddresses`), or null. */
+export function depositAddressOf(
+  user: unknown,
+  cryptoNetwork: string,
+): string | null {
+  const addresses =
+    isObject(user) && isObject(user.addresses) ? user.addresses : null;
+  const deposits =
+    addresses && isObject(addresses.depositAddresses)
+      ? addresses.depositAddresses
+      : null;
+  return deposits ? text(deposits[cryptoNetwork]) : null;
+}
+
 /** A ramp as the service loads it. */
 export interface RampRow {
   id: string;

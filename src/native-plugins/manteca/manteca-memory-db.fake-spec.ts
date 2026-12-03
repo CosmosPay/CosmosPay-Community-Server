@@ -34,6 +34,15 @@ const matches = (row: Row, where: Row): boolean =>
         row.idempotencyKey === triple.idempotencyKey
       );
     }
+    if (
+      want !== null &&
+      typeof want === 'object' &&
+      !(want instanceof Date) &&
+      'gt' in want
+    ) {
+      const bound = (want as { gt: Date }).gt;
+      return (row[key] as Date).getTime() > bound.getTime();
+    }
     return row[key] === want;
   });
 
@@ -230,9 +239,83 @@ export function mantecaDb() {
     }),
   };
 
+  const qrPayments: Row[] = [];
+  const localPaymentsQrPayment = {
+    rows: qrPayments,
+    findFirst: jest.fn(({ where }: { where: Row }) =>
+      Promise.resolve(qrPayments.find((row) => matches(row, where)) ?? null),
+    ),
+    findMany: jest.fn(
+      ({ where, take, skip }: { where: Row; take: number; skip: number }) =>
+        Promise.resolve(
+          qrPayments
+            .filter((row) => matches(row, where))
+            .sort(
+              (a, b) =>
+                (b.createdAt as Date).getTime() -
+                (a.createdAt as Date).getTime(),
+            )
+            .slice(skip, skip + take)
+            .map((row) => ({ ...row })),
+        ),
+    ),
+    count: jest.fn(({ where }: { where: Row }) =>
+      Promise.resolve(qrPayments.filter((row) => matches(row, where)).length),
+    ),
+    create: jest.fn(({ data }: { data: Row }) => {
+      const now = new Date(Date.now() + ++clock);
+      const row: Row = {
+        id: `qr_${++sequence}`,
+        rail: null,
+        recipientName: null,
+        recipientIdHint: null,
+        localCurrency: null,
+        localAmount: null,
+        assetAmount: null,
+        price: null,
+        syntheticId: null,
+        status: 'previewed',
+        depositAddress: null,
+        refundedAmount: null,
+        errorCodes: [],
+        providerUpdatedAt: null,
+        checkedAt: null,
+        createdAt: now,
+        updatedAt: now,
+        ...data,
+      };
+      qrPayments.push(row);
+      return Promise.resolve({ ...row });
+    }),
+    update: jest.fn(({ where, data }: { where: Row; data: Row }) => {
+      const row = qrPayments.find((candidate) => matches(candidate, where));
+      if (!row) return Promise.reject(new Error('memory db: no such row'));
+      if (
+        data.syntheticId != null &&
+        qrPayments.some(
+          (other) =>
+            other !== row &&
+            other.network === row.network &&
+            other.syntheticId === data.syntheticId,
+        )
+      ) {
+        return Promise.reject(new UniqueViolation(['network', 'syntheticId']));
+      }
+      Object.assign(row, data, { updatedAt: new Date() });
+      return Promise.resolve({ ...row });
+    }),
+    updateMany: jest.fn(({ where, data }: { where: Row; data: Row }) => {
+      const hit = qrPayments.filter((row) => matches(row, where));
+      for (const row of hit)
+        Object.assign(row, data, { updatedAt: new Date() });
+      return Promise.resolve({ count: hit.length });
+    }),
+  };
+
   return {
     localPaymentsVerification,
     localPaymentsWebhookEvent,
     localPaymentsRamp,
+    localPaymentsQrPayment,
   };
 }

@@ -13,6 +13,7 @@ import type { AppConfig, StellarNetwork } from '@/config/configuration';
 import { hintOf } from '@/native-plugins/manteca/local-decimal';
 import {
   amountProblem,
+  depositAddressOf,
   estimate,
   isRampAddress,
   networkProblem,
@@ -119,9 +120,6 @@ const RAMP_SELECT = {
 } as const;
 
 const UNAVAILABLE = 'Local payments are not available on this deployment.';
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * Purchases and sales of stablecoins for local money through the regional
@@ -516,16 +514,10 @@ export class LocalRampsService {
     cryptoNetwork: string,
   ): Promise<string | null> {
     try {
-      const user = await this.client.user(network, userNumber);
-      const addresses =
-        user && isObject(user.addresses) ? user.addresses : null;
-      const deposit =
-        addresses && isObject(addresses.depositAddresses)
-          ? addresses.depositAddresses[cryptoNetwork]
-          : null;
-      return typeof deposit === 'string' && deposit.trim() !== ''
-        ? deposit.trim()
-        : null;
+      return depositAddressOf(
+        await this.client.user(network, userNumber),
+        cryptoNetwork,
+      );
     } catch (error) {
       this.logger.warn(
         `${MANTECA_PROVIDER} (${network}) user ${userNumber}'s ${cryptoNetwork} deposit address could not be read: ${

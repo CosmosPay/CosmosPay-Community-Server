@@ -170,6 +170,36 @@ describe('MantecaClient', () => {
     expect(calls[0].body).toEqual(body);
   });
 
+  it('locks a QR payment and pays the lock', async () => {
+    const { client, calls, reply } = setup();
+    reply(201, { code: 'lock-1' });
+    reply(206, { code: '', paymentAssetAmount: '0' });
+    reply(201, { id: 'syn_qr' });
+
+    await expect(
+      client.paymentLock('testnet', {
+        userAnyId: '10001',
+        paymentDestination: 'qr3',
+        against: 'USDT',
+      }),
+    ).resolves.toEqual({ code: 'lock-1' });
+    await expect(
+      client.paymentLock('testnet', {
+        userAnyId: '10001',
+        paymentDestination: 'qr3manualamount',
+        against: 'USDT',
+      }),
+    ).resolves.toEqual({ code: '', paymentAssetAmount: '0' });
+    await client.qrPayment('testnet', { qrCode: 'lock-1', externalId: 'qr_1' });
+
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      'POST https://sandbox.manteca.example/crypto/v2/payment-locks',
+      'POST https://sandbox.manteca.example/crypto/v2/payment-locks',
+      'POST https://sandbox.manteca.example/crypto/v2/synthetics/qr-payment',
+    ]);
+    expect(calls[2].body).toEqual({ qrCode: 'lock-1', externalId: 'qr_1' });
+  });
+
   it('throws a refusal for the caller to map, logging its key names and never its text', async () => {
     const { client, reply } = setup();
     reply(409, {
