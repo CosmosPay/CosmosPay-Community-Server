@@ -84,6 +84,18 @@ export function divideDecimals(
   );
 }
 
+/** `a + b`, exactly; null when either is not a decimal. */
+export function addDecimals(a: string, b: string): string | null {
+  const x = parseDecimal(a);
+  const y = parseDecimal(b);
+  if (!x || !y) return null;
+  const scale = Math.max(x.scale, y.scale);
+  return format(
+    x.units * pow10(scale - x.scale) + y.units * pow10(scale - y.scale),
+    scale,
+  );
+}
+
 /** Whether a decimal string is greater than zero. */
 export function isPositive(value: string): boolean {
   const parsed = parseDecimal(value);

@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { ApiError, ApiErrorCode } from '@/common/errors/api-error';
 import { isUniqueViolation } from '@/common/prisma-errors';
 import type { AppConfig, StellarNetwork } from '@/config/configuration';
+import { LocalQrPaymentsService } from '@/native-plugins/manteca/local-qr-payments.service';
 import { readSynthetic } from '@/native-plugins/manteca/local-ramp';
 import { LocalRampsService } from '@/native-plugins/manteca/local-ramps.service';
 import { readUser } from '@/native-plugins/manteca/local-verification';
@@ -17,6 +18,7 @@ import {
 } from '@/native-plugins/manteca/manteca-webhook';
 import {
   MANTECA_PROVIDER,
+  MANTECA_REFUND_EVENT,
   MANTECA_SYNTHETIC_EVENT,
   MANTECA_USER_EVENTS,
 } from '@/native-plugins/manteca/manteca.constants';
@@ -46,8 +48,9 @@ type Handler = (
  * to record or apply it answers 5xx, and the partner delivers it again.
  *
  * It acts on the user events (`USER_ONBOARDING_UPDATE`, `USER_STATUS_UPDATE`,
- * `USER_CRIPTO_STATUS_UPDATE`) and on `SYNTHETIC_STATUS_UPDATE` for ramps;
- * every other event is recorded and acknowledged, for the releases that act on it.
+ * `USER_CRIPTO_STATUS_UPDATE`), on `SYNTHETIC_STATUS_UPDATE` for ramps and QR
+ * payments, and on `PAYMENT_REFUND`; every other event is recorded and
+ * acknowledged, for the releases that act on it.
  */
 @Injectable()
 export class LocalPaymentsWebhooks {
@@ -63,6 +66,8 @@ export class LocalPaymentsWebhooks {
     ),
     [MANTECA_SYNTHETIC_EVENT]: (network, envelope) =>
       this.onSynthetic(network, envelope),
+    [MANTECA_REFUND_EVENT]: (network, envelope) =>
+      this.onRefund(network, envelope),
   };
 
   constructor(
@@ -70,6 +75,7 @@ export class LocalPaymentsWebhooks {
     private readonly prisma: PrismaService,
     private readonly verifications: LocalVerificationService,
     private readonly ramps: LocalRampsService,
+    private readonly qrPayments: LocalQrPaymentsService,
   ) {}
 
   async receive(delivery: MantecaWebhookDelivery): Promise<{ received: true }> {
@@ -160,7 +166,7 @@ export class LocalPaymentsWebhooks {
     return true;
   }
 
-  /** A synthetic operation moved: a ramp's (QR payments come in a later release). */
+  /** A synthetic operation moved: a ramp's or a QR payment's. */
   private async onSynthetic(
     network: StellarNetwork,
     envelope: MantecaEnvelope,
@@ -172,9 +178,25 @@ export class LocalPaymentsWebhooks {
       );
       return true;
     }
-    if (!(await this.ramps.applyReported(network, snapshot))) {
+    const applied =
+      (await this.ramps.applyReported(network, snapshot)) ||
+      (await this.qrPayments.applyReported(network, snapshot));
+    if (!applied) {
       this.logger.log(
         `${MANTECA_PROVIDER} ${envelope.event} (${network}) for synthetic ${snapshot.id ?? snapshot.externalId} changed nothing here`,
+      );
+    }
+    return true;
+  }
+
+  /** A QR payment was refunded, in part or in full. */
+  private async onRefund(
+    network: StellarNetwork,
+    envelope: MantecaEnvelope,
+  ): Promise<boolean> {
+    if (!(await this.qrPayments.applyRefund(network, envelope.data))) {
+      this.logger.warn(
+        `${MANTECA_PROVIDER} ${envelope.event} (${network}) matched no QR payment here (keys: ${keyNames(envelope.data)})`,
       );
     }
     return true;

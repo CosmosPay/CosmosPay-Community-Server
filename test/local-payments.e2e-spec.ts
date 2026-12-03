@@ -26,6 +26,7 @@ const SCOPES = 'onramp:read,onramp:write';
 const asAna = keyed('cosmos_ana', 'user', SCOPES);
 const asAnaProduction = keyed('cosmos_ana', 'user', SCOPES, 'prod');
 const asReader = keyed('cosmos_ana', 'user', 'onramp:read');
+const asPayer = keyed('cosmos_ana', 'user', 'offramp:read,offramp:write');
 const asPublicKey = keyed('cosmos_public', 'public', SCOPES);
 
 const SOLANA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
@@ -126,6 +127,46 @@ describe('Local payments (e2e)', () => {
               effectivePrice: { buy: '1215.5', sell: '1140' },
             }),
             { status: 200 },
+          );
+        }
+        if (method === 'POST' && path === '/crypto/v2/payment-locks') {
+          const destination = (body as { paymentDestination: string })
+            .paymentDestination;
+          const open =
+            destination === 'qr3manualamount' &&
+            !(body as { amount?: string }).amount;
+          return new Response(
+            JSON.stringify({
+              code: open ? '' : 'lock-e2e',
+              type: 'QR3',
+              paymentRecipientName: 'Comercio SRL',
+              paymentRecipientLegalId: '30712345678',
+              paymentAssetAmount: open ? '0' : '15000',
+              paymentAsset: 'ARS',
+              paymentPrice: '1250',
+              paymentAgainstAmount: open ? '0' : '12',
+              paymentAgainst: 'USDT',
+              expireAt: new Date(Date.now() + 240_000).toISOString(),
+            }),
+            { status: open ? 206 : 201 },
+          );
+        }
+        if (method === 'POST' && path === '/crypto/v2/synthetics/qr-payment') {
+          const payment = body as { externalId: string };
+          return new Response(
+            JSON.stringify({
+              id: 'syn_qr_e2e',
+              externalId: payment.externalId,
+              type: 'QR_PAYMENT',
+              status: 'ACTIVE',
+              currentStage: 1,
+              stages: {
+                '1': { stageType: 'ORDER' },
+                '2': { stageType: 'WITHDRAW' },
+              },
+              updatedAt: '2026-12-03T15:00:00.000Z',
+            }),
+            { status: 201 },
           );
         }
         if (method === 'POST' && path === '/crypto/v2/synthetics/ramp-on') {
@@ -455,5 +496,87 @@ describe('Local payments (e2e)', () => {
       request(http()).get(`/v1/local-payments/ramps/${opened.body.id}`),
     ).expect(200);
     expect(done.body).toMatchObject({ status: 'completed', deposit: null });
+  });
+
+  it('previews and pays a merchant’s QR, and applies its refund (after the webhook above)', async () => {
+    const scope = await asAna(
+      request(http())
+        .post('/v1/local-payments/qr-payments/preview')
+        .send({ destination: 'qr3', asset: 'USDT', network: 'SOLANA' }),
+    ).expect(403);
+    expect(scope.body.code).toBe('insufficient_scope');
+
+    const open = await asPayer(
+      request(http()).post('/v1/local-payments/qr-payments/preview').send({
+        destination: 'qr3manualamount',
+        asset: 'USDT',
+        network: 'SOLANA',
+      }),
+    ).expect(422);
+    expect(open.body.code).toBe('amount_required');
+
+    const preview = await asPayer(
+      request(http())
+        .post('/v1/local-payments/qr-payments/preview')
+        .send({ destination: 'qr3', asset: 'usdt', network: 'solana' }),
+    ).expect(201);
+    expect(preview.body).toMatchObject({
+      status: 'previewed',
+      rail: 'QR3',
+      recipient: { name: 'Comercio SRL', taxIdHint: '678' },
+      localCurrency: 'ARS',
+      localAmount: '15000',
+      asset: 'USDT',
+      assetAmount: '12',
+    });
+    expect(JSON.stringify(preview.body)).not.toContain('lock-e2e');
+
+    const paid = await asPayer(
+      request(http()).post(
+        `/v1/local-payments/qr-payments/${preview.body.id}/pay`,
+      ),
+    ).expect(200);
+    expect(paid.body.status).toBe('processing');
+    expect(sent.at(-1)).toMatchObject({
+      path: '/crypto/v2/synthetics/qr-payment',
+      body: { qrCode: 'lock-e2e', externalId: preview.body.id },
+    });
+    await asPayer(
+      request(http()).post(
+        `/v1/local-payments/qr-payments/${preview.body.id}/pay`,
+      ),
+    ).expect(200);
+    expect(
+      sent.filter((call) => call.path === '/crypto/v2/synthetics/qr-payment'),
+    ).toHaveLength(1);
+
+    const payerProduction = keyed(
+      'cosmos_ana',
+      'user',
+      'offramp:read,offramp:write',
+      'prod',
+    );
+    await payerProduction(
+      request(http()).get(`/v1/local-payments/qr-payments/${preview.body.id}`),
+    ).expect(404);
+
+    const refund = delivery({
+      event: 'PAYMENT_REFUND',
+      data: { syntheticId: 'syn_qr_e2e', amount: '12' },
+    });
+    await request(http())
+      .post('/v1/local-payments/webhooks')
+      .set('content-type', 'application/json')
+      .set('md-webhook-signature', refund.signature)
+      .send(refund.raw)
+      .expect(200);
+    const listed = await asPayer(
+      request(http()).get('/v1/local-payments/qr-payments'),
+    ).expect(200);
+    expect(listed.body.total).toBe(1);
+    expect(listed.body.data[0]).toMatchObject({
+      id: preview.body.id,
+      refundedAmount: '12',
+    });
   });
 });

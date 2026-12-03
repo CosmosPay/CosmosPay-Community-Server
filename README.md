@@ -291,6 +291,10 @@ Paths use the OpenAPI `{param}` form.
 | POST | `/v1/defindex/vaults/{vault}/deposit` | one of `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/vaults/{vault}/withdraw` | one of `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/submit` | one of `liquidity:write`, `swaps:write` |  |
+| GET | `/v1/local-payments/qr-payments` | `offramp:read` | ✓ |
+| POST | `/v1/local-payments/qr-payments/preview` | `offramp:write` | ✓ |
+| GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | ✓ |
+| POST | `/v1/local-payments/qr-payments/{id}/pay` | `offramp:write` | ✓ |
 | GET | `/v1/local-payments/ramps` | `onramp:read` | ✓ |
 | POST | `/v1/local-payments/ramps` | `onramp:write` | ✓ |
 | GET | `/v1/local-payments/ramps/quote` | `onramp:read` | ✓ |
@@ -2404,7 +2408,7 @@ A payer in Argentina pays a QR charge in pesos by bank transfer, from an account
 > routes, its errors and the published contract call the provider "the regional payments
 > partner"; only its variables and its slug carry its name.
 
-The regional payments partner moves local money across Latin America: ramps between local money and stablecoins, local QR payments (QR 3.0, PIX, Yape, Bre-B and others) and virtual accounts. Each of them needs the account holder verified first, so this release serves that step: the person is registered with the partner, which runs the KYC (its end-user model), and the partner's webhook reports each task as it moves. On that verification it serves ramps: purchases (local money in, USDC or USDT out to the person's own address) and sales (the stablecoin in, local money out to the person's own account). QR payments and accounts come in later releases.
+The regional payments partner moves local money across Latin America: ramps between local money and stablecoins, local QR payments (QR 3.0, PIX, Yape, Bre-B and others) and virtual accounts. Each of them needs the account holder verified first, so this release serves that step: the person is registered with the partner, which runs the KYC (its end-user model), and the partner's webhook reports each task as it moves. On that verification it serves ramps: purchases (local money in, USDC or USDT out to the person's own address) and sales (the stablecoin in, local money out to the person's own account). It also pays merchants' local QR codes and payment keys from the person's stablecoin. Accounts come in a later release.
 
 | Method | Path | Scope | Purpose |
 | ------ | ---- | ----- | ------- |
@@ -2415,11 +2419,16 @@ The regional payments partner moves local money across Latin America: ramps betw
 | POST | `/v1/local-payments/ramps` | `onramp:write` | Open a purchase or a sale (`Idempotency-Key` honoured); needs an `active` verification |
 | GET | `/v1/local-payments/ramps` | `onramp:read` | The caller's ramps on the key's network, newest first |
 | GET | `/v1/local-payments/ramps/{id}` | `onramp:read` | One ramp, refreshed from the partner while open |
+| POST | `/v1/local-payments/qr-payments/preview` | `offramp:write` | Decode and price a merchant's QR or payment key (the partner's lock) |
+| POST | `/v1/local-payments/qr-payments/{id}/pay` | `offramp:write` | Pay a preview, once |
+| GET | `/v1/local-payments/qr-payments` | `offramp:read` | The caller's QR payments on the key's network, newest first |
+| GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | One QR payment, refreshed from the partner while under way |
 | POST | `/v1/local-payments/webhooks` | none (`@Public()`, signed) | The partner's user status and onboarding changes |
 
 - **One person per account and network.** A production key verifies at the partner's production, a sandbox key at its sandbox. The shared public key is refused with `403 account_required`: every anonymous wallet is that one consumer. A tax id or email already verified under another account is `409 identity_in_use`; a person the partner cannot verify is `400 identity_refused`, with the reason withheld.
 - **What is kept.** The partner's user number, the status, each published task, the country and the last three digits of the tax id (`local_payments_verification`). The tax id, the email, the personal data and the document go to the partner and nowhere else: the document is uploaded straight to the partner's one-time link (90 seconds), never through this service, and the partner's error text is never logged or relayed.
 - **Ramps.** Each ramp is one operation the partner runs end to end: it waits for the money at `deposit` (local money to a bank account, alias or payment code for a purchase; the stablecoin to the person's own deposit address on `network` for a sale), orders, and pays out. A purchase delivers USDC or USDT on Stellar, Solana, Ethereum, Polygon, Base, Arbitrum, BNB Chain or Tron (each network carries only the stablecoins the partner lists for it) to the `address` asked; a sale pays ARS, BRL, MXN, CLP, PEN or COP to the person's own account, of which only the last four characters are kept. A sale cannot be funded on Stellar yet, until the partner confirms how a deposit there is told apart. Statuses: `creating`, `awaiting_deposit`, `processing`, `completed`, `cancelled`, moved by the partner's `SYNTHETIC_STATUS_UPDATE` and by reads (at most every 15 seconds while open). The ramp's id is the operation's `externalId` at the partner, so a creation that got no answer is found again by it; the same `Idempotency-Key` with the same terms answers the same ramp, and with other terms is `409 idempotency_conflict`. Quotes are indicative: the order prices again when it runs.
+- **QR payments.** A merchant's QR or payment key (QR 3.0, PIX, Bre-B, Yape and Plin, Paraguayan and Bolivian QR) is first previewed: the partner decodes it and locks its price, and the payer sees the merchant's name, what the merchant receives and what it costs in USDC or USDT, until `expiresAt`. A QR without an amount of its own is `422 amount_required` until `amount` is sent; one the partner cannot pay is `400 payment_destination_invalid`. Paying a preview runs one partner operation, once (a second call answers it as it stands; past the lock, `409 payment_lock_expired`). The partner debits the person's balance in the stablecoin; where its company setup has the payment wait for a deposit, the payment reads `awaiting_deposit` with the person's own deposit address on the network they chose, and the wallet sends the stablecoin there, so the money stays in the wallet until that moment. Only a SHA-256 of the destination is kept (a key may be a phone, an email or a tax id), and the merchant's tax id as three digits. `PAYMENT_REFUND` adds to `refundedAmount`; a full refund reads `cancelled`.
 - **A creation that dies half way is not lost.** The row's id is the person's `externalId` at the partner. When the partner does not answer a creation the row is kept, and the next attempt adopts the person it may have created; a refusal drops the row so the caller can try again.
 - **The webhook.** `POST /v1/local-payments/webhooks` is `@Public()` and kept out of the OpenAPI contract. A delivery is accepted only when `md-webhook-signature` is the hex HMAC-SHA256, under `MANTECA_WEBHOOK_SECRET` or `MANTECA_SANDBOX_WEBHOOK_SECRET`, of the body or of its key-sorted serialization (the partner documents both); the secret that verifies decides the network. Anything else is `401 webhook_signature_invalid`, which the partner does not retry. The envelope carries no id, so each delivery is stored by the SHA-256 of its body before it is applied, and a retry is applied once. An older report never overwrites a newer state (the partner's `updatedAt`), and an event that carries only part of the user never erases the rest. Reads refresh from the partner at most every 30 seconds and serve the last known state while it cannot be reached.
 - **Operator steps.** Set `MANTECA_SANDBOX_API_KEY` and `MANTECA_SANDBOX_WEBHOOK_SECRET` (and the production pair), add `manteca` to `PLUGINS_ENABLED`, and register `<gateway>/v1/local-payments/webhooks` with the partner using that environment's secret (its `PATCH /crypto/v2/company`, `notificationInfo`). The gateway needs a keyless route for exactly `POST /v1/local-payments/webhooks` that passes the body through unchanged; it may admit only the partner's four webhook addresses (`18.229.68.94`, `15.229.180.233`, `177.71.146.43`, `18.230.111.80`).
@@ -2645,7 +2654,7 @@ the service under `src/native-plugins/<slug>/`, switched on by the same
 | `defindex` | `/v1/defindex` — DeFindex vaults on Stellar |
 | `eldorado` | `/v1/onramp/p2p` and `/v1/offramp/p2p`: tokens on every chain El Dorado's P2P marketplace lists, bought and sold for local money; charges with a QR, paid through the keyless `/v1/payment-links/fiat/{id}`; the marketplace's order webhook |
 | `koywe` | `/v1/onramp/transfer/account` and the keyless `/v1/payment-links/fiat/{id}/transfers`: payment requests paid by bank transfer in ARS into the seller's own account at the bank transfer partner, converted to the request's token; the partner's webhook. Needs `eldorado` |
-| `manteca` | `/v1/local-payments/verification` and `/v1/local-payments/ramps`: the account holder's identity verification at the regional payments partner, and purchases and sales of USDC and USDT for local money in Latin America; the partner's webhook |
+| `manteca` | `/v1/local-payments/verification` and `/v1/local-payments/ramps`: the account holder's identity verification at the regional payments partner, purchases and sales of USDC and USDT for local money in Latin America, and `/v1/local-payments/qr-payments`, merchants' QR codes paid from the stablecoin; the partner's webhook |
 | `trustless-work` | `/v1/protected-payments`, the keyless `/v1/protected-payment-links` and `/v1/admin/protected-payments`: protected payments on Trustless Work (Stellar) |
 
 - **Not listed, not there.** A native plugin `PLUGINS_ENABLED` does not name is
@@ -2678,6 +2687,12 @@ the service under `src/native-plugins/<slug>/`, switched on by the same
   are the one native plugin route group that takes no API key.
 
 ## Upgrading — breaking changes and deploy notes
+
+### Local payments: QR payments, and one table
+
+- **Migration `20261203180000_local_payments_qr_payments`** creates `local_payments_qr_payment`. A new table only.
+- **New routes** (plugin `manteca`): `POST /v1/local-payments/qr-payments/preview`, `POST /v1/local-payments/qr-payments/{id}/pay`, `GET /v1/local-payments/qr-payments` and `GET /v1/local-payments/qr-payments/{id}`, under the `offramp:*` scopes. New error codes: `payment_destination_invalid` (400), `payment_lock_expired` (409), `amount_required` (422). New budgets: `local-payments:qr-preview` (20 a minute) and `local-payments:qr-pay` (10).
+- **Nothing to configure**; the partner's `PAYMENT_REFUND` arrives on the webhook already registered. Whether a payment waits for a deposit is the partner's setting for the company: ask them to turn the deposit stage on for self-custody wallets.
 
 ### Local payments: purchases and sales, and one table
 

@@ -55,6 +55,7 @@ model Consumer {
   // need, one per network.
   localPaymentsVerifications LocalPaymentsVerification[]
   localPaymentsRamps         LocalPaymentsRamp[]
+  localPaymentsQrPayments    LocalPaymentsQrPayment[]
 
   // Protected payments this consumer created as the merchant, and the
   // transactions built for them (native plugin `trustless-work`).
@@ -2946,6 +2947,56 @@ model LocalPaymentsRamp {
   @@unique([network, syntheticId])
   @@index([consumerId, network, createdAt])
   @@map("local_payments_ramp")
+}
+
+// Native plugin `manteca`: a merchant's local QR or payment key (QR 3.0, PIX,
+// Bre-B, Yape...) paid in local money from the person's stablecoin, through
+// the regional payments partner: previewed (the partner's lock), then paid
+// (one synthetic operation). The destination is kept only as a SHA-256 (a key
+// may be a phone, an email or a tax id); the merchant's name is shown to the
+// payer and kept, its tax id only as three digits.
+model LocalPaymentsQrPayment {
+  id         String   @id @default(cuid())
+  consumerId String
+  consumer   Consumer @relation(fields: [consumerId], references: [id], onDelete: Cascade)
+  network    String
+
+  destinationHash String
+  // The partner's rail (`QR3`, `PIX`...), the stablecoin paid with, and the
+  // partner's name of the network it is sent from when the payment waits for it.
+  rail            String?
+  asset           String
+  fundingNetwork  String
+  // The merchant as the lock decoded it.
+  recipientName   String?
+  recipientIdHint String?
+  // What the merchant receives, and what it costs.
+  localCurrency   String?
+  localAmount     String?
+  assetAmount     String?
+  price           String?
+
+  // The partner's lock, and until when it holds.
+  lockCode      String
+  lockExpiresAt DateTime
+
+  syntheticId       String?
+  // `previewed`, `creating`, `awaiting_deposit`, `processing`, `completed` or
+  // `cancelled`; `expired` is never stored (a preview past its lock reads it).
+  status            String    @default("previewed")
+  depositAddress    String?
+  // What the partner refunded, a decimal string in the stablecoin.
+  refundedAmount    String?
+  errorCodes        String[]  @default([])
+  providerUpdatedAt DateTime?
+  checkedAt         DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([network, syntheticId])
+  @@index([consumerId, network, createdAt])
+  @@map("local_payments_qr_payment")
 }
 
 // Every signed delivery of the regional payments partner's webhook, by the

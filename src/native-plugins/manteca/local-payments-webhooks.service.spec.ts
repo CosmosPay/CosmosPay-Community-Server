@@ -56,13 +56,18 @@ function setup() {
   const ramps = {
     applyReported: jest.fn(() => Promise.resolve(true)),
   };
+  const qrPayments = {
+    applyReported: jest.fn(() => Promise.resolve(true)),
+    applyRefund: jest.fn(() => Promise.resolve(true)),
+  };
   const webhooks = new LocalPaymentsWebhooks(
     config as never,
     db as never,
     verifications as never,
     ramps as never,
+    qrPayments as never,
   );
-  return { db, verifications, ramps, webhooks };
+  return { db, verifications, ramps, qrPayments, webhooks };
 }
 
 async function failure(promise: Promise<unknown>) {
@@ -207,6 +212,33 @@ describe('LocalPaymentsWebhooks', () => {
     expect(db.localPaymentsWebhookEvent.rows[0].processedAt).toBeInstanceOf(
       Date,
     );
+  });
+
+  it('hands a synthetic that is no ramp to the QR payments, and a refund to them', async () => {
+    const { ramps, qrPayments, webhooks } = setup();
+    ramps.applyReported.mockResolvedValueOnce(false);
+
+    await webhooks.receive(
+      signed({
+        event: 'SYNTHETIC_STATUS_UPDATE',
+        data: { id: 'syn_qr', externalId: 'qr_1', status: 'COMPLETED' },
+      }),
+    );
+    await webhooks.receive(
+      signed({
+        event: 'PAYMENT_REFUND',
+        data: { syntheticId: 'syn_qr', amount: '2.5' },
+      }),
+    );
+
+    expect(qrPayments.applyReported).toHaveBeenCalledWith(
+      'testnet',
+      expect.objectContaining({ id: 'syn_qr' }),
+    );
+    expect(qrPayments.applyRefund).toHaveBeenCalledWith('testnet', {
+      syntheticId: 'syn_qr',
+      amount: '2.5',
+    });
   });
 
   it('acknowledges a signed body it cannot read, recording nothing', async () => {

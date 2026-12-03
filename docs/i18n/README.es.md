@@ -290,6 +290,10 @@ consola llega a ella. Las rutas usan la forma `{param}` de OpenAPI.
 | POST | `/v1/defindex/vaults/{vault}/deposit` | uno de `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/vaults/{vault}/withdraw` | uno de `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/submit` | uno de `liquidity:write`, `swaps:write` |  |
+| GET | `/v1/local-payments/qr-payments` | `offramp:read` | ✓ |
+| POST | `/v1/local-payments/qr-payments/preview` | `offramp:write` | ✓ |
+| GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | ✓ |
+| POST | `/v1/local-payments/qr-payments/{id}/pay` | `offramp:write` | ✓ |
 | GET | `/v1/local-payments/ramps` | `onramp:read` | ✓ |
 | POST | `/v1/local-payments/ramps` | `onramp:write` | ✓ |
 | GET | `/v1/local-payments/ramps/quote` | `onramp:read` | ✓ |
@@ -2490,7 +2494,7 @@ Quien paga en Argentina paga un cobro con QR en pesos por transferencia bancaria
 > Sus rutas, sus errores y el contrato publicado llaman al proveedor "el socio de pagos
 > regionales"; solo sus variables y su slug llevan su nombre.
 
-El socio de pagos regionales mueve dinero local en América Latina: rampas entre moneda local y stablecoins, pagos con QR locales (QR 3.0, PIX, Yape, Bre-B y otros) y cuentas virtuales. Cada uno necesita antes al titular verificado, así que esta versión sirve ese paso: la persona se registra en el socio, que hace el KYC (su modelo de usuario final), y el webhook del socio informa cada tarea a medida que avanza. Sobre esa verificación sirve las rampas: compras (entra moneda local, sale USDC o USDT a la dirección propia de la persona) y ventas (entra la stablecoin, sale moneda local a la cuenta propia de la persona). Los pagos con QR y las cuentas llegan en versiones posteriores.
+El socio de pagos regionales mueve dinero local en América Latina: rampas entre moneda local y stablecoins, pagos con QR locales (QR 3.0, PIX, Yape, Bre-B y otros) y cuentas virtuales. Cada uno necesita antes al titular verificado, así que esta versión sirve ese paso: la persona se registra en el socio, que hace el KYC (su modelo de usuario final), y el webhook del socio informa cada tarea a medida que avanza. Sobre esa verificación sirve las rampas: compras (entra moneda local, sale USDC o USDT a la dirección propia de la persona) y ventas (entra la stablecoin, sale moneda local a la cuenta propia de la persona). También paga los QR y las claves de pago locales de los comercios con la stablecoin de la persona. Las cuentas llegan en una versión posterior.
 
 | Método | Ruta | Scope | Para qué |
 | ------ | ---- | ----- | -------- |
@@ -2501,11 +2505,16 @@ El socio de pagos regionales mueve dinero local en América Latina: rampas entre
 | POST | `/v1/local-payments/ramps` | `onramp:write` | Abrir una compra o una venta (respeta `Idempotency-Key`); necesita una verificación `active` |
 | GET | `/v1/local-payments/ramps` | `onramp:read` | Las rampas del llamador en la red de la clave, la más nueva primero |
 | GET | `/v1/local-payments/ramps/{id}` | `onramp:read` | Una rampa, refrescada desde el socio mientras está abierta |
+| POST | `/v1/local-payments/qr-payments/preview` | `offramp:write` | Decodificar y cotizar el QR o la clave de pago de un comercio (el lock del socio) |
+| POST | `/v1/local-payments/qr-payments/{id}/pay` | `offramp:write` | Pagar una vista previa, una sola vez |
+| GET | `/v1/local-payments/qr-payments` | `offramp:read` | Los pagos con QR del llamador en la red de la clave, el más nuevo primero |
+| GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | Un pago con QR, refrescado desde el socio mientras está en curso |
 | POST | `/v1/local-payments/webhooks` | ninguno (`@Public()`, firmado) | Los cambios de estado y de onboarding de los usuarios del socio |
 
 - **Una persona por cuenta y red.** Una clave de producción verifica en la producción del socio; una de sandbox, en su sandbox. La clave pública compartida se rechaza con `403 account_required`: todas las wallets anónimas son ese único consumidor. Una identificación tributaria o un email ya verificados en otra cuenta dan `409 identity_in_use`; una persona que el socio no puede verificar da `400 identity_refused`, sin decir el motivo.
 - **Qué se guarda.** El número de usuario del socio, el estado, cada tarea publicada, el país y los últimos tres dígitos de la identificación tributaria (`local_payments_verification`). La identificación tributaria, el email, los datos personales y el documento van al socio y a ningún otro lado: el documento se sube directo al enlace de un solo uso del socio (90 segundos), nunca a través de este servicio, y el texto de error del socio nunca se registra ni se reenvía.
 - **Rampas.** Cada rampa es una operación que el socio corre de punta a punta: espera el dinero en `deposit` (moneda local a una cuenta bancaria, alias o código de pago en una compra; la stablecoin a la dirección de depósito propia de la persona en `network` en una venta), ordena y paga. Una compra entrega USDC o USDT en Stellar, Solana, Ethereum, Polygon, Base, Arbitrum, BNB Chain o Tron (cada red lleva solo las stablecoins que el socio lista para ella) a la `address` pedida; una venta paga ARS, BRL, MXN, CLP, PEN o COP a la cuenta propia de la persona, de la que se guardan solo los últimos cuatro caracteres. Una venta todavía no se puede fondear en Stellar, hasta que el socio confirme cómo distingue un depósito allí. Estados: `creating`, `awaiting_deposit`, `processing`, `completed`, `cancelled`, movidos por el `SYNTHETIC_STATUS_UPDATE` del socio y por las lecturas (como mucho cada 15 segundos mientras está abierta). El id de la rampa es el `externalId` de la operación en el socio, así que una creación que no tuvo respuesta se encuentra de nuevo por él; la misma `Idempotency-Key` con los mismos términos responde la misma rampa, y con otros términos da `409 idempotency_conflict`. Las cotizaciones son indicativas: la orden vuelve a cotizar cuando corre.
+- **Pagos con QR.** El QR o la clave de pago de un comercio (QR 3.0, PIX, Bre-B, Yape y Plin, QR de Paraguay y Bolivia) primero se previsualiza: el socio lo decodifica y bloquea su precio, y quien paga ve el nombre del comercio, lo que el comercio recibe y lo que cuesta en USDC o USDT, hasta `expiresAt`. Un QR sin monto propio da `422 amount_required` hasta que se envía `amount`; uno que el socio no puede pagar da `400 payment_destination_invalid`. Pagar una vista previa corre una operación del socio, una sola vez (una segunda llamada la responde tal como está; pasado el lock, `409 payment_lock_expired`). El socio debita el saldo de la persona en la stablecoin; donde su configuración de empresa hace que el pago espere un depósito, el pago queda en `awaiting_deposit` con la dirección de depósito propia de la persona en la red que eligió, y la wallet envía la stablecoin ahí, así que el dinero queda en la wallet hasta ese momento. Del destino se guarda solo un SHA-256 (una clave puede ser un teléfono, un email o una identificación tributaria), y de la identificación tributaria del comercio, tres dígitos. `PAYMENT_REFUND` suma a `refundedAmount`; un reembolso total queda `cancelled`.
 - **Una creación que muere a mitad de camino no se pierde.** El id de la fila es el `externalId` de la persona en el socio. Cuando el socio no responde una creación, la fila se conserva y el intento siguiente adopta a la persona que pudo haber creado; un rechazo borra la fila para que se pueda intentar de nuevo.
 - **El webhook.** `POST /v1/local-payments/webhooks` es `@Public()` y queda fuera del contrato OpenAPI. Una entrega se acepta solo cuando `md-webhook-signature` es el HMAC-SHA256 en hex, con `MANTECA_WEBHOOK_SECRET` o `MANTECA_SANDBOX_WEBHOOK_SECRET`, del cuerpo o de su serialización con claves ordenadas (el socio documenta ambas); el secreto que verifica decide la red. Cualquier otra cosa es `401 webhook_signature_invalid`, que el socio no reintenta. El sobre no trae id, así que cada entrega se guarda por el SHA-256 de su cuerpo antes de aplicarse, y un reintento se aplica una sola vez. Un informe más viejo nunca pisa un estado más nuevo (el `updatedAt` del socio), y un evento que trae solo parte del usuario nunca borra el resto. Las lecturas se refrescan desde el socio como mucho cada 30 segundos y sirven el último estado conocido mientras no se lo puede alcanzar.
 - **Pasos del operador.** Definir `MANTECA_SANDBOX_API_KEY` y `MANTECA_SANDBOX_WEBHOOK_SECRET` (y el par de producción), agregar `manteca` a `PLUGINS_ENABLED` y registrar `<gateway>/v1/local-payments/webhooks` en el socio con el secreto de ese entorno (su `PATCH /crypto/v2/company`, `notificationInfo`). El gateway necesita una ruta sin clave exactamente para `POST /v1/local-payments/webhooks` que pase el cuerpo sin cambios; puede admitir solo las cuatro direcciones de webhook del socio (`18.229.68.94`, `15.229.180.233`, `177.71.146.43`, `18.230.111.80`).
@@ -2740,7 +2749,7 @@ misma lista `PLUGINS_ENABLED` que los plugins aislados.
 | `defindex` | `/v1/defindex`: vaults de DeFindex en Stellar |
 | `eldorado` | `/v1/onramp/p2p` y `/v1/offramp/p2p`: tokens en todas las cadenas que lista el mercado P2P de El Dorado, comprados y vendidos por moneda local; cobros con QR, pagados a través de `/v1/payment-links/fiat/{id}` (sin key); el webhook de órdenes del mercado |
 | `koywe` | `/v1/onramp/transfer/account` y el `/v1/payment-links/fiat/{id}/transfers` sin clave: solicitudes de pago cobradas por transferencia bancaria en ARS a la cuenta propia del vendedor en el socio de transferencias, convertidas al token de la solicitud; el webhook del socio. Requiere `eldorado` |
-| `manteca` | `/v1/local-payments/verification` y `/v1/local-payments/ramps`: la verificación de identidad del titular en el socio de pagos regionales, y compras y ventas de USDC y USDT por moneda local en América Latina; el webhook del socio |
+| `manteca` | `/v1/local-payments/verification` y `/v1/local-payments/ramps`: la verificación de identidad del titular en el socio de pagos regionales, compras y ventas de USDC y USDT por moneda local en América Latina, y `/v1/local-payments/qr-payments`, QR de comercios pagados con la stablecoin; el webhook del socio |
 | `trustless-work` | `/v1/protected-payments`, `/v1/protected-payment-links` (sin key) y `/v1/admin/protected-payments`: pagos protegidos sobre Trustless Work (Stellar) |
 
 - **Si no está en la lista, no existe.** Un plugin nativo que `PLUGINS_ENABLED` no
@@ -2775,6 +2784,12 @@ misma lista `PLUGINS_ENABLED` que los plugins aislados.
   del comprador son el único grupo de rutas de un plugin nativo que no lleva API key.
 
 ## Actualización — cambios incompatibles y notas de despliegue
+
+### Pagos locales: pagos con QR, y una tabla
+
+- **La migración `20261203180000_local_payments_qr_payments`** crea `local_payments_qr_payment`. Solo una tabla nueva.
+- **Rutas nuevas** (plugin `manteca`): `POST /v1/local-payments/qr-payments/preview`, `POST /v1/local-payments/qr-payments/{id}/pay`, `GET /v1/local-payments/qr-payments` y `GET /v1/local-payments/qr-payments/{id}`, con los scopes `offramp:*`. Códigos de error nuevos: `payment_destination_invalid` (400), `payment_lock_expired` (409), `amount_required` (422). Presupuestos nuevos: `local-payments:qr-preview` (20 por minuto) y `local-payments:qr-pay` (10).
+- **Nada que configurar**; el `PAYMENT_REFUND` del socio llega al webhook ya registrado. Que un pago espere un depósito es una configuración del socio para la empresa: pedile que active la etapa de depósito para wallets de autocustodia.
 
 ### Pagos locales: compras y ventas, y una tabla
 

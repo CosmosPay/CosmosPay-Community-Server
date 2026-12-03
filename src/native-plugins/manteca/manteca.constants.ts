@@ -305,3 +305,85 @@ export const RAMP_QUOTE_RATE_LIMIT = {
 
 /** The longest `Idempotency-Key` kept. */
 export const RAMP_IDEMPOTENCY_KEY_MAX = 128;
+
+// --- QR payments: paying a merchant's local QR or payment key -----------------
+
+/**
+ * The countries a QR or key can be paid in, as the partner's `country` hint
+ * names them (needed for some keys: a Bre-B email, a Paraguayan alias).
+ */
+export const QR_COUNTRIES = {
+  AR: 'ARGENTINA',
+  BR: 'BRAZIL',
+  CO: 'COLOMBIA',
+  PE: 'PERU',
+  PY: 'PARAGUAY',
+  BO: 'BOLIVIA',
+} as const;
+export type QrCountry = keyof typeof QR_COUNTRIES;
+export const QR_COUNTRY_CODES = Object.keys(QR_COUNTRIES) as QrCountry[];
+
+/** The rails a Peruvian phone may be paid through (the partner's `network` hint). */
+export const QR_PHONE_NETWORKS = ['YAPE', 'PLIN'] as const;
+
+/**
+ * The longest destination taken: a QR payload (EMVCo strings run a few
+ * hundred characters; Bolivia's encrypted ones about 400), a key or a phone.
+ */
+export const QR_DESTINATION_MAX = 1024;
+
+/**
+ * A QR payment as this service reports it: `previewed` (the merchant and the
+ * amount are known, nothing is paid; `expired` once the partner's lock
+ * lapses), then the ramp's own `creating`, `awaiting_deposit`, `processing`,
+ * `completed` or `cancelled` (a full refund also reads `cancelled`).
+ */
+export const QR_PAYMENT_STATUSES = [
+  'previewed',
+  'expired',
+  'creating',
+  'awaiting_deposit',
+  'processing',
+  'completed',
+  'cancelled',
+] as const;
+export type QrPaymentStatus = (typeof QR_PAYMENT_STATUSES)[number];
+
+/** A QR payment in one of these is never asked about again. */
+export const QR_FINAL_STATUSES: readonly QrPaymentStatus[] = [
+  'expired',
+  'completed',
+  'cancelled',
+];
+
+/**
+ * How long a preview may be paid when the partner gives no expiry: its
+ * example locks price for about four and a half minutes, and a preview
+ * older than that is priced again rather than paid at a stale price.
+ */
+export const QR_LOCK_FALLBACK_TTL_MS = 4 * 60 * 1000;
+
+/** The partner's refusals of a destination: unknown, expired, over the rail's cap, or the payer's name not the tax id's. */
+export const QR_DESTINATION_REFUSALS = [
+  'PAYMENT_DESTINATION_NOT_FOUND',
+  'PAYMENT_DESTINATION_EXPIRED',
+  'PAYMENT_MAX_AMOUNT',
+  'PAYER_NAME_MISMATCH',
+] as const;
+
+/** Previews call the partner and lock a price: a person scans a few, not hundreds. */
+export const QR_PREVIEW_RATE_LIMIT = {
+  name: 'local-payments:qr-preview',
+  limit: 20,
+  windowMs: 60 * 1000,
+};
+
+/** Paying moves money: a few a minute. */
+export const QR_PAY_RATE_LIMIT = {
+  name: 'local-payments:qr-pay',
+  limit: 10,
+  windowMs: 60 * 1000,
+};
+
+/** The webhook event a refund of a QR payment arrives as. */
+export const MANTECA_REFUND_EVENT = 'PAYMENT_REFUND';

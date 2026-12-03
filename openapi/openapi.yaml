@@ -16374,6 +16374,618 @@ paths:
       x-cosmos-public-key: true
       x-cosmos-scopes:
         - onramp:read
+  /v1/local-payments/qr-payments/preview:
+    post:
+      description: >-
+        Decodes a merchant’s QR or payment key and prices it: the merchant, what
+        they receive in local money, and what it costs in your stablecoin, held
+        until `expiresAt`. Nothing is paid: show it, then pay it with `POST
+        /v1/local-payments/qr-payments/{id}/pay`. Needs an `active`
+        verification. `422 amount_required` for a QR or key with no amount of
+        its own (send `amount`), `400 payment_destination_invalid` for one that
+        cannot be paid. The shared public key is refused with `403
+        account_required`.
+
+
+        Requires the `offramp:write` scope. The shared public key may call it.
+      operationId: LocalQrPaymentsController_preview_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PreviewQrDto"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QrPaymentEntity"
+          headers:
+            ratelimit-limit:
+              description: Requests allowed in the current window.
+              schema:
+                type: integer
+                example: 30
+            ratelimit-remaining:
+              description: Requests left in the current window.
+              schema:
+                type: integer
+                example: 0
+            ratelimit-reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+                example: 42
+        "400":
+          description: |-
+            `validation_failed`: The body, query or headers failed validation
+
+            `payment_destination_invalid`: The QR or payment key cannot be paid
+
+            `provider_error`: The upstream provider refused the request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                validation_failed:
+                  summary: "validation_failed: The body, query or headers failed validation"
+                  value:
+                    statusCode: 400
+                    code: validation_failed
+                    error: Bad Request
+                    message:
+                      - amount must be a positive decimal string
+                      - destination must be a valid Stellar public key
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                payment_destination_invalid:
+                  summary: "payment_destination_invalid: The QR or payment key cannot be paid"
+                  value:
+                    statusCode: 400
+                    code: payment_destination_invalid
+                    error: Bad Request
+                    message: "This QR or payment key cannot be paid: it is unknown, expired or over
+                      the amount one payment may carry."
+                    path: /v1/local-payments/qr-payments/preview
+                    timestamp: 2026-09-01T12:00:00.000Z
+                provider_error:
+                  summary: "provider_error: The upstream provider refused the request"
+                  value:
+                    statusCode: 400
+                    code: provider_error
+                    error: Bad Request
+                    message: "The regional payments partner refused this payment: check the QR or
+                      key and the amount."
+                    path: /v1/local-payments/qr-payments/preview
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >-
+            `insufficient_scope`: The API key does not hold the scope this route
+            requires
+
+
+            `gateway_required`: The request did not arrive through the APISIX
+            gateway
+
+
+            `account_required`: The shared public key cannot hold a bank
+            transfer account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                insufficient_scope:
+                  summary: "insufficient_scope: The API key does not hold the scope this route
+                    requires"
+                  value:
+                    statusCode: 403
+                    code: insufficient_scope
+                    error: Forbidden
+                    message: "This API key is missing the required scope(s): swaps:write"
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                gateway_required:
+                  summary: "gateway_required: The request did not arrive through the APISIX
+                    gateway"
+                  value:
+                    statusCode: 403
+                    code: gateway_required
+                    error: Forbidden
+                    message: Request did not originate from the gateway
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                account_required:
+                  summary: "account_required: The shared public key cannot hold a bank transfer
+                    account"
+                  value:
+                    statusCode: 403
+                    code: account_required
+                    error: Forbidden
+                    message: "Local payments need a Cosmos Pay account: sign in to use your own API
+                      key."
+                    path: /v1/local-payments/qr-payments
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "409":
+          description: "`verification_required`: No verification has been started yet"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                verification_required:
+                  summary: "verification_required: No verification has been started yet"
+                  value:
+                    statusCode: 409
+                    code: verification_required
+                    error: Conflict
+                    message: "Start a verification first: POST /v1/local-payments/verification."
+                    path: /v1/local-payments/verification/documents
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "422":
+          description: "`amount_required`: The QR or key has no amount of its own"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                amount_required:
+                  summary: "amount_required: The QR or key has no amount of its own"
+                  value:
+                    statusCode: 422
+                    code: amount_required
+                    error: Unprocessable Entity
+                    message: "This QR has no amount of its own: preview it again with amount."
+                    path: /v1/local-payments/qr-payments/preview
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          description: >-
+            `local_payments_unavailable`: Local payments cannot be served right
+            now
+
+
+            `misconfigured`: A server-side configuration error: retrying will
+            not help
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                local_payments_unavailable:
+                  summary: "local_payments_unavailable: Local payments cannot be served right now"
+                  value:
+                    statusCode: 503
+                    code: local_payments_unavailable
+                    error: Service Unavailable
+                    message: "Local payments are not available right now: retry shortly."
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+                misconfigured:
+                  summary: "misconfigured: A server-side configuration error: retrying will not
+                    help"
+                  value:
+                    statusCode: 503
+                    code: misconfigured
+                    error: Service Unavailable
+                    message: Local payments are not available on this deployment.
+                    path: /v1/local-payments/qr-payments
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "504":
+          $ref: "#/components/responses/UpstreamTimeout"
+      summary: Preview a QR or payment key
+      tags:
+        - local-payments
+      x-cosmos-public-key: true
+      x-cosmos-rate-limit:
+        - name: local-payments:qr-preview
+          limit: 20
+          windowMs: 60000
+      x-cosmos-scopes:
+        - offramp:write
+      x-cosmos-upstream:
+        - Regional payments partner
+  /v1/local-payments/qr-payments/{id}/pay:
+    post:
+      description: >-
+        Pays a preview, once: calling it again answers the payment as it stands.
+        The partner debits your stablecoin and pays the merchant; when the
+        payment waits for it (`awaiting_deposit`), send the stablecoin to
+        `deposit`. Follow it with `GET /v1/local-payments/qr-payments/{id}`.
+        `409 payment_lock_expired` past `expiresAt` (preview it again). The
+        shared public key is refused with `403 account_required`.
+
+
+        Requires the `offramp:write` scope. The shared public key may call it.
+      operationId: LocalQrPaymentsController_pay_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          description: Cosmos Pay id of the QR payment.
+          schema:
+            example: cmi9a1b2c0001l70g3h4j5k6m
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QrPaymentEntity"
+          headers:
+            ratelimit-limit:
+              description: Requests allowed in the current window.
+              schema:
+                type: integer
+                example: 30
+            ratelimit-remaining:
+              description: Requests left in the current window.
+              schema:
+                type: integer
+                example: 0
+            ratelimit-reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+                example: 42
+        "400":
+          description: |-
+            `payment_destination_invalid`: The QR or payment key cannot be paid
+
+            `provider_error`: The upstream provider refused the request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                payment_destination_invalid:
+                  summary: "payment_destination_invalid: The QR or payment key cannot be paid"
+                  value:
+                    statusCode: 400
+                    code: payment_destination_invalid
+                    error: Bad Request
+                    message: "This QR or payment key cannot be paid: it is unknown, expired or over
+                      the amount one payment may carry."
+                    path: /v1/local-payments/qr-payments/preview
+                    timestamp: 2026-09-01T12:00:00.000Z
+                provider_error:
+                  summary: "provider_error: The upstream provider refused the request"
+                  value:
+                    statusCode: 400
+                    code: provider_error
+                    error: Bad Request
+                    message: "The regional payments partner refused this payment: check the QR or
+                      key and the amount."
+                    path: /v1/local-payments/qr-payments/cmi9a1b2c0001l70g3h4j5k6m/pay
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >-
+            `insufficient_scope`: The API key does not hold the scope this route
+            requires
+
+
+            `gateway_required`: The request did not arrive through the APISIX
+            gateway
+
+
+            `account_required`: The shared public key cannot hold a bank
+            transfer account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                insufficient_scope:
+                  summary: "insufficient_scope: The API key does not hold the scope this route
+                    requires"
+                  value:
+                    statusCode: 403
+                    code: insufficient_scope
+                    error: Forbidden
+                    message: "This API key is missing the required scope(s): swaps:write"
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                gateway_required:
+                  summary: "gateway_required: The request did not arrive through the APISIX
+                    gateway"
+                  value:
+                    statusCode: 403
+                    code: gateway_required
+                    error: Forbidden
+                    message: Request did not originate from the gateway
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                account_required:
+                  summary: "account_required: The shared public key cannot hold a bank transfer
+                    account"
+                  value:
+                    statusCode: 403
+                    code: account_required
+                    error: Forbidden
+                    message: "Local payments need a Cosmos Pay account: sign in to use your own API
+                      key."
+                    path: /v1/local-payments/qr-payments
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |-
+            `payment_lock_expired`: The preview lapsed before it was paid
+
+            `verification_required`: No verification has been started yet
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                payment_lock_expired:
+                  summary: "payment_lock_expired: The preview lapsed before it was paid"
+                  value:
+                    statusCode: 409
+                    code: payment_lock_expired
+                    error: Conflict
+                    message: "This preview has expired: preview the QR again to pay it."
+                    path: /v1/local-payments/qr-payments/cmi9a1b2c0001l70g3h4j5k6m/pay
+                    timestamp: 2026-09-01T12:00:00.000Z
+                verification_required:
+                  summary: "verification_required: No verification has been started yet"
+                  value:
+                    statusCode: 409
+                    code: verification_required
+                    error: Conflict
+                    message: "Start a verification first: POST /v1/local-payments/verification."
+                    path: /v1/local-payments/verification/documents
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          description: >-
+            `local_payments_unavailable`: Local payments cannot be served right
+            now
+
+
+            `misconfigured`: A server-side configuration error: retrying will
+            not help
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                local_payments_unavailable:
+                  summary: "local_payments_unavailable: Local payments cannot be served right now"
+                  value:
+                    statusCode: 503
+                    code: local_payments_unavailable
+                    error: Service Unavailable
+                    message: "Local payments are not available right now: retry shortly."
+                    path: /v1/local-payments/verification
+                    timestamp: 2026-09-01T12:00:00.000Z
+                misconfigured:
+                  summary: "misconfigured: A server-side configuration error: retrying will not
+                    help"
+                  value:
+                    statusCode: 503
+                    code: misconfigured
+                    error: Service Unavailable
+                    message: Local payments are not available on this deployment.
+                    path: /v1/local-payments/qr-payments
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "504":
+          $ref: "#/components/responses/UpstreamTimeout"
+      summary: Pay a previewed QR
+      tags:
+        - local-payments
+      x-cosmos-public-key: true
+      x-cosmos-rate-limit:
+        - name: local-payments:qr-pay
+          limit: 10
+          windowMs: 60000
+      x-cosmos-scopes:
+        - offramp:write
+      x-cosmos-upstream:
+        - Regional payments partner
+  /v1/local-payments/qr-payments:
+    get:
+      description: >-
+        Your QR payments on the key’s network, previews included, newest first,
+        as last stored (read one to refresh it). The shared public key is
+        refused with `403 account_required`.
+
+
+        Requires the `offramp:read` scope. The shared public key may call it.
+      operationId: LocalQrPaymentsController_list_v1
+      parameters:
+        - name: take
+          required: false
+          in: query
+          description: "Page size: how many items to return (1 to 100)."
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: skip
+          required: false
+          in: query
+          description: How many items to skip before this page (offset).
+          schema:
+            minimum: 0
+            default: 0
+            type: number
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QrPaymentListEntity"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >-
+            `insufficient_scope`: The API key does not hold the scope this route
+            requires
+
+
+            `gateway_required`: The request did not arrive through the APISIX
+            gateway
+
+
+            `account_required`: The shared public key cannot hold a bank
+            transfer account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                insufficient_scope:
+                  summary: "insufficient_scope: The API key does not hold the scope this route
+                    requires"
+                  value:
+                    statusCode: 403
+                    code: insufficient_scope
+                    error: Forbidden
+                    message: "This API key is missing the required scope(s): swaps:write"
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                gateway_required:
+                  summary: "gateway_required: The request did not arrive through the APISIX
+                    gateway"
+                  value:
+                    statusCode: 403
+                    code: gateway_required
+                    error: Forbidden
+                    message: Request did not originate from the gateway
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                account_required:
+                  summary: "account_required: The shared public key cannot hold a bank transfer
+                    account"
+                  value:
+                    statusCode: 403
+                    code: account_required
+                    error: Forbidden
+                    message: "Local payments need a Cosmos Pay account: sign in to use your own API
+                      key."
+                    path: /v1/local-payments/qr-payments
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "500":
+          $ref: "#/components/responses/InternalError"
+      summary: List your QR payments
+      tags:
+        - local-payments
+      x-cosmos-public-key: true
+      x-cosmos-scopes:
+        - offramp:read
+  /v1/local-payments/qr-payments/{id}:
+    get:
+      description: >-
+        One of your QR payments on the key’s network, refreshed from the
+        regional payments partner while it is under way (at most every 15
+        seconds; the last known state while the partner cannot be reached).
+        Another account’s or network’s payment is a 404. The shared public key
+        is refused with `403 account_required`.
+
+
+        Requires the `offramp:read` scope. The shared public key may call it.
+      operationId: LocalQrPaymentsController_view_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          description: Cosmos Pay id of the QR payment.
+          schema:
+            example: cmi9a1b2c0001l70g3h4j5k6m
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QrPaymentEntity"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >-
+            `insufficient_scope`: The API key does not hold the scope this route
+            requires
+
+
+            `gateway_required`: The request did not arrive through the APISIX
+            gateway
+
+
+            `account_required`: The shared public key cannot hold a bank
+            transfer account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                insufficient_scope:
+                  summary: "insufficient_scope: The API key does not hold the scope this route
+                    requires"
+                  value:
+                    statusCode: 403
+                    code: insufficient_scope
+                    error: Forbidden
+                    message: "This API key is missing the required scope(s): swaps:write"
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                gateway_required:
+                  summary: "gateway_required: The request did not arrive through the APISIX
+                    gateway"
+                  value:
+                    statusCode: 403
+                    code: gateway_required
+                    error: Forbidden
+                    message: Request did not originate from the gateway
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                account_required:
+                  summary: "account_required: The shared public key cannot hold a bank transfer
+                    account"
+                  value:
+                    statusCode: 403
+                    code: account_required
+                    error: Forbidden
+                    message: "Local payments need a Cosmos Pay account: sign in to use your own API
+                      key."
+                    path: /v1/local-payments/qr-payments
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+      summary: Read one QR payment
+      tags:
+        - local-payments
+      x-cosmos-public-key: true
+      x-cosmos-scopes:
+        - offramp:read
   /v1/protected-payments:
     post:
       description: >-
@@ -34819,6 +35431,225 @@ components:
         - total
         - take
         - skip
+    PreviewQrDto:
+      type: object
+      properties:
+        destination:
+          type: string
+          example: 00020101021140200010com.yacare02022350150011336972350495204739953030325802AR5910HAVANNA
+            SA6012BUENOS AIRES81220010com.yacare0204Y2156304E401
+          description: "The QR’s text as scanned (QR 3.0, PIX copy-and-paste, Bre-B, Peru,
+            Paraguay, Bolivia), or a payment key: a PIX key, a Bre-B key, a
+            Peruvian phone, a Paraguayan alias. Only its SHA-256 is kept."
+        asset:
+          type: string
+          example: USDT
+          enum:
+            - USDC
+            - USDT
+        network:
+          type: string
+          example: SOLANA
+          enum:
+            - STELLAR
+            - SOLANA
+            - ETHEREUM
+            - POLYGON
+            - BASE
+            - ARBITRUM
+            - BINANCE
+            - TRON
+          description: The network you send the stablecoin from, when the payment waits
+            for it. Not `STELLAR` yet.
+        amount:
+          type: string
+          example: "15000"
+          description: Local money, for a QR or key with no amount of its own (an
+            open-amount QR, a PIX key, a phone, an alias). At most 2 decimals.
+        country:
+          type: string
+          example: CO
+          enum:
+            - AR
+            - BR
+            - CO
+            - PE
+            - PY
+            - BO
+          description: "The country, for a key that does not say it: required for a Bre-B
+            email key (`CO`) and a Paraguayan CI, RUC or email alias (`PY`)."
+        phoneNetwork:
+          type: string
+          example: YAPE
+          enum:
+            - YAPE
+            - PLIN
+          description: "A Peruvian phone: the wallet it is paid through."
+      description: A merchant’s QR or payment key to pay in local money, and the
+        stablecoin to pay it with.
+      required:
+        - destination
+        - asset
+        - network
+    QrRecipientEntity:
+      type: object
+      properties:
+        name:
+          type: object
+          example: HAVANNA SA
+          nullable: true
+        taxIdHint:
+          type: object
+          example: "678"
+          nullable: true
+          description: The last three digits of the merchant’s tax id.
+      description: The merchant the QR or key pays, as the partner decoded it.
+    QrDepositEntity:
+      type: object
+      properties:
+        asset:
+          type: string
+          example: USDT
+          enum:
+            - USDC
+            - USDT
+        amount:
+          type: object
+          example: "12"
+          nullable: true
+        address:
+          type: string
+          example: 7xDepositAddressOfThePerson
+        network:
+          type: string
+          example: SOLANA
+          enum:
+            - STELLAR
+            - SOLANA
+            - ETHEREUM
+            - POLYGON
+            - BASE
+            - ARBITRUM
+            - BINANCE
+            - TRON
+      description: "Where to send the stablecoin while the payment waits for it: your
+        own deposit address at the partner, on the network you chose."
+      required:
+        - asset
+        - address
+        - network
+    QrPaymentEntity:
+      type: object
+      properties:
+        id:
+          type: string
+          example: cmi9a1b2c0001l70g3h4j5k6m
+        status:
+          type: string
+          example: previewed
+          enum:
+            - previewed
+            - expired
+            - creating
+            - awaiting_deposit
+            - processing
+            - completed
+            - cancelled
+          description: "`previewed` until paid (`expired` past `expiresAt`), then
+            `creating`, `awaiting_deposit` (send the stablecoin to `deposit`),
+            `processing`, `completed` or `cancelled` (a full refund reads
+            `cancelled` too)."
+        rail:
+          type: object
+          example: QR3
+          nullable: true
+          description: The rail the partner pays it through.
+        recipient:
+          $ref: "#/components/schemas/QrRecipientEntity"
+        localCurrency:
+          type: object
+          example: ARS
+          nullable: true
+        localAmount:
+          type: object
+          example: "15000"
+          nullable: true
+          description: What the merchant receives.
+        asset:
+          type: string
+          example: USDT
+          enum:
+            - USDC
+            - USDT
+        assetAmount:
+          type: object
+          example: "12"
+          nullable: true
+          description: What it costs in the stablecoin.
+        price:
+          type: object
+          example: "1250.5"
+          nullable: true
+        expiresAt:
+          format: date-time
+          type: string
+          example: 2026-12-03T15:04:30.000Z
+          description: Until when the preview may be paid at this price.
+        deposit:
+          nullable: true
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/QrDepositEntity"
+        refundedAmount:
+          type: object
+          example: null
+          nullable: true
+          description: What the merchant’s side refunded, in the stablecoin.
+        errorCodes:
+          example: []
+          type: array
+          items:
+            type: string
+        createdAt:
+          format: date-time
+          type: string
+          example: 2026-12-03T15:00:00.000Z
+        updatedAt:
+          format: date-time
+          type: string
+          example: 2026-12-03T15:00:00.000Z
+      description: A merchant’s QR or payment key paid in local money from your
+        stablecoin, through the regional payments partner.
+      required:
+        - id
+        - status
+        - recipient
+        - asset
+        - expiresAt
+        - errorCodes
+        - createdAt
+        - updatedAt
+    QrPaymentListEntity:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/QrPaymentEntity"
+        total:
+          type: number
+          example: 1
+        take:
+          type: number
+          example: 20
+        skip:
+          type: number
+          example: 0
+      required:
+        - data
+        - total
+        - take
+        - skip
     CreateProtectedPaymentDto:
       type: object
       properties:
@@ -37401,6 +38232,9 @@ components:
             - identity_in_use
             - identity_refused
             - local_payments_unavailable
+            - amount_required
+            - payment_destination_invalid
+            - payment_lock_expired
             - session_expired
             - p2p_unavailable
             - invalid_email
