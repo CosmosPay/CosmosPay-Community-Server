@@ -56,6 +56,7 @@ model Consumer {
   localPaymentsVerifications LocalPaymentsVerification[]
   localPaymentsRamps         LocalPaymentsRamp[]
   localPaymentsQrPayments    LocalPaymentsQrPayment[]
+  localPaymentsAccounts      LocalPaymentsAccount[]
 
   // Protected payments this consumer created as the merchant, and the
   // transactions built for them (native plugin `trustless-work`).
@@ -3219,4 +3220,64 @@ model PaymentPayerSession {
 
   @@index([intentId, createdAt])
   @@map("payment_payer_session")
+}
+
+/// A bank account of the person's own in local money (native plugin `manteca`):
+/// a CVU, PIX key, CLABE or Bre-B key at the regional payments partner. One per
+/// consumer, network and currency. Its id is the partner's `externalId`.
+model LocalPaymentsAccount {
+  id         String   @id @default(cuid())
+  consumerId String
+  consumer   Consumer @relation(fields: [consumerId], references: [id], onDelete: Cascade)
+  network    String
+  currency   String
+
+  // `pending`, `active`, `failed` or `inactive`.
+  status            String    @default("pending")
+  providerAccountId String?
+  // The network the account is reached on (`BANK_TRANSFER`, `PIX`, `BREB`...).
+  rail              String?
+  // What the person shares to be paid: the CVU, PIX key or CLABE, its alias,
+  // and (Brazil) the static PIX code. The account holder's tax id is not kept.
+  address           String?
+  alias             String?
+  qrCode            String?
+  checkedAt         DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  transfers LocalPaymentsAccountTransfer[]
+
+  @@unique([consumerId, network, currency])
+  @@unique([network, address])
+  @@map("local_payments_account")
+}
+
+/// Money into or out of a local account, as the partner reported it. Only the
+/// last characters of the counterparty's account are kept: no name, no tax id.
+model LocalPaymentsAccountTransfer {
+  id        String               @id @default(cuid())
+  accountId String
+  account   LocalPaymentsAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  network   String
+
+  providerTransferId String
+  // `deposit` or `withdrawal`; `pending`, `completed` or `cancelled`.
+  direction          String
+  status             String
+  currency           String
+  amount             String
+  // What is still delivered after returns; equals `amount` until one.
+  filledAmount       String
+  counterpartyHint   String?
+  providerCreatedAt  DateTime?
+  providerUpdatedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([network, providerTransferId])
+  @@index([accountId, createdAt])
+  @@map("local_payments_account_transfer")
 }

@@ -170,6 +170,34 @@ describe('MantecaClient', () => {
     expect(calls[0].body).toEqual(body);
   });
 
+  it('opens a local account and reads one, a missing one as null', async () => {
+    const { client, calls, reply } = setup();
+    reply(200, { id: 'va_1', status: 'PENDING' });
+    reply(200, { address: '0000003100098765432100' });
+    reply(404, { internalStatus: 'ACCOUNT_NF' });
+
+    await client.assignAccount('testnet', {
+      userAnyId: '10001',
+      asset: 'ARS',
+      externalId: 'acc_1',
+    });
+    await expect(client.account('testnet', 'acc_1')).resolves.toEqual({
+      address: '0000003100098765432100',
+    });
+    await expect(client.account('testnet', 'acc 2')).resolves.toBeNull();
+
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      'POST https://sandbox.manteca.example/wallet/v1/user-actions/assign-virtual-account',
+      'GET https://sandbox.manteca.example/wallet/v1/accounts/acc_1',
+      'GET https://sandbox.manteca.example/wallet/v1/accounts/acc%202',
+    ]);
+    expect(calls[0].body).toEqual({
+      userAnyId: '10001',
+      asset: 'ARS',
+      externalId: 'acc_1',
+    });
+  });
+
   it('locks a QR payment and pays the lock', async () => {
     const { client, calls, reply } = setup();
     reply(201, { code: 'lock-1' });

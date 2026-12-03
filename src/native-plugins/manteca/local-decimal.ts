@@ -107,3 +107,14 @@ export function hintOf(value: string, count = 4): string {
   const compact = value.replace(/[\s-]/g, '');
   return compact.slice(-count);
 }
+
+/** The smaller of two decimal strings, normalized; the other when one is not a decimal, null when neither is. */
+export function minDecimal(a: string | null, b: string | null): string | null {
+  const x = parseDecimal(a);
+  const y = parseDecimal(b);
+  if (!x || !y) return decimalString(x ? a : b);
+  const scale = Math.max(x.scale, y.scale);
+  const left = x.units * pow10(scale - x.scale);
+  const right = y.units * pow10(scale - y.scale);
+  return format(left <= right ? left : right, scale);
+}

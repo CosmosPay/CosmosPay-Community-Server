@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { ApiError, ApiErrorCode } from '@/common/errors/api-error';
 import { isUniqueViolation } from '@/common/prisma-errors';
 import type { AppConfig, StellarNetwork } from '@/config/configuration';
+import { LocalAccountsService } from '@/native-plugins/manteca/local-accounts.service';
 import { LocalQrPaymentsService } from '@/native-plugins/manteca/local-qr-payments.service';
 import { readSynthetic } from '@/native-plugins/manteca/local-ramp';
 import { LocalRampsService } from '@/native-plugins/manteca/local-ramps.service';
@@ -17,6 +18,9 @@ import {
   type MantecaEnvelope,
 } from '@/native-plugins/manteca/manteca-webhook';
 import {
+  MANTECA_ACCOUNT_EVENT,
+  MANTECA_ACCOUNT_REVERSAL_EVENT,
+  MANTECA_ACCOUNT_TRANSFER_EVENT,
   MANTECA_PROVIDER,
   MANTECA_REFUND_EVENT,
   MANTECA_SYNTHETIC_EVENT,
@@ -49,7 +53,9 @@ type Handler = (
  *
  * It acts on the user events (`USER_ONBOARDING_UPDATE`, `USER_STATUS_UPDATE`,
  * `USER_CRIPTO_STATUS_UPDATE`), on `SYNTHETIC_STATUS_UPDATE` for ramps and QR
- * payments, and on `PAYMENT_REFUND`; every other event is recorded and
+ * payments, on `PAYMENT_REFUND`, and on the local accounts' events
+ * (`VIRTUAL_ACCOUNT_STATUS_UPDATE`, `VIRTUAL_ACCOUNT_TRANSFER_STATUS`,
+ * `VIRTUAL_ACCOUNT_TRANSFER_REVERTED`); every other event is recorded and
  * acknowledged, for the releases that act on it.
  */
 @Injectable()
@@ -68,6 +74,18 @@ export class LocalPaymentsWebhooks {
       this.onSynthetic(network, envelope),
     [MANTECA_REFUND_EVENT]: (network, envelope) =>
       this.onRefund(network, envelope),
+    [MANTECA_ACCOUNT_EVENT]: (network, envelope) =>
+      this.onAccount(network, envelope, (data) =>
+        this.accounts.applyReported(network, data),
+      ),
+    [MANTECA_ACCOUNT_TRANSFER_EVENT]: (network, envelope) =>
+      this.onAccount(network, envelope, (data) =>
+        this.accounts.applyTransfer(network, data),
+      ),
+    [MANTECA_ACCOUNT_REVERSAL_EVENT]: (network, envelope) =>
+      this.onAccount(network, envelope, (data) =>
+        this.accounts.applyReversal(network, data),
+      ),
   };
 
   constructor(
@@ -76,6 +94,7 @@ export class LocalPaymentsWebhooks {
     private readonly verifications: LocalVerificationService,
     private readonly ramps: LocalRampsService,
     private readonly qrPayments: LocalQrPaymentsService,
+    private readonly accounts: LocalAccountsService,
   ) {}
 
   async receive(delivery: MantecaWebhookDelivery): Promise<{ received: true }> {
@@ -197,6 +216,20 @@ export class LocalPaymentsWebhooks {
     if (!(await this.qrPayments.applyRefund(network, envelope.data))) {
       this.logger.warn(
         `${MANTECA_PROVIDER} ${envelope.event} (${network}) matched no QR payment here (keys: ${keyNames(envelope.data)})`,
+      );
+    }
+    return true;
+  }
+
+  /** A local account, or money into or out of one, as `apply` records it. */
+  private async onAccount(
+    network: StellarNetwork,
+    envelope: MantecaEnvelope,
+    apply: (data: unknown) => Promise<boolean>,
+  ): Promise<boolean> {
+    if (!(await apply(envelope.data))) {
+      this.logger.warn(
+        `${MANTECA_PROVIDER} ${envelope.event} (${network}) matched no local account here (keys: ${keyNames(envelope.data)})`,
       );
     }
     return true;

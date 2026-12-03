@@ -352,6 +352,11 @@ export enum ApiErrorCode {
   PaymentDestinationInvalid = 'payment_destination_invalid',
   /** The preview's price lock lapsed before it was paid: preview the QR again. */
   PaymentLockExpired = 'payment_lock_expired',
+  /**
+   * The person already holds a local account in this currency at the
+   * regional payments partner, opened outside this account of Cosmos Pay.
+   */
+  LocalAccountExists = 'local_account_exists',
 
   // --- payment requests paid from the payer's page, P2P (direct, `eldorado`) --
   /**
