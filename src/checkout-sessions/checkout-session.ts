@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import type {
-  CheckoutMethod,
-  CheckoutSessionStatus,
+import {
+  CHECKOUT_METHODS,
+  type CheckoutMethod,
+  type CheckoutSessionStatus,
 } from '@/checkout-sessions/checkout-sessions.constants';
 
 /**
@@ -25,15 +26,20 @@ export interface CheckoutSessionRow {
   reference: string | null;
   successUrl: string | null;
   cancelUrl: string | null;
+  localAmount: string | null;
+  localCurrency: string | null;
   idempotencyKey: string | null;
   requestHash: string;
   paymentIntentId: string | null;
   completedMethod: string | null;
+  completedReference: string | null;
   completedAt: Date | null;
   notifiedAt: Date | null;
   expiresAt: Date;
   createdAt: Date;
   updatedAt: Date;
+  /** The methods plugins serve on it, where each is paid. */
+  methods: { method: string; url: string }[];
 }
 
 /** What a merchant asks for, once it passed the DTO. */
@@ -48,6 +54,8 @@ export interface CheckoutSessionTerms {
   successUrl: string | null;
   cancelUrl: string | null;
   expiresInMinutes: number | null;
+  localAmount: string | null;
+  localCurrency: string | null;
 }
 
 /**
@@ -66,7 +74,9 @@ export function memoOf(sessionId: string): string {
 /**
  * What a replay under the same `Idempotency-Key` is compared with: every
  * term, in a fixed order, hashed. A key sent again with other terms is
- * `409 idempotency_conflict`, never a second session.
+ * `409 idempotency_conflict`, never a second session. The local price was
+ * added later and joins the list only when given, so a session created before
+ * it hashes as it did.
  */
 export function termsHash(terms: CheckoutSessionTerms): string {
   const ordered = [
@@ -81,6 +91,9 @@ export function termsHash(terms: CheckoutSessionTerms): string {
     terms.cancelUrl,
     terms.expiresInMinutes,
   ];
+  if (terms.localAmount !== null || terms.localCurrency !== null) {
+    ordered.push(terms.localAmount, terms.localCurrency);
+  }
   return createHash('sha256').update(JSON.stringify(ordered)).digest('hex');
 }
 
@@ -103,20 +116,33 @@ export interface CheckoutMethodView {
   paymentIntentId: string | null;
 }
 
-/** The methods a session offers, as far as each is ready. */
+/**
+ * The methods a session offers, as far as each is ready, in
+ * {@link CHECKOUT_METHODS} order: its payment intent, then every method a
+ * plugin recorded. A method no longer served (a value this release does not
+ * know) is left out.
+ */
 export function methodsOf(
-  row: Pick<CheckoutSessionRow, 'paymentIntentId'>,
+  row: Pick<CheckoutSessionRow, 'paymentIntentId' | 'methods'>,
   checkoutUrl: string,
 ): CheckoutMethodView[] {
-  return row.paymentIntentId
-    ? [
-        {
-          method: 'crypto',
+  const views: CheckoutMethodView[] = [];
+  for (const method of CHECKOUT_METHODS) {
+    if (method === 'crypto') {
+      if (row.paymentIntentId) {
+        views.push({
+          method,
           url: `${checkoutUrl}/${row.paymentIntentId}`,
           paymentIntentId: row.paymentIntentId,
-        },
-      ]
-    : [];
+        });
+      }
+      continue;
+    }
+    const offered = row.methods.find((entry) => entry.method === method);
+    if (offered)
+      views.push({ method, url: offered.url, paymentIntentId: null });
+  }
+  return views;
 }
 
 export interface CheckoutSessionView {
@@ -132,9 +158,12 @@ export interface CheckoutSessionView {
   /** Where to send the buyer: the page of the session's first method. */
   url: string | null;
   methods: CheckoutMethodView[];
+  localAmount: string | null;
+  localCurrency: string | null;
   successUrl: string | null;
   cancelUrl: string | null;
   completedMethod: string | null;
+  completedReference: string | null;
   completedAt: string | null;
   expiresAt: string;
   createdAt: string;
@@ -160,9 +189,12 @@ export function toCheckoutSessionView(
     reference: row.reference,
     url: methods.at(0)?.url ?? null,
     methods,
+    localAmount: row.localAmount,
+    localCurrency: row.localCurrency,
     successUrl: row.successUrl,
     cancelUrl: row.cancelUrl,
     completedMethod: row.completedMethod,
+    completedReference: row.completedReference,
     completedAt: row.completedAt?.toISOString() ?? null,
     expiresAt: row.expiresAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
@@ -179,6 +211,8 @@ export interface PublicCheckoutSessionView {
   chain: string;
   description: string | null;
   methods: CheckoutMethodView[];
+  localAmount: string | null;
+  localCurrency: string | null;
   successUrl: string | null;
   cancelUrl: string | null;
   expiresAt: string;
@@ -203,6 +237,8 @@ export function toPublicCheckoutSessionView(
     chain: row.chain,
     description: row.description,
     methods: methodsOf(row, checkoutUrl),
+    localAmount: row.localAmount,
+    localCurrency: row.localCurrency,
     successUrl: row.successUrl,
     cancelUrl: row.cancelUrl,
     expiresAt: row.expiresAt.toISOString(),

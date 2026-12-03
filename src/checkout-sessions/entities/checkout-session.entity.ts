@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger';
 import {
+  CHECKOUT_LOCAL_CURRENCIES,
   CHECKOUT_METHODS,
   CHECKOUT_SESSION_STATUSES,
 } from '@/checkout-sessions/checkout-sessions.constants';
@@ -14,7 +15,7 @@ export class CheckoutMethodEntity {
     example: 'crypto',
     enum: CHECKOUT_METHODS,
     description:
-      '`crypto`: any wallet on the session’s network, or any token on another network through a deposit address.',
+      '`crypto`: any wallet on the session’s network, or any token on another network through a deposit address. `local_wallet`: the buyer’s local wallet account, charged the session’s local price into your own account there.',
   })
   method!: string;
 
@@ -85,6 +86,20 @@ export class CheckoutSessionEntity {
   methods!: CheckoutMethodEntity[];
 
   @ApiPropertyOptional({
+    example: '25500.00',
+    nullable: true,
+    description: 'The price in local money, for the methods that charge it.',
+  })
+  localAmount!: string | null;
+
+  @ApiPropertyOptional({
+    example: 'ARS',
+    nullable: true,
+    enum: CHECKOUT_LOCAL_CURRENCIES,
+  })
+  localCurrency!: string | null;
+
+  @ApiPropertyOptional({
     example: 'https://shop.example.com/orders/1234/paid',
     nullable: true,
   })
@@ -102,6 +117,14 @@ export class CheckoutSessionEntity {
     enum: CHECKOUT_METHODS,
   })
   completedMethod!: string | null;
+
+  @ApiPropertyOptional({
+    example: '1234567890',
+    nullable: true,
+    description:
+      'The completing method’s own id of the payment: for `local_wallet`, the payment id in your account there. Null for `crypto` (its intent says it).',
+  })
+  completedReference!: string | null;
 
   @ApiPropertyOptional({ example: '2026-12-03T15:20:00.000Z', nullable: true })
   completedAt!: string | null;
@@ -162,6 +185,20 @@ export class PublicCheckoutSessionEntity {
 
   @ApiProperty({ type: [CheckoutMethodEntity] })
   methods!: CheckoutMethodEntity[];
+
+  @ApiPropertyOptional({
+    example: '25500.00',
+    nullable: true,
+    description: 'The price in local money, for the methods that charge it.',
+  })
+  localAmount!: string | null;
+
+  @ApiPropertyOptional({
+    example: 'ARS',
+    nullable: true,
+    enum: CHECKOUT_LOCAL_CURRENCIES,
+  })
+  localCurrency!: string | null;
 
   @ApiPropertyOptional({
     example: 'https://shop.example.com/orders/1234/paid',

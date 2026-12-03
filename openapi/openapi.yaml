@@ -17508,6 +17508,160 @@ paths:
       x-cosmos-public-key: true
       x-cosmos-scopes:
         - onramp:read
+  /v1/checkout/local-wallet/connect:
+    post:
+      description: >-
+        Answers the local wallet partner’s authorization page for your account,
+        valid ten minutes: open it in your browser, authorize, and you come back
+        to `returnUrl` told how it went. Once connected, your checkout sessions
+        priced in your account’s currency (`localAmount`, `localCurrency`) also
+        offer `local_wallet`, paid into that account. One account per network:
+        connecting again replaces it. The test network connects the partner’s
+        test accounts only.
+
+
+        Requires the `payments:write` scope.
+      operationId: LocalWalletController_connect_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectLocalWalletDto"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocalWalletAuthorizationEntity"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: This deployment does not serve local wallet accounts (the
+            application is not configured).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                misconfigured:
+                  summary: "misconfigured: A server-side configuration error: retrying will not
+                    help"
+                  value:
+                    statusCode: 503
+                    code: misconfigured
+                    error: Service Unavailable
+                    message: This deployment does not serve local wallet accounts.
+                    path: /v1/checkout/local-wallet
+                    timestamp: 2026-09-01T12:00:00.000Z
+      summary: Start connecting your local wallet account
+      tags:
+        - checkout-local-wallet
+      x-cosmos-scopes:
+        - payments:write
+  /v1/checkout/local-wallet:
+    get:
+      description: >-
+        Whether a local wallet account is connected on this key’s network, its
+        id and the currency your sessions must be priced in to offer it. Never a
+        token.
+
+
+        Requires the `payments:read` scope.
+      operationId: LocalWalletController_status_v1
+      parameters: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocalWalletConnectionEntity"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: This deployment does not serve local wallet accounts (the
+            application is not configured).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                misconfigured:
+                  summary: "misconfigured: A server-side configuration error: retrying will not
+                    help"
+                  value:
+                    statusCode: 503
+                    code: misconfigured
+                    error: Service Unavailable
+                    message: This deployment does not serve local wallet accounts.
+                    path: /v1/checkout/local-wallet
+                    timestamp: 2026-09-01T12:00:00.000Z
+      summary: Read your local wallet account connection
+      tags:
+        - checkout-local-wallet
+      x-cosmos-scopes:
+        - payments:read
+    delete:
+      description: >-
+        Forgets your local wallet account on this key’s network: its checkouts
+        still open are ended first, and new sessions stop offering
+        `local_wallet`. A payment that still lands on an ended checkout is not
+        read any more: the money stays in your account there. Answers the
+        connection as it now stands.
+
+
+        Requires the `payments:write` scope.
+      operationId: LocalWalletController_disconnect_v1
+      parameters: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocalWalletConnectionEntity"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: This deployment does not serve local wallet accounts (the
+            application is not configured).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                misconfigured:
+                  summary: "misconfigured: A server-side configuration error: retrying will not
+                    help"
+                  value:
+                    statusCode: 503
+                    code: misconfigured
+                    error: Service Unavailable
+                    message: This deployment does not serve local wallet accounts.
+                    path: /v1/checkout/local-wallet
+                    timestamp: 2026-09-01T12:00:00.000Z
+      summary: Disconnect your local wallet account
+      tags:
+        - checkout-local-wallet
+      x-cosmos-scopes:
+        - payments:write
   /v1/protected-payments:
     post:
       description: >-
@@ -21275,6 +21429,9 @@ tags:
   - name: checkout-pages
     description: A checkout session as its buyer sees it, read without an API key
       (for the hosted checkout page).
+  - name: checkout-local-wallet
+    description: Your own local wallet account, connected so your checkout sessions
+      priced in local money can also be paid from a local wallet into it.
   - name: payment-links
     description: A payment link as its payer sees it, read without an API key (for
       hosted checkout pages).
@@ -36737,6 +36894,81 @@ components:
         - total
         - take
         - skip
+    ConnectLocalWalletDto:
+      type: object
+      properties:
+        returnUrl:
+          type: string
+          description: "Your page (https). You come back to it with
+            `local_wallet=connected`, or `local_wallet=error` and a `reason`:
+            `denied`, `exchange_failed`, `unsupported_country`, `test_account`
+            (a test account on mainnet) or `live_account` (a real one on the
+            test network)."
+          example: https://shop.example.com/settings/payments
+      description: Where to send you back once you authorized (or refused) the
+        connection of your local wallet account.
+      required:
+        - returnUrl
+    LocalWalletAuthorizationEntity:
+      type: object
+      properties:
+        authorizationUrl:
+          type: string
+          description: Send your browser here. It comes back to `returnUrl` when you are
+            done.
+          example: https://auth.example.com/authorization?client_id=123&state=...
+        expiresAt:
+          type: string
+          example: 2026-12-04T12:10:00.000Z
+      description: The page where you authorize the connection of your local wallet
+        account, for the next ten minutes.
+      required:
+        - authorizationUrl
+        - expiresAt
+    LocalWalletConnectionEntity:
+      type: object
+      properties:
+        connected:
+          type: boolean
+          example: true
+        accountId:
+          type: object
+          example: "241983636"
+          nullable: true
+          description: The id of your account there.
+        currency:
+          type: string
+          example: ARS
+          nullable: true
+          enum:
+            - ARS
+            - BRL
+            - CLP
+            - COP
+            - MXN
+            - PEN
+            - UYU
+          description: "The currency your account is charged in: the method is offered on
+            sessions whose `localCurrency` is this one."
+        liveMode:
+          type: object
+          example: true
+          nullable: true
+          description: False for a test account (the test network connects those only).
+        connectedAt:
+          type: object
+          example: 2026-12-04T12:00:00.000Z
+          nullable: true
+        expiresAt:
+          type: object
+          example: 2027-06-02T12:00:00.000Z
+          nullable: true
+          description: When the access to your account expires unless renewed; it is
+            renewed well before.
+      description: "Your local wallet account on this key’s network: where the
+        `local_wallet` method of your checkout sessions is paid."
+      required:
+        - connected
     CreateProtectedPaymentDto:
       type: object
       properties:
@@ -39314,6 +39546,27 @@ components:
           minimum: 5
           maximum: 1440
           example: 30
+        localAmount:
+          type: string
+          description: "The price in local money, for the methods that charge it: with it,
+            a buyer can also pay from a local wallet account into your own
+            account there, once you connected it (`POST
+            /v1/checkout/local-wallet/connect`). Your own figure, never
+            converted. Give it with `localCurrency`."
+          example: "25500.00"
+        localCurrency:
+          type: string
+          enum:
+            - ARS
+            - BRL
+            - CLP
+            - COP
+            - MXN
+            - PEN
+            - UYU
+          description: The currency of `localAmount` (ISO 4217). The local wallet method
+            is offered only when it is the currency of your connected account.
+          example: ARS
       description: "A purchase to be paid to your wallet: the amount, the network, the
         address and the asset it reaches you in, and where the buyer goes
         after."
@@ -39328,8 +39581,11 @@ components:
           example: crypto
           enum:
             - crypto
+            - local_wallet
           description: "`crypto`: any wallet on the session’s network, or any token on
-            another network through a deposit address."
+            another network through a deposit address. `local_wallet`: the
+            buyer’s local wallet account, charged the session’s local price into
+            your own account there."
         url:
           type: string
           example: https://payments.cosmospay.lat/cmh4x2k9a0001l70g8v5q3z2w
@@ -39429,6 +39685,23 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CheckoutMethodEntity"
+        localAmount:
+          type: object
+          example: "25500.00"
+          nullable: true
+          description: The price in local money, for the methods that charge it.
+        localCurrency:
+          type: string
+          example: ARS
+          nullable: true
+          enum:
+            - ARS
+            - BRL
+            - CLP
+            - COP
+            - MXN
+            - PEN
+            - UYU
         successUrl:
           type: object
           example: https://shop.example.com/orders/1234/paid
@@ -39443,6 +39716,14 @@ components:
           nullable: true
           enum:
             - crypto
+            - local_wallet
+        completedReference:
+          type: object
+          example: "1234567890"
+          nullable: true
+          description: "The completing method’s own id of the payment: for `local_wallet`,
+            the payment id in your account there. Null for `crypto` (its intent
+            says it)."
         completedAt:
           type: object
           example: 2026-12-03T15:20:00.000Z
@@ -39562,6 +39843,23 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CheckoutMethodEntity"
+        localAmount:
+          type: object
+          example: "25500.00"
+          nullable: true
+          description: The price in local money, for the methods that charge it.
+        localCurrency:
+          type: string
+          example: ARS
+          nullable: true
+          enum:
+            - ARS
+            - BRL
+            - CLP
+            - COP
+            - MXN
+            - PEN
+            - UYU
         successUrl:
           type: object
           example: https://shop.example.com/orders/1234/paid

@@ -1,10 +1,17 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
 import type { WebhookEventType } from '@generated/prisma/client';
 import {
+  CheckoutMethods,
+  type CheckoutMethodProvider,
+  type CheckoutSessionCompletion,
+  type CheckoutSessionLedger,
+} from '@/checkout-sessions/checkout-methods';
+import {
   isSessionId,
   memoOf,
+  statusOf,
   termsHash,
   toCheckoutSessionView,
   toPublicCheckoutSessionView,
@@ -16,10 +23,13 @@ import {
 import {
   CHECKOUT_IDEMPOTENCY_KEY_MAX,
   CHECKOUT_LATE_PAYMENT_WINDOW_MS,
+  CHECKOUT_LOCAL_CURRENCY_DECIMALS,
   CHECKOUT_MSG_CHAINS,
   CHECKOUT_SESSION_MAX_MINUTES,
   CHECKOUT_SWEEP_BATCH_SIZE,
   CHECKOUT_SWEEP_MAX_PER_CYCLE,
+  type CheckoutLocalCurrency,
+  type PluginCheckoutMethod,
 } from '@/checkout-sessions/checkout-sessions.constants';
 import type { CreateCheckoutSessionDto } from '@/checkout-sessions/dto/create-checkout-session.dto';
 import { ApiError, ApiErrorCode } from '@/common/errors/api-error';
@@ -54,15 +64,22 @@ const SESSION_SELECT = {
   reference: true,
   successUrl: true,
   cancelUrl: true,
+  localAmount: true,
+  localCurrency: true,
   idempotencyKey: true,
   requestHash: true,
   paymentIntentId: true,
   completedMethod: true,
+  completedReference: true,
   completedAt: true,
   notifiedAt: true,
   expiresAt: true,
   createdAt: true,
   updatedAt: true,
+  methods: {
+    select: { method: true, url: true },
+    orderBy: { createdAt: 'asc' },
+  },
 } as const;
 
 const NOT_FOUND = 'Checkout session not found';
@@ -78,6 +95,11 @@ const NOT_FOUND = 'Checkout session not found';
  * replay or two racing calls all land on the same intent. The session never
  * outlives that intent.
  *
+ * Its other methods are served by native plugins ({@link CheckoutMethods}):
+ * each is offered once the intent exists, and a plugin completes the session
+ * through {@link completeByMethod}. Whichever method completes it, the
+ * others are withdrawn (the intent cancelled, a plugin's checkout expired).
+ *
  * It completes when its intent settles: on `PAYMENT_INTENT_SUCCEEDED` from the
  * internal bus, on any read, and on the sweep (`CheckoutSessionSweeperService`),
  * which also expires sessions past `expiresAt` and re-sends a terminal webhook
@@ -89,7 +111,9 @@ const NOT_FOUND = 'Checkout session not found';
  * of a missing one. The shared public key holds none: the gateway refuses it.
  */
 @Injectable()
-export class CheckoutSessionsService {
+export class CheckoutSessionsService
+  implements CheckoutSessionLedger, OnModuleInit
+{
   private readonly logger = new Logger(CheckoutSessionsService.name);
 
   constructor(
@@ -98,7 +122,12 @@ export class CheckoutSessionsService {
     private readonly consumers: ConsumerResolverService,
     private readonly paymentIntents: PaymentIntentsService,
     private readonly webhooks: WebhookTerminalEmitter,
+    private readonly methods: CheckoutMethods,
   ) {}
+
+  onModuleInit(): void {
+    this.methods.registerLedger(this);
+  }
 
   /**
    * Creates a session and its payment intent. The same `Idempotency-Key`
@@ -120,6 +149,7 @@ export class CheckoutSessionsService {
       );
     }
     const terms = termsOf(dto);
+    assertLocalPrice(terms);
     const hash = termsHash(terms);
 
     if (key) {
@@ -149,6 +179,8 @@ export class CheckoutSessionsService {
           reference: terms.reference,
           successUrl: terms.successUrl,
           cancelUrl: terms.cancelUrl,
+          localAmount: terms.localAmount,
+          localCurrency: terms.localCurrency,
           idempotencyKey: key,
           requestHash: hash,
           expiresAt: new Date(Date.now() + minutes * 60 * 1000),
@@ -178,9 +210,11 @@ export class CheckoutSessionsService {
       });
       throw error;
     }
+    row = await this.withMethods(consumer, row);
     this.logger.log(
       `Created checkout session ${row.id}: ${row.amount} ${row.asset ?? ''} on ${row.chain} ` +
-        `(consumer=${consumer.username}, network=${network}, intent=${row.paymentIntentId})`,
+        `(consumer=${consumer.username}, network=${network}, intent=${row.paymentIntentId}, ` +
+        `methods=${['crypto', ...row.methods.map((entry) => entry.method)].join(',')})`,
     );
     return this.view(row);
   }
@@ -261,7 +295,10 @@ export class CheckoutSessionsService {
         notifiedAt: null,
       },
     });
-    if (moved.count === 1) await this.handOff(row.id);
+    if (moved.count === 1) {
+      await this.methods.withdrawAll(row.id);
+      await this.handOff(row.id);
+    }
     return this.view(await this.load(row.id));
   }
 
@@ -281,6 +318,27 @@ export class CheckoutSessionsService {
       this.checkoutUrl(),
       new Date(),
     );
+  }
+
+  /**
+   * How a session stands, for a plugin deciding what a payment it found
+   * means: its status as read now, and the method and reference that
+   * completed it. Null when no session has this id.
+   */
+  async completionOf(
+    sessionId: string,
+  ): Promise<CheckoutSessionCompletion | null> {
+    if (!isSessionId(sessionId)) return null;
+    const row = await this.prisma.checkoutSession.findUnique({
+      where: { id: sessionId },
+      select: SESSION_SELECT,
+    });
+    if (!row) return null;
+    return {
+      status: statusOf(row, new Date()),
+      completedMethod: row.completedMethod,
+      completedReference: row.completedReference,
+    };
   }
 
   /** A settled payment intent completes the session it belongs to, if any. */
@@ -309,7 +367,28 @@ export class CheckoutSessionsService {
       select: { status: true },
     });
     if (intent?.status !== 'SUCCEEDED') return false;
-    return this.complete(row);
+    return this.complete(row, 'crypto', null);
+  }
+
+  /**
+   * A plugin's method was paid: completes the session with it, unless another
+   * method completed it first (false then: the plugin keeps that payment as a
+   * duplicate to refund). An `expired` session completes too: the money
+   * reached the merchant, who has to know. `reference` is the method's own id
+   * of the payment, published as `completedReference`.
+   */
+  async completeByMethod(
+    sessionId: string,
+    method: PluginCheckoutMethod,
+    reference: string,
+  ): Promise<boolean> {
+    if (!isSessionId(sessionId)) return false;
+    const row = await this.prisma.checkoutSession.findUnique({
+      where: { id: sessionId },
+      select: SESSION_SELECT,
+    });
+    if (!row || row.status === 'completed') return false;
+    return this.complete(row, method, reference);
   }
 
   /**
@@ -374,7 +453,10 @@ export class CheckoutSessionsService {
           where: { id, status: 'open', expiresAt: { lte: now } },
           data: { status: 'expired', notifiedAt: null },
         });
-        if (moved.count === 1) await this.handOff(id);
+        if (moved.count === 1) {
+          await this.methods.withdrawAll(id);
+          await this.handOff(id);
+        }
       }
       if (due.length < CHECKOUT_SWEEP_BATCH_SIZE) break;
     }
@@ -390,23 +472,125 @@ export class CheckoutSessionsService {
     for (const { id } of pending) await this.handOff(id);
   }
 
-  /** `open` or `expired` → `completed`, once; then its webhook. */
-  private async complete(row: CheckoutSessionRow): Promise<boolean> {
+  /**
+   * `open` or `expired` → `completed` by `method`, once; then the other
+   * methods are withdrawn and the webhook handed off. Completed by a plugin's
+   * method, the session's intent is cancelled so no wallet pays it too.
+   */
+  private async complete(
+    row: CheckoutSessionRow,
+    method: 'crypto' | PluginCheckoutMethod,
+    reference: string | null,
+  ): Promise<boolean> {
     const moved = await this.prisma.checkoutSession.updateMany({
       where: { id: row.id, status: { in: ['open', 'expired'] } },
       data: {
         status: 'completed',
-        completedMethod: 'crypto',
+        completedMethod: method,
+        completedReference: reference,
         completedAt: new Date(),
         notifiedAt: null,
       },
     });
     if (moved.count !== 1) return false;
     this.logger.log(
-      `Checkout session ${row.id} completed (crypto, intent ${row.paymentIntentId})`,
+      method === 'crypto'
+        ? `Checkout session ${row.id} completed (crypto, intent ${row.paymentIntentId})`
+        : `Checkout session ${row.id} completed (${method}, payment ${reference})`,
     );
+    if (method !== 'crypto') await this.cancelIntent(row);
+    await this.methods.withdrawAll(row.id, method);
     await this.handOff(row.id);
     return true;
+  }
+
+  /** The session's payment intent cancelled, so nobody pays it after another method did. Never throws. */
+  private async cancelIntent(row: CheckoutSessionRow): Promise<void> {
+    if (!row.paymentIntentId) return;
+    try {
+      const owner = await this.prisma.consumer.findUnique({
+        where: { id: row.consumerId },
+        select: { apisixUsername: true },
+      });
+      if (!owner) return;
+      await this.paymentIntents.transition(row.paymentIntentId, 'CANCELLED', {
+        consumerUsername: owner.apisixUsername,
+        actor: 'system',
+        reason: `checkout session ${row.id} paid by another method`,
+      });
+    } catch (error) {
+      // Already settled or expired: a settled one is a duplicate the
+      // merchant refunds; the log says which.
+      this.logger.warn(
+        `Checkout session ${row.id}: intent ${row.paymentIntentId} not cancelled (${
+          error instanceof Error ? error.message : String(error)
+        })`,
+      );
+    }
+  }
+
+  /**
+   * The session with every registered method offered on it, while it is
+   * open: each provider asked once for the methods it has no row for. A
+   * provider that refuses or fails leaves the session with the others.
+   */
+  private async withMethods(
+    consumer: GatewayConsumer,
+    row: CheckoutSessionRow,
+  ): Promise<CheckoutSessionRow> {
+    if (statusOf(row, new Date()) !== 'open') return row;
+    const missing = this.methods
+      .registered()
+      .filter(
+        (provider) =>
+          !row.methods.some((entry) => entry.method === provider.method),
+      );
+    if (missing.length === 0) return row;
+    let added = false;
+    for (const provider of missing) {
+      added = (await this.offer(provider, consumer, row)) || added;
+    }
+    return added ? this.load(row.id) : row;
+  }
+
+  /** One provider's offer recorded on the session; false when it made none. */
+  private async offer(
+    provider: CheckoutMethodProvider,
+    consumer: GatewayConsumer,
+    row: CheckoutSessionRow,
+  ): Promise<boolean> {
+    try {
+      const offer = await provider.offer(
+        {
+          id: row.id,
+          consumerId: row.consumerId,
+          network: row.network as StellarNetwork,
+          localAmount: row.localAmount,
+          localCurrency: row.localCurrency as CheckoutLocalCurrency | null,
+          description: row.description,
+          successUrl: row.successUrl,
+          cancelUrl: row.cancelUrl,
+          expiresAt: row.expiresAt,
+        },
+        consumer,
+      );
+      if (!offer) return false;
+      await this.prisma.checkoutSessionMethod.upsert({
+        where: {
+          sessionId_method: { sessionId: row.id, method: provider.method },
+        },
+        create: { sessionId: row.id, method: provider.method, url: offer.url },
+        update: {},
+      });
+      return true;
+    } catch (error) {
+      this.logger.warn(
+        `Checkout session ${row.id}: ${provider.method} not offered: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return false;
+    }
   }
 
   /** {@link notify}, never failing its caller: what it could not hand off, the sweep hands again. */
@@ -466,7 +650,7 @@ export class CheckoutSessionsService {
       select: { status: true },
     });
     if (intent?.status !== 'SUCCEEDED') return row;
-    await this.complete(row);
+    await this.complete(row, 'crypto', null);
     return this.load(row.id);
   }
 
@@ -489,8 +673,9 @@ export class CheckoutSessionsService {
         'This Idempotency-Key was already used for a checkout session with other terms.',
       );
     }
+    const withIntent = await this.withIntent(consumer, existing);
     return this.view(
-      await this.reconciled(await this.withIntent(consumer, existing)),
+      await this.reconciled(await this.withMethods(consumer, withIntent)),
     );
   }
 
@@ -586,5 +771,34 @@ function termsOf(dto: CreateCheckoutSessionDto): CheckoutSessionTerms {
     successUrl: dto.successUrl ?? null,
     cancelUrl: dto.cancelUrl ?? null,
     expiresInMinutes: dto.expiresInMinutes ?? null,
+    localAmount: dto.localAmount ?? null,
+    localCurrency: dto.localCurrency ?? null,
   };
+}
+
+/**
+ * A local price is both halves or neither, and carries no more decimals than
+ * its currency is charged in.
+ */
+function assertLocalPrice(terms: CheckoutSessionTerms): void {
+  if ((terms.localAmount === null) !== (terms.localCurrency === null)) {
+    throw ApiError.badRequest(
+      ApiErrorCode.ValidationFailed,
+      'localAmount and localCurrency go together: give both or neither',
+    );
+  }
+  if (terms.localAmount === null || terms.localCurrency === null) return;
+  const decimals =
+    CHECKOUT_LOCAL_CURRENCY_DECIMALS[
+      terms.localCurrency as CheckoutLocalCurrency
+    ];
+  const fraction = terms.localAmount.split('.')[1] ?? '';
+  if (fraction.length > decimals) {
+    throw ApiError.badRequest(
+      ApiErrorCode.ValidationFailed,
+      decimals === 0
+        ? `localAmount in ${terms.localCurrency} takes no decimals`
+        : `localAmount in ${terms.localCurrency} takes at most ${decimals} decimals`,
+    );
+  }
 }

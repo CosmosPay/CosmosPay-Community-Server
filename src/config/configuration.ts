@@ -18,6 +18,8 @@ import {
   DEFAULT_KOYWE_SANDBOX_NETWORK,
   DEFAULT_KOYWE_SANDBOX_TOKEN,
   DEFAULT_MANTECA_API_URL,
+  DEFAULT_MERCADOPAGO_API_URL,
+  DEFAULT_MERCADOPAGO_AUTH_URL,
   DEFAULT_KURU_BASE_URL,
   DEFAULT_ARC_LOG_BLOCK_RANGE,
   DEFAULT_ARC_RPC,
@@ -600,6 +602,24 @@ export interface AppConfig {
    */
   manteca: {
     environments: Record<StellarNetwork, MantecaEnvironmentConfig>;
+  };
+  /**
+   * The `mercadopago` native plugin: checkout sessions paid from a local
+   * wallet account into the merchant's own account there, connected by
+   * OAuth. One application for both networks; every value is checked when
+   * the plugin boots (`assertMercadoPagoConfig`), not here.
+   */
+  mercadoPago: {
+    apiUrl: string;
+    authUrl: string;
+    clientId: string;
+    clientSecret: string;
+    /** This deployment's public gateway URL: the OAuth redirect and the notification URLs hang from it. */
+    publicBaseUrl: string;
+    /** Seals the merchants' tokens and the OAuth verifiers at rest. */
+    tokenEncryptionKey: string;
+    /** The application's webhook secret: checks a notification's signature when it carries one. */
+    webhookSecret: string;
   };
   /** The `trustless-work` native plugin: protected payments on Trustless Work V1. */
   trustlessWork: {
@@ -1423,6 +1443,21 @@ export default (): AppConfig => ({
       public: mantecaEnvironment('public'),
       testnet: mantecaEnvironment('testnet'),
     },
+  },
+  mercadoPago: {
+    apiUrl: (
+      process.env.MERCADOPAGO_API_URL?.trim() || DEFAULT_MERCADOPAGO_API_URL
+    ).replace(/\/+$/, ''),
+    authUrl:
+      process.env.MERCADOPAGO_AUTH_URL?.trim() || DEFAULT_MERCADOPAGO_AUTH_URL,
+    clientId: process.env.MERCADOPAGO_CLIENT_ID?.trim() ?? '',
+    clientSecret: process.env.MERCADOPAGO_CLIENT_SECRET?.trim() ?? '',
+    publicBaseUrl: (
+      process.env.MERCADOPAGO_PUBLIC_BASE_URL?.trim() ?? ''
+    ).replace(/\/+$/, ''),
+    tokenEncryptionKey:
+      process.env.MERCADOPAGO_TOKEN_ENCRYPTION_KEY?.trim() ?? '',
+    webhookSecret: process.env.MERCADOPAGO_WEBHOOK_SECRET?.trim() ?? '',
   },
   trustlessWork: {
     networks: {

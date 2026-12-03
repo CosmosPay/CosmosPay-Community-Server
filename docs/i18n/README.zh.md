@@ -100,6 +100,8 @@ src/
                                   合作方的签名 webhook、兑换为代币、清扫任务
     manteca/                      拉丁美洲本地支付：在区域支付合作方处进行账户持有人身份验证、
                                   合作方的签名 webhook
+    mercadopago/                  从本地钱包账户支付的 checkout sessions：商户账户（OAuth）、
+                                  每个会话一个合作方结账页、通知、轮询、令牌续期
     trustless-work/               protected payments on Trustless Work (Stellar): client, envelope checks,
                                   sync / expiry / deadline jobs, the keyless buyer routes, admin/
   health/                         liveness/readiness probes (@Public)
@@ -139,6 +141,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | 支付意图          | `/v1/payment-intents`    | Stellar（SEP-7）、Solana（Solana Pay）和 Monad（EIP-681）上的 `pay` 意图、SEP-7 `tx`、校验、链上观察器 |
 | 支付链接          | `/v1/payment-links`      | 付款方所见的单个支付意图，供托管收银页使用，以及一笔以本地货币计的 P2P 收款（`/fiat/{id}`）——无需 API key（`@Public`） |
 | Checkout sessions | `/v1/checkout/sessions` | 一笔购买，以你能收款的所有方式提供，一个 webhook；买家页面读取 `/v1/payment-links/checkout-sessions/{id}`（`@Public`） |
+| 本地钱包账户 | `/v1/checkout/local-wallet` | 连接你自己的本地钱包账户（OAuth），让以本地货币定价的会话也提供 `local_wallet`（原生插件 `mercadopago`） |
 | Swap | `/v1/swaps` | 路径支付报价、构建未签名 XDR、提交已签名交易 · Solana 经由 Jupiter，Monad 经由 Kuru Flow |
 | 跨链 swap | `/v1/cross-chain-swaps` | 通过 NEAR Intents 在 35 个网络之间（Stellar、Solana、Monad、EVM 链、Bitcoin 与 UTXO 币等）：报价、充值地址、状态 |
 | USDT0 | `/v1/usdt0` | 通过 LayerZero 把 USDT0 从 Stellar 发送到 21 个 EVM 网络（在 Ethereum 上到账为原生 USDT），仅限主网：报价、构建、提交、状态 |
@@ -208,6 +211,9 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | GET | `/v1/assets` | — | ✓ |
 | GET | `/v1/balances` | `payments:read` |  |
 | POST | `/v1/blindpay/webhooks` | 无 — `@Public()`，Svix 签名 |  |
+| GET | `/v1/checkout/local-wallet` | `payments:read` |  |
+| DELETE | `/v1/checkout/local-wallet` | `payments:write` |  |
+| POST | `/v1/checkout/local-wallet/connect` | `payments:write` |  |
 | GET | `/v1/checkout/sessions` | `payments:read` |  |
 | POST | `/v1/checkout/sessions` | `payments:write` |  |
 | GET | `/v1/checkout/sessions/{id}` | `payments:read` |  |
@@ -335,6 +341,8 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | GET | `/v1/payment-links/{id}/deposits/{depositId}` | 无：`@Public()`，按客户端地址计预算 |  |
 | POST | `/v1/payment-links/{id}/payer` | 无：`@Public()`，按客户端地址计预算 |  |
 | GET | `/v1/payment-links/checkout-sessions/{id}` | 无：`@Public()`，按客户端地址计预算 |  |
+| POST | `/v1/payment-links/checkout-sessions/{id}/local-wallet/notifications` | 无：`@Public()`，按客户端地址计预算 |  |
+| GET | `/v1/payment-links/local-wallet/callback` | 无：`@Public()`，按客户端地址计预算 |  |
 | GET | `/v1/payment-links/fiat/{id}` | 无：`@Public()`，按客户端地址计预算 |  |
 | POST | `/v1/payment-links/fiat/{id}/sessions` | 无：`@Public()`，按客户端地址计预算 |  |
 | POST | `/v1/payment-links/fiat/{id}/direct/login` | 无：`@Public()`，按客户端地址计预算 |  |
@@ -814,7 +822,7 @@ Arc 也是一个支付网络，采用原生结算（见上文 Arc 一节）：`P
 
 `POST /v1/checkout/sessions` 是托管收银台：商户说明收款内容（`chain` 上某资产的 `amount`，付到其自己的 `destination`）、买家之后去哪里（`successUrl`、`cancelUrl`）以及自己的 `reference`，然后把买家引导到 `url`。无论买家如何付款，会话都以 `completed`（`CHECKOUT_SESSION_COMPLETED`）或 `expired`（`CHECKOUT_SESSION_EXPIRED`）结束，各有一个持久的 webhook。
 
-- **支付方式。** 本版本提供 `crypto`：会话的 payment intent，可从其网络上的任意钱包支付，也可通过充值地址从其他网络支付。法币方式在后续版本中加入，会出现在 `methods` 中，商户侧无需改动。
+- **支付方式。** `crypto` 是会话的 payment intent，可从其网络上的任意钱包支付，或通过存款地址从其他网络支付。其他每种方式都属于某个原生插件，只有在能收取该会话时才提供：当会话带有以商户已连接账户的货币计价的本地价格（`localAmount`、`localCurrency`）时提供 `local_wallet`（见*本地钱包结账*）。无论哪种方式完成会话，其他方式都会撤回（intent 被取消，插件的结账页被关闭），`completedMethod` 和 `completedReference` 说明是哪笔付款完成的。
 - **每个会话一个 intent。** intent 使用商户的密钥创建，memo 由会话 id 派生，即 intent 的幂等键，因此重试绝不会创建第二个。会话的有效期绝不超过它：`expiresAt` 是 intent 的截止时间，除非 `expiresInMinutes` 要求更短。
 - **完成。** 在 intent 的 `PAYMENT_INTENT_SUCCEEDED` 时、任何一次读取时，以及按观察器节奏（`OBSERVER_ENABLED`）运行的扫描时完成；该扫描也会让超过 `expiresAt` 的会话过期。之后到账的付款会完成一个 `expired` 会话：钱已到达商户。`POST /v1/checkout/sessions/{id}/expire` 会先取消 intent，因此已取消的订单无法被支付。
 - **页面。** `GET /v1/payment-links/checkout-sessions/{id}` 是买家视图，在无需密钥的 `/v1/payment-links/` 路由下无需密钥读取：会话的 uuid 就是访问凭证，不包含 `reference`、钱包或账户。
@@ -1659,6 +1667,27 @@ CREATED | AWAITING_FUNDING --merchant cancels--> CANCELLED
 - **Webhook。** `POST /v1/local-payments/webhooks` 是 `@Public()`，且不在 OpenAPI 契约中。只有当 `md-webhook-signature` 是在 `MANTECA_WEBHOOK_SECRET` 或 `MANTECA_SANDBOX_WEBHOOK_SECRET` 下、对请求体或其按键排序的序列化计算出的十六进制 HMAC-SHA256 时（合作方两种都有文档说明），投递才会被接受；能验证通过的密钥决定网络。其他一律为 `401 webhook_signature_invalid`，合作方不会重试。信封没有 id，因此每次投递在应用前按其请求体的 SHA-256 存储，重试只应用一次。较旧的报告绝不会覆盖较新的状态（合作方的 `updatedAt`），只携带部分用户信息的事件也绝不会抹掉其余部分。读取最多每 30 秒从合作方刷新一次，在无法连接合作方时返回最后已知的状态。
 - **运维步骤。** 设置 `MANTECA_SANDBOX_API_KEY` 和 `MANTECA_SANDBOX_WEBHOOK_SECRET`（以及生产环境的一对），把 `manteca` 加入 `PLUGINS_ENABLED`，并用该环境的密钥在合作方处登记 `<gateway>/v1/local-payments/webhooks`（其 `PATCH /crypto/v2/company`，`notificationInfo`）。网关需要一条专门针对 `POST /v1/local-payments/webhooks` 的免密钥路由，并原样透传请求体；它可以只允许合作方的四个 webhook 地址（`18.229.68.94`、`15.229.180.233`、`177.71.146.43`、`18.230.111.80`）。
 
+## 本地钱包结账
+
+> **一个原生插件。** 本节内容都属于 `mercadopago` 插件
+> （`src/native-plugins/mercadopago/`），只有当 `PLUGINS_ENABLED` 列出 `mercadopago` 时才会提供。
+> 它的路由、错误和公开契约把该提供方称为“本地钱包合作方”，把支付方式称为
+> `local_wallet`；只有它的变量、表和 slug 带有其名称。
+
+以本地货币定价的 checkout session（`localAmount`、`localCurrency`）也可以从买家的本地钱包账户支付，直接进入商户在同一合作方的自有账户。资金从不经过 Cosmos Pay：平台佣金由合作方作为其市场费用扣除。
+
+| 方法 | 路径 | Scope | 用途 |
+| ---- | ---- | ----- | ---- |
+| POST | `/v1/checkout/local-wallet/connect` | `payments:write` | 合作方为商户账户提供的授权页面（十分钟） |
+| GET | `/v1/checkout/local-wallet` | `payments:read` | 密钥所在网络上是否已连接账户，以及其货币 |
+| DELETE | `/v1/checkout/local-wallet` | `payments:write` | 断开连接：先关闭其未完成的结账页 |
+
+- **连接。** 使用本部署的应用进行带 PKCE（S256）的 OAuth。`state` 是一行随机记录，绑定 consumer、网络和商户的 https `returnUrl`，有效十分钟且只能使用一次；verifier 以密封形式保存。合作方把商户送到无需密钥的 `GET /v1/payment-links/local-wallet/callback`，它兑换授权码，用 `MERCADOPAGO_TOKEN_ENCRYPTION_KEY` 密封保存两个令牌，并带着 `local_wallet=connected` 或 `local_wallet=error&reason=…` 重定向到 `returnUrl`。测试网只连接合作方的测试账户（`test_token`），主网只连接真实账户。令牌有效期 180 天，提前 30 天续期（一个随观察器开关运行的任务，锁 `881_028`）。
+- **提供。** 新会话（以及缺少它的重放）时，插件用商户的令牌创建合作方的结账页：一个按本地价格计价的商品，按组织套餐费率收取的佣金（向下取整），会话 id 作为 `external_reference`，只有批准或拒绝，可支付至会话的 `expiresAt`。没有本地价格、该网络上没有账户或货币不同，则没有 `local_wallet`；合作方处的失败会被记录，会话继续使用 `crypto`。
+- **完成。** 只依据合作方自己的记录，用商户的令牌读取：一笔针对本会话、进入商户账户、使用其货币、金额恰好等于其本地价格、处于网络对应模式的已批准付款。合作方的通知（`POST /v1/payment-links/checkout-sessions/{id}/local-wallet/notifications`，无需密钥）只会触发这次读取；`x-signature` 在 `MERCADOPAGO_WEBHOOK_SECRET` 下验证失败的通知返回 `401`，并且无论谁发起，对同一结账页的读取至少间隔 15 秒。一个轮询器（锁 `881_027`，每 30 秒）会读取未完成的结账页，直到其截止时间后一小时。会话以 `completedMethod: local_wallet` 完成，合作方的付款 id 作为 `completedReference`，其 payment intent 被取消。
+- **重复付款。** 在其他方式完成会话之后到达的付款被保存为 `duplicate` 并记录日志：请从商户账户退款。其他方式一旦胜出，合作方处的结账页就会关闭，所以这只会发生在已在进行中的付款上。
+- **运维步骤。** 在合作方创建一个市场类应用，把其重定向 URL 设为 `<MERCADOPAGO_PUBLIC_BASE_URL>/v1/payment-links/local-wallet/callback`，开启 PKCE，设置*环境变量*中的变量，并把 `mercadopago` 加入 `PLUGINS_ENABLED`。两个无需密钥的路由都在 `/v1/payment-links/` 之下，其无需密钥的网关路由已经存在。更换 `MERCADOPAGO_TOKEN_ENCRYPTION_KEY` 会丢失所有连接。
+
 ## 插件 — 以 slug 命名的扩展
 
 其他团队以**插件**的形式把自己的技术集成到本服务：`plugins/` 下的一个目录，在
@@ -1877,6 +1906,13 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 - **受保护付款同样遵守 DeFindex 的规则**：Trustless Work 构建的每个 envelope 在被记录或签名之前都会经过检查，其 submit 只转发这些记录（见*受保护付款（Trustless Work）*）。其买家路由是原生插件中唯一不需要 API key 的路由组。
 
 ## 升级 — 破坏性变更与部署说明
+
+### Checkout sessions：本地价格、由插件提供的支付方式和本地钱包插件
+
+- **迁移 `20261204120000_checkout_local_wallet`** 为 `checkout_session` 添加 `localAmount`、`localCurrency` 和 `completedReference`，创建 `checkout_session_method`，以及 `mercadopago` 插件的表 `mercadopago_connection`、`mercadopago_oauth_state` 和 `mercadopago_checkout`。
+- **响应结构（新增字段）：** 会话及其 webhook 带有 `localAmount`、`localCurrency` 和 `completedReference`，`methods[].method` 和 `completedMethod` 现在可能是 `local_wallet`。按 `method` 分支的客户端必须忽略不认识的值。
+- **新路由：** `POST /v1/checkout/local-wallet/connect`、`GET` 和 `DELETE /v1/checkout/local-wallet`（`payments:*`）；无需密钥的 `GET /v1/payment-links/local-wallet/callback` 和 `POST /v1/payment-links/checkout-sessions/{id}/local-wallet/notifications`，位于已有的无需密钥路由 `/v1/payment-links/*` 之下。
+- **无需操作**，除非你提供该支付方式；那时请按*本地钱包结账*中的运维步骤操作。
 
 ### Checkout sessions：一个新模块、一张表和两个 webhook 事件
 
@@ -2754,6 +2790,11 @@ curl -H "X-Gateway-Secret: $APISIX_GATEWAY_SECRET" -H "X-Consumer-Username: ops"
 | `MANTECA_WEBHOOK_SECRET` | 与 API 密钥一起 | — | 在合作方处为其 webhook 登记的密钥（32 个字符或以上）。必须与沙箱的不同 |
 | `MANTECA_SANDBOX_API_URL` | 否 | `https://sandbox.manteca.dev` | 合作方的沙箱（`testnet` 网络；不涉及真实资金） |
 | `MANTECA_SANDBOX_API_KEY`, `MANTECA_SANDBOX_WEBHOOK_SECRET` | 测试网本地支付需要 | — | 沙箱的同一对 |
+| `MERCADOPAGO_CLIENT_ID`, `MERCADOPAGO_CLIENT_SECRET` | 本地钱包支付方式需要 | — | 合作方处应用的凭据。与下面两项一起开启 `local_wallet` 支付方式；缺少时其路由返回 `503 misconfigured` |
+| `MERCADOPAGO_PUBLIC_BASE_URL` | 与应用一起 | — | 本部署的公开网关 URL（https）：OAuth 重定向和通知 URL 都基于它 |
+| `MERCADOPAGO_TOKEN_ENCRYPTION_KEY` | 与应用一起 | — | 静态加密商户的令牌（32 个字符以上，独立取值）。更换会丢失所有连接 |
+| `MERCADOPAGO_WEBHOOK_SECRET` | 否 | — | 应用的 webhook 密钥：带签名但验证失败的通知会被拒绝 |
+| `MERCADOPAGO_API_URL`, `MERCADOPAGO_AUTH_URL` | 否 | `https://api.mercadopago.com`, `https://auth.mercadopago.com/authorization` | 合作方的 API 及其授权页面 |
 | `TRUSTLESS_WORK_API_KEY_TESTNET` | 测试网上的受保护付款需要 | — | Trustless Work 的测试网 API key（供 `dev` key 使用）。仅当 `PLUGINS_ENABLED` 包含 `trustless-work` 时路由才存在；没有该 key 时，它们在测试网上返回 `503 misconfigured`。需要同时设置 `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` |
 | `TRUSTLESS_WORK_BASE_URL_TESTNET` | 否 | `https://dev.api.trustlesswork.com` | 测试网的 Trustless Work V1 API |
 | `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` | 与 API key 一起 | — | Cosmos Pay 的平台账户（S...）：为部署和平台发起的争议签名，支付其 XLM，并接收平台手续费。必须信任 USDC。这是热密钥：请归集其上的手续费 |

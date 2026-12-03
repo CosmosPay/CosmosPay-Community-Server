@@ -27,15 +27,19 @@ const row: CheckoutSessionRow = {
   reference: 'order_1234',
   successUrl: 'https://shop.example.com/paid',
   cancelUrl: 'https://shop.example.com/cart',
+  localAmount: null,
+  localCurrency: null,
   idempotencyKey: 'order_1234',
   requestHash: 'h',
   paymentIntentId: 'pi_1',
   completedMethod: null,
+  completedReference: null,
   completedAt: null,
   notifiedAt: null,
   expiresAt: new Date('2026-12-03T16:00:00.000Z'),
   createdAt: now,
   updatedAt: now,
+  methods: [],
 };
 
 const terms: CheckoutSessionTerms = {
@@ -49,6 +53,8 @@ const terms: CheckoutSessionTerms = {
   successUrl: null,
   cancelUrl: null,
   expiresInMinutes: null,
+  localAmount: null,
+  localCurrency: null,
 };
 
 describe('checkout session rules', () => {
@@ -68,9 +74,38 @@ describe('checkout session rules', () => {
       { reference: null },
       { successUrl: 'https://shop.example.com/x' },
       { expiresInMinutes: 30 },
+      { localAmount: '100', localCurrency: 'ARS' },
     ]) {
       expect(termsHash({ ...terms, ...change })).not.toBe(termsHash(terms));
     }
+    expect(
+      termsHash({ ...terms, localAmount: '100', localCurrency: 'ARS' }),
+    ).not.toBe(
+      termsHash({ ...terms, localAmount: '100', localCurrency: 'BRL' }),
+    );
+  });
+
+  it('hashes a session without a local price as it did before the local price existed', () => {
+    // The hash a v1.18.0 session stored for these terms: a replay of it must still match.
+    const { createHash } =
+      jest.requireActual<typeof import('node:crypto')>('node:crypto');
+    const before = createHash('sha256')
+      .update(
+        JSON.stringify([
+          '25.5',
+          'stellar',
+          'GSELLER',
+          'USDC',
+          'GISSUER',
+          null,
+          'order_1234',
+          null,
+          null,
+          null,
+        ]),
+      )
+      .digest('hex');
+    expect(termsHash(terms)).toBe(before);
   });
 
   it('reads an open session past its deadline as expired, a completed one as completed', () => {
@@ -100,6 +135,29 @@ describe('checkout session rules', () => {
       url: null,
       methods: [],
     });
+  });
+
+  it('lists the methods plugins recorded after the crypto one, and leaves out one this release does not serve', () => {
+    const view = toCheckoutSessionView(
+      {
+        ...row,
+        methods: [
+          { method: 'retired_rail', url: 'https://old.example/1' },
+          { method: 'local_wallet', url: 'https://wallet.example/pay/1' },
+        ],
+      },
+      CHECKOUT,
+      now,
+    );
+    expect(view.methods).toEqual([
+      { method: 'crypto', url: `${CHECKOUT}/pi_1`, paymentIntentId: 'pi_1' },
+      {
+        method: 'local_wallet',
+        url: 'https://wallet.example/pay/1',
+        paymentIntentId: null,
+      },
+    ]);
+    expect(view.url).toBe(`${CHECKOUT}/pi_1`);
   });
 
   it('shows the buyer’s page no reference, wallet or account', () => {

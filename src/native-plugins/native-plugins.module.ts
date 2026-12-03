@@ -6,6 +6,7 @@ import { DefindexModule } from '@/native-plugins/defindex/defindex.module';
 import { EldoradoModule } from '@/native-plugins/eldorado/eldorado.module';
 import { KoyweModule } from '@/native-plugins/koywe/koywe.module';
 import { MantecaModule } from '@/native-plugins/manteca/manteca.module';
+import { MercadoPagoModule } from '@/native-plugins/mercadopago/mercadopago.module';
 import { TrustlessWorkModule } from '@/native-plugins/trustless-work/trustless-work.module';
 import {
   NATIVE_PLUGIN_SLUGS,
@@ -23,6 +24,7 @@ const NATIVE_PLUGIN_MODULES: Record<NativePluginSlug, Type<unknown>> = {
   eldorado: EldoradoModule,
   koywe: KoyweModule,
   manteca: MantecaModule,
+  mercadopago: MercadoPagoModule,
   'trustless-work': TrustlessWorkModule,
 };
 
@@ -62,6 +64,7 @@ export class NativePluginsModule {
       manteca: Object.values(
         config.get('manteca.environments', { infer: true }),
       ).some((environment) => environment.apiKey !== ''),
+      mercadopago: config.get('mercadoPago.clientId', { infer: true }) !== '',
       'trustless-work': Object.values(
         config.get('trustlessWork.networks', { infer: true }),
       ).some((network) => network.apiKey !== ''),

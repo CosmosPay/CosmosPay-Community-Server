@@ -78,6 +78,16 @@ export const PROVIDER_TERMS: readonly ProviderTerm[] = [
     noun: 'the regional payments partner',
     adjective: 'regional payments',
   },
+  {
+    name: 'Mercado Pago',
+    noun: 'the local wallet partner',
+    adjective: 'local wallet',
+  },
+  {
+    name: 'MercadoPago',
+    noun: 'the local wallet partner',
+    adjective: 'local wallet',
+  },
 ];
 
 /**
@@ -163,11 +173,11 @@ export const PROVIDER_PHRASES: readonly (readonly [RegExp, string])[] = [
  * `KURU_MERCHANT_FEE_ROUTER`): an operator reads it in the logs, a client never.
  */
 export const PROVIDER_ENV_VAR =
-  /\b[A-Z0-9_]*(?:BLINDPAY|NEAR_INTENTS|ONECLICK|KURU|JUPITER|TRUSTLESS_WORK|DEFINDEX|ELDORADO|MANTECA|LAYERZERO|BITSO|SOROSWAP|ALLBRIDGE)[A-Z0-9_]*\b/g;
+  /\b[A-Z0-9_]*(?:BLINDPAY|NEAR_INTENTS|ONECLICK|KURU|JUPITER|TRUSTLESS_WORK|DEFINDEX|ELDORADO|MANTECA|MERCADOPAGO|LAYERZERO|BITSO|SOROSWAP|ALLBRIDGE)[A-Z0-9_]*\b/g;
 
 /** A provider's domain in a text it answered with (`docs.blindpay.com/…`), dropped before relaying it. */
 export const PROVIDER_DOMAIN =
-  /\b[\w.-]*(?:blindpay|defindex|trustlesswork|kuru|jup|layerzero|eldorado|manteca|chaindefuser|nearintents|near-intents|defuse)[\w.-]*\.(?:com|io|ag|xyz|finance|org|net|dev|app)\b\S*/gi;
+  /\b[\w.-]*(?:blindpay|defindex|trustlesswork|kuru|jup|layerzero|eldorado|manteca|mercadopago|mercadolibre|mlstatic|chaindefuser|nearintents|near-intents|defuse)[\w.-]*\.(?:com|io|ag|xyz|finance|org|net|dev|app)\b\S*/gi;
 
 /** What an env var named after a provider becomes in a message. */
 export const PROVIDER_ENV_VAR_STANDIN = 'this deployment’s configuration';

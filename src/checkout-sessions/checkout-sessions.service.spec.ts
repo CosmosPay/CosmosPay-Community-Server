@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
+import {
+  CheckoutMethods,
+  type CheckoutMethodProvider,
+} from '@/checkout-sessions/checkout-methods';
 import { memoOf } from '@/checkout-sessions/checkout-session';
 import { CheckoutSessionsService } from '@/checkout-sessions/checkout-sessions.service';
 import type { CreateCheckoutSessionDto } from '@/checkout-sessions/dto/create-checkout-session.dto';
@@ -29,6 +33,14 @@ const matches = (row: Row, where: Row): boolean =>
 function database() {
   const sessions: Row[] = [];
   const intents: Row[] = [];
+  const offered: Row[] = [];
+  /** A row as `SESSION_SELECT` reads it: with the methods plugins recorded on it. */
+  const read = (row: Row): Row => ({
+    ...row,
+    methods: offered
+      .filter((entry) => entry.sessionId === row.id)
+      .map((entry) => ({ method: entry.method, url: entry.url })),
+  });
   const taken = (candidate: Row, self: Row | null) =>
     sessions.some(
       (other) =>
@@ -49,7 +61,10 @@ function database() {
         asset: null,
         assetIssuer: null,
         paymentIntentId: null,
+        localAmount: null,
+        localCurrency: null,
         completedMethod: null,
+        completedReference: null,
         completedAt: null,
         notifiedAt: null,
         createdAt: new Date(Date.now() + sessions.length),
@@ -58,11 +73,11 @@ function database() {
       };
       if (taken(row, null)) return Promise.reject(new UniqueViolation('P2002'));
       sessions.push(row);
-      return Promise.resolve({ ...row });
+      return Promise.resolve(read(row));
     }),
     findFirst: jest.fn(({ where }: { where: Row }) => {
       const row = sessions.find((candidate) => matches(candidate, where));
-      return Promise.resolve(row ? { ...row } : null);
+      return Promise.resolve(row ? read(row) : null);
     }),
     findUnique: jest.fn(({ where, select }: { where: Row; select?: Row }) => {
       const row = sessions.find((candidate) => matches(candidate, where));
@@ -70,10 +85,10 @@ function database() {
       return Promise.resolve(
         select && 'consumer' in select
           ? {
-              ...row,
+              ...read(row),
               consumer: { apisixUsername: `user_${row.consumerId as string}` },
             }
-          : { ...row },
+          : read(row),
       );
     }),
     findMany: jest.fn(
@@ -82,7 +97,7 @@ function database() {
           sessions
             .filter((row) => matches(row, where))
             .slice(skip ?? 0, (skip ?? 0) + (take ?? 1000))
-            .map((row) => ({ ...row })),
+            .map(read),
         ),
     ),
     count: jest.fn(({ where }: { where: Row }) =>
@@ -111,7 +126,33 @@ function database() {
       Promise.resolve(intents.filter((row) => matches(row, where))),
     ),
   };
-  return { checkoutSession, paymentIntent };
+  const checkoutSessionMethod = {
+    rows: offered,
+    upsert: jest.fn(
+      ({
+        where,
+        create,
+      }: {
+        where: { sessionId_method: { sessionId: string; method: string } };
+        create: Row;
+      }) => {
+        const { sessionId, method } = where.sessionId_method;
+        const existing = offered.find(
+          (entry) => entry.sessionId === sessionId && entry.method === method,
+        );
+        if (existing) return Promise.resolve(existing);
+        const row = { ...create, createdAt: new Date() };
+        offered.push(row);
+        return Promise.resolve(row);
+      },
+    ),
+  };
+  const consumer = {
+    findUnique: jest.fn(({ where }: { where: { id: string } }) =>
+      Promise.resolve({ apisixUsername: `user_${where.id}` }),
+    ),
+  };
+  return { checkoutSession, paymentIntent, checkoutSessionMethod, consumer };
 }
 
 const key = (
@@ -143,8 +184,26 @@ const DTO: CreateCheckoutSessionDto = {
 
 const INTENT_TTL_MS = 60 * 60 * 1000;
 
-function setup() {
+/** A plugin's method, as the local wallet plugin registers it. */
+function walletProvider(
+  offer: CheckoutMethodProvider['offer'] = (session) =>
+    Promise.resolve(
+      session.localAmount
+        ? { url: `https://wallet.example/checkout/${session.id}` }
+        : null,
+    ),
+) {
+  return {
+    method: 'local_wallet' as const,
+    offer: jest.fn(offer),
+    withdraw: jest.fn((_sessionId: string) => Promise.resolve()),
+  };
+}
+
+function setup(providers: CheckoutMethodProvider[] = []) {
   const db = database();
+  const methods = new CheckoutMethods();
+  for (const provider of providers) methods.register(provider);
   const config = {
     get: jest.fn((path: string) => {
       if (path === 'apisix') return { publicConsumer: 'cosmos_public' };
@@ -198,6 +257,7 @@ function setup() {
     consumers as never,
     paymentIntents as never,
     webhooks as never,
+    methods,
   );
   const settle = (intentId: string) => {
     db.paymentIntent.rows.find((row) => row.id === intentId)!.status =
@@ -343,9 +403,14 @@ describe('CheckoutSessionsService', () => {
           successUrl: 'https://shop.example.com/paid',
           cancelUrl: null,
           expiresInMinutes: null,
+          localAmount: null,
+          localCurrency: null,
         }),
         paymentIntentId: null,
+        localAmount: null,
+        localCurrency: null,
         completedMethod: null,
+        completedReference: null,
         completedAt: null,
         notifiedAt: null,
         expiresAt: new Date(Date.now() + 24 * INTENT_TTL_MS),
@@ -504,6 +569,181 @@ describe('CheckoutSessionsService', () => {
       await service.sweep();
       expect(webhooks.emit).toHaveBeenCalledTimes(3);
       expect(db.checkoutSession.rows[0].notifiedAt).toBeInstanceOf(Date);
+    });
+  });
+  describe('methods served by plugins', () => {
+    const LOCAL = { localAmount: '25500.00', localCurrency: 'ARS' as const };
+
+    it('offers a plugin method on a session priced in local money, and records where it is paid', async () => {
+      const wallet = walletProvider();
+      const { service } = setup([wallet]);
+      const priced = await service.create(ana, { ...DTO, ...LOCAL });
+      const unpriced = await service.create(ana, DTO);
+
+      expect(priced.methods.map((m) => m.method)).toEqual([
+        'crypto',
+        'local_wallet',
+      ]);
+      expect(priced.methods[1]).toEqual({
+        method: 'local_wallet',
+        url: `https://wallet.example/checkout/${priced.id}`,
+        paymentIntentId: null,
+      });
+      expect(priced).toMatchObject({
+        localAmount: '25500.00',
+        localCurrency: 'ARS',
+      });
+      expect(wallet.offer.mock.calls[0][0]).toMatchObject({
+        id: priced.id,
+        consumerId: 'c_cosmos_ana',
+        network: 'testnet',
+        localAmount: '25500.00',
+        localCurrency: 'ARS',
+      });
+      expect(unpriced.methods.map((m) => m.method)).toEqual(['crypto']);
+    });
+
+    it('creates the session without the method when its plugin fails, and offers it again on a replay', async () => {
+      const wallet = walletProvider();
+      wallet.offer.mockRejectedValueOnce(new Error('partner down'));
+      const { service } = setup([wallet]);
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+      const first = await service.create(ana, { ...DTO, ...LOCAL }, 'order_9');
+      expect(first.methods.map((m) => m.method)).toEqual(['crypto']);
+      const again = await service.create(ana, { ...DTO, ...LOCAL }, 'order_9');
+      expect(again.id).toBe(first.id);
+      expect(again.methods.map((m) => m.method)).toEqual([
+        'crypto',
+        'local_wallet',
+      ]);
+    });
+
+    it('refuses half a local price, and decimals its currency is not charged in', async () => {
+      const { service } = setup();
+      expect(
+        (await failure(service.create(ana, { ...DTO, localAmount: '100' })))
+          .code,
+      ).toBe(ApiErrorCode.ValidationFailed);
+      expect(
+        (await failure(service.create(ana, { ...DTO, localCurrency: 'ARS' })))
+          .code,
+      ).toBe(ApiErrorCode.ValidationFailed);
+      expect(
+        (
+          await failure(
+            service.create(ana, {
+              ...DTO,
+              localAmount: '1000.50',
+              localCurrency: 'CLP',
+            }),
+          )
+        ).message,
+      ).toContain('no decimals');
+    });
+
+    it('holds a replay to the local price too', async () => {
+      const { service } = setup([walletProvider()]);
+      await service.create(ana, { ...DTO, ...LOCAL }, 'order_7');
+      expect(
+        (
+          await failure(
+            service.create(
+              ana,
+              { ...DTO, localAmount: '1.00', localCurrency: 'ARS' },
+              'order_7',
+            ),
+          )
+        ).code,
+      ).toBe(ApiErrorCode.IdempotencyConflict);
+    });
+
+    it('completes once by the plugin’s method: the intent is cancelled, the reference published, the webhook sent', async () => {
+      const wallet = walletProvider();
+      const { db, paymentIntents, service, emitted, webhooks } = setup([
+        wallet,
+      ]);
+      const session = await service.create(ana, { ...DTO, ...LOCAL });
+
+      expect(
+        await service.completeByMethod(session.id, 'local_wallet', '987654'),
+      ).toBe(true);
+      expect(
+        await service.completeByMethod(session.id, 'local_wallet', '987654'),
+      ).toBe(false);
+
+      expect(paymentIntents.transition).toHaveBeenCalledWith(
+        'pi_1',
+        'CANCELLED',
+        expect.objectContaining({
+          actor: 'system',
+          consumerUsername: 'user_c_cosmos_ana',
+        }),
+      );
+      expect(db.paymentIntent.rows[0].status).toBe('CANCELLED');
+      // The completing method is not told to withdraw.
+      expect(wallet.withdraw).not.toHaveBeenCalled();
+      expect(emitted()).toEqual([
+        'user_c_cosmos_ana CHECKOUT_SESSION_COMPLETED completed',
+      ]);
+      const payload = (webhooks.emit.mock.calls[0] as unknown[])[2];
+      expect(payload).toMatchObject({
+        completedMethod: 'local_wallet',
+        completedReference: '987654',
+      });
+    });
+
+    it('does not let a plugin complete a session the crypto payment completed first, and withdraws it then', async () => {
+      const wallet = walletProvider();
+      const { service, settle } = setup([wallet]);
+      const session = await service.create(ana, { ...DTO, ...LOCAL });
+      settle('pi_1');
+      expect((await service.findOne(ana, session.id)).completedMethod).toBe(
+        'crypto',
+      );
+      expect(wallet.withdraw).toHaveBeenCalledWith(session.id);
+      expect(
+        await service.completeByMethod(session.id, 'local_wallet', '1'),
+      ).toBe(false);
+    });
+
+    it('completes an expired session paid late by the plugin’s method', async () => {
+      const { db, service, emitted } = setup([walletProvider()]);
+      const session = await service.create(ana, { ...DTO, ...LOCAL });
+      db.checkoutSession.rows[0].expiresAt = new Date(Date.now() - 1000);
+      await service.sweep();
+      expect(
+        await service.completeByMethod(session.id, 'local_wallet', '55'),
+      ).toBe(true);
+      expect(emitted()).toEqual([
+        'user_c_cosmos_ana CHECKOUT_SESSION_EXPIRED expired',
+        'user_c_cosmos_ana CHECKOUT_SESSION_COMPLETED completed',
+      ]);
+    });
+
+    it('withdraws the plugin’s method when the merchant or the sweep expires the session', async () => {
+      const wallet = walletProvider();
+      const { db, service } = setup([wallet]);
+      const first = await service.create(ana, { ...DTO, ...LOCAL });
+      await service.expire(ana, first.id);
+      expect(wallet.withdraw).toHaveBeenCalledWith(first.id);
+
+      const second = await service.create(ana, {
+        ...DTO,
+        ...LOCAL,
+        reference: 'x',
+      });
+      db.checkoutSession.rows.find((row) => row.id === second.id)!.expiresAt =
+        new Date(Date.now() - 1000);
+      await service.sweep();
+      expect(wallet.withdraw).toHaveBeenCalledWith(second.id);
+    });
+
+    it('refuses an id that is not a session', async () => {
+      const { service } = setup([walletProvider()]);
+      expect(await service.completeByMethod('nope', 'local_wallet', '1')).toBe(
+        false,
+      );
     });
   });
 });

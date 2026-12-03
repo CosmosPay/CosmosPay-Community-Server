@@ -121,4 +121,6 @@ export enum AdvisoryLockKey {
   SandboxDepositObserver = 881_024,
   // 881_025 is the receipts' per-recipient class (`PAYMENT_RECEIPT_LOCK_CLASS`).
   CheckoutSessionSweeper = 881_026,
+  LocalWalletCheckoutPoller = 881_027,
+  LocalWalletTokenRefresher = 881_028,
 }

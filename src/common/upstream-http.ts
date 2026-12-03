@@ -16,7 +16,7 @@ export interface UpstreamRequest {
   service: string;
   /** The env var holding its key, logged (never sent) when that key is refused. */
   keyEnv: string;
-  method: 'GET' | 'POST';
+  method: 'GET' | 'POST' | 'PUT';
   url: string;
   headers?: Record<string, string>;
   body?: unknown;
