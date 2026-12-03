@@ -51,6 +51,10 @@ model Consumer {
   // are paid into, one per network.
   bankTransferAccounts BankTransferAccount[]
 
+  // Native plugin `manteca`: the identity verification its local payments
+  // need, one per network.
+  localPaymentsVerifications LocalPaymentsVerification[]
+
   // Protected payments this consumer created as the merchant, and the
   // transactions built for them (native plugin `trustless-work`).
   protectedPayments            ProtectedPayment[]
@@ -2847,6 +2851,62 @@ model BankTransferCryptoAccount {
 
   @@unique([network, merchantId, providerNetwork, token, address])
   @@map("bank_transfer_crypto_account")
+}
+
+// Native plugin `manteca`: local payments in Latin America through the
+// regional payments partner. A person's identity verification there, one per
+// consumer and network (the partner runs the KYC: the end-user model). Only
+// the partner's user number, the status, each known onboarding task, the
+// country and the last three digits of the tax id are kept: the tax id, the
+// email, the name and the documents go to the partner and nowhere else.
+model LocalPaymentsVerification {
+  id         String   @id @default(cuid())
+  consumerId String
+  consumer   Consumer @relation(fields: [consumerId], references: [id], onDelete: Cascade)
+  network    String
+
+  // ISO 3166-1 alpha-2 (`AR`), and the tax id's last three digits.
+  country   String
+  taxIdHint String
+
+  // The partner's user number, null until the partner answered the creation.
+  // This row's id is the user's `externalId` there, so a creation that died
+  // half way is found again by it.
+  providerUserId    String?
+  // `onboarding`, `active` or `inactive`.
+  status            String    @default("onboarding")
+  // `{ [task]: { required, status } }`, only the tasks this service publishes.
+  tasks             Json?
+  // The partner's own `updatedAt` of what was applied: an older delivery
+  // arriving late never overwrites a newer state.
+  providerUpdatedAt DateTime?
+  // When the partner was last asked (reads refresh at most every 30 seconds).
+  checkedAt         DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([consumerId, network])
+  @@unique([network, providerUserId])
+  @@map("local_payments_verification")
+}
+
+// Every signed delivery of the regional payments partner's webhook, by the
+// SHA-256 of its body (its envelope has no id, and a retry repeats the body),
+// written before anything is applied: a redelivery is recognised and applied
+// once. The body itself is never stored.
+model LocalPaymentsWebhookEvent {
+  id      String @id
+  network String
+  event   String
+
+  // When it was applied; null for an event this release does not act on, or
+  // one whose application failed.
+  processedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([createdAt])
+  @@map("local_payments_webhook_event")
 }
 
 // ---------------------------------------------------------------------------

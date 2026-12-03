@@ -224,6 +224,8 @@ const TAG_DESCRIPTIONS: Record<string, string> = {
     'Stablecoins bought with local money from P2P sellers: the market, a firm quote, and sessions that open a hosted purchase delivered to the address you name.',
   'bank-transfers':
     'Charges in pesos paid by bank transfer: your bank transfer account, opened in your name and verified on a hosted form, which payers of your QR charges transfer to.',
+  'local-payments':
+    'Local money in Latin America through the regional payments partner. Verify the account holder once (their country, tax id and identity document) and read where the verification stands.',
   offramp: 'Fiat out: quotes and payouts.',
   'p2p-offramp':
     'Stablecoins sold for local money to P2P buyers: the market, a firm quote, and sessions that open a hosted sale paid with the method you choose.',
@@ -389,6 +391,9 @@ const UPSTREAM_FAILURES: Record<
     'UpstreamUnavailable',
     'UpstreamTimeout',
   ],
+  // Reached through `requestUpstreamJson` with personal data: a refusal it does
+  // not map is 503 `local_payments_unavailable`, a dead socket 502, a timeout 504.
+  'Regional payments partner': ['UpstreamError', 'UpstreamTimeout'],
 };
 
 const RESPONSE_STATUS: Record<SharedErrorResponse, number> = {

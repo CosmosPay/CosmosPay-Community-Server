@@ -61,7 +61,7 @@ process.env.WALLET_AUTH_SESSION_SECRET =
 // through the real loader, signature check and registry. Pinned for the same
 // reason as the rest: a developer's .env may enable others, or none.
 process.env.PLUGINS_ENABLED =
-  'example,blindpay,defindex,eldorado,koywe,trustless-work';
+  'example,blindpay,defindex,eldorado,koywe,manteca,trustless-work';
 // No DeFindex key: the guards suite asserts `503 misconfigured`, and a developer's
 // .env usually carries a real key, which would send the suites to DeFindex. The
 // binding suite replaces DefindexClient instead. Empty rather than deleted, for
@@ -161,3 +161,14 @@ process.env.KOYWE_ALIAS = '';
 process.env.KOYWE_CVU = '';
 process.env.KOYWE_MIN_ARS = '1000';
 process.env.KOYWE_MAX_ARS = '5000000';
+
+// Local payments (native plugin `manteca`): a fixture sandbox environment and
+// no production one, so a production key is answered `503 misconfigured` and
+// a developer's real keys never reach a suite.
+process.env.MANTECA_API_URL = 'https://api.manteca.example';
+process.env.MANTECA_API_KEY = '';
+process.env.MANTECA_WEBHOOK_SECRET = '';
+process.env.MANTECA_SANDBOX_API_URL = 'https://sandbox.manteca.example';
+process.env.MANTECA_SANDBOX_API_KEY = 'e2e-manteca-sandbox-key';
+process.env.MANTECA_SANDBOX_WEBHOOK_SECRET =
+  'e2e-manteca-webhook-secret-e2e-manteca-webhook-secret';

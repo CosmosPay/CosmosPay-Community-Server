@@ -125,6 +125,8 @@ src/
     eldorado/                     P2P on-ramp and off-ramp: local money and stablecoins on El Dorado (Arbitrum)
     koywe/                        bank transfers in ARS for QR charges: sellers' accounts (hosted KYB), deposit
                                   instructions, the partner's signed webhook, conversion to the token, sweep
+    manteca/                      local payments in Latin America: the account holder's identity verification
+                                  at the regional payments partner, the partner's signed webhook
     trustless-work/               protected payments on Trustless Work (Stellar): client, envelope checks,
                                   sync / expiry / deadline jobs, the keyless buyer routes, admin/
   health/                         liveness/readiness probes (@Public)
@@ -289,6 +291,10 @@ Paths use the OpenAPI `{param}` form.
 | POST | `/v1/defindex/vaults/{vault}/deposit` | one of `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/vaults/{vault}/withdraw` | one of `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/submit` | one of `liquidity:write`, `swaps:write` |  |
+| GET | `/v1/local-payments/verification` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/verification` | `onramp:write` | ✓ |
+| POST | `/v1/local-payments/verification/documents` | `onramp:write` | ✓ |
+| POST | `/v1/local-payments/webhooks` | none: `@Public()`, signed by the regional payments partner; not in the OpenAPI contract |  |
 | GET | `/v1/logs` | `payments:read` |  |
 | GET | `/v1/logs/webhooks` | `webhooks:read` |  |
 | GET | `/v1/offramp/p2p/market` | `offramp:read` | ✓ |
@@ -2387,6 +2393,28 @@ A payer in Argentina pays a QR charge in pesos by bank transfer, from an account
 - **The webhook.** `POST /v1/onramp/transfer/webhooks` is `@Public()` and kept out of the OpenAPI contract. A delivery is accepted only when `Koywe-Signature` is the lowercase hex HMAC-SHA256 of the raw body under `KOYWE_WEBHOOK_SECRET` or `KOYWE_SANDBOX_WEBHOOK_SECRET`, compared in constant time; the secret that verifies decides the network. Anything else is `401 webhook_signature_invalid`. Each envelope id is stored before anything is applied (a redelivery changes nothing), the answer goes back at once and the calls to the partner run after it; only a failure to store it answers `5xx`, so the partner delivers it again.
 - **Stuck conversions.** The partner's approval policy must allow, for the API user, creating merchants, triggering KYB, creating virtual accounts, CRYPTO accounts and ONRAMP orders on every merchant. An order or an account the policy holds keeps the transfer `converting` with the reason, logged as an error. A sweep (every minute, with `OBSERVER_ENABLED`) retries the conversions with no order (from a minute, doubling, at most an hour), reads back the orders not finished after ten minutes and the KYB still pending every ten minutes. A failed order leaves the charge `processing` with the pesos in the merchant's balance: ops.
 - **Operator steps.** Register the webhook once per environment with `npm run bank-transfer:webhook -- register --network testnet` (and `public`); it signs with that environment's webhook secret, and `list` and `ping --id <id>` check it. The gateway needs a keyless route for exactly `POST /v1/onramp/transfer/webhooks` that passes the body through unchanged; `/v1/payment-links/*` is keyless already. On the sandbox, `npm run bank-transfer:simulate -- --merchant <id> --amount 6000 --document 20123456786` fires a deposit end to end. The scripts print no secret.
+## Local payments in Latin America
+
+> **A native plugin.** Everything in this section is the `manteca` plugin
+> (`src/native-plugins/manteca/`), served only when `PLUGINS_ENABLED` lists `manteca`. Its
+> routes, its errors and the published contract call the provider "the regional payments
+> partner"; only its variables and its slug carry its name.
+
+The regional payments partner moves local money across Latin America: ramps between local money and stablecoins, local QR payments (QR 3.0, PIX, Yape, Bre-B and others) and virtual accounts. Each of them needs the account holder verified first, so this release serves that step: the person is registered with the partner, which runs the KYC (its end-user model), and the partner's webhook reports each task as it moves. Ramps, QR payments and accounts come in later releases, on the same verification.
+
+| Method | Path | Scope | Purpose |
+| ------ | ---- | ----- | ------- |
+| GET | `/v1/local-payments/verification` | `onramp:read` | Where the verification stands: status, tasks, what is still pending |
+| POST | `/v1/local-payments/verification` | `onramp:write` | Start it: country, tax id, email and, optionally, personal data |
+| POST | `/v1/local-payments/verification/documents` | `onramp:write` | A one-time link to upload one side of the identity document |
+| POST | `/v1/local-payments/webhooks` | none (`@Public()`, signed) | The partner's user status and onboarding changes |
+
+- **One person per account and network.** A production key verifies at the partner's production, a sandbox key at its sandbox. The shared public key is refused with `403 account_required`: every anonymous wallet is that one consumer. A tax id or email already verified under another account is `409 identity_in_use`; a person the partner cannot verify is `400 identity_refused`, with the reason withheld.
+- **What is kept.** The partner's user number, the status, each published task, the country and the last three digits of the tax id (`local_payments_verification`). The tax id, the email, the personal data and the document go to the partner and nowhere else: the document is uploaded straight to the partner's one-time link (90 seconds), never through this service, and the partner's error text is never logged or relayed.
+- **A creation that dies half way is not lost.** The row's id is the person's `externalId` at the partner. When the partner does not answer a creation the row is kept, and the next attempt adopts the person it may have created; a refusal drops the row so the caller can try again.
+- **The webhook.** `POST /v1/local-payments/webhooks` is `@Public()` and kept out of the OpenAPI contract. A delivery is accepted only when `md-webhook-signature` is the hex HMAC-SHA256, under `MANTECA_WEBHOOK_SECRET` or `MANTECA_SANDBOX_WEBHOOK_SECRET`, of the body or of its key-sorted serialization (the partner documents both); the secret that verifies decides the network. Anything else is `401 webhook_signature_invalid`, which the partner does not retry. The envelope carries no id, so each delivery is stored by the SHA-256 of its body before it is applied, and a retry is applied once. An older report never overwrites a newer state (the partner's `updatedAt`), and an event that carries only part of the user never erases the rest. Reads refresh from the partner at most every 30 seconds and serve the last known state while it cannot be reached.
+- **Operator steps.** Set `MANTECA_SANDBOX_API_KEY` and `MANTECA_SANDBOX_WEBHOOK_SECRET` (and the production pair), add `manteca` to `PLUGINS_ENABLED`, and register `<gateway>/v1/local-payments/webhooks` with the partner using that environment's secret (its `PATCH /crypto/v2/company`, `notificationInfo`). The gateway needs a keyless route for exactly `POST /v1/local-payments/webhooks` that passes the body through unchanged; it may admit only the partner's four webhook addresses (`18.229.68.94`, `15.229.180.233`, `177.71.146.43`, `18.230.111.80`).
+
 ## Plugins — extensions under a slug
 
 Other teams integrate their technology into this service as a **plugin**: a folder
@@ -2608,6 +2636,7 @@ the service under `src/native-plugins/<slug>/`, switched on by the same
 | `defindex` | `/v1/defindex` — DeFindex vaults on Stellar |
 | `eldorado` | `/v1/onramp/p2p` and `/v1/offramp/p2p`: tokens on every chain El Dorado's P2P marketplace lists, bought and sold for local money; charges with a QR, paid through the keyless `/v1/payment-links/fiat/{id}`; the marketplace's order webhook |
 | `koywe` | `/v1/onramp/transfer/account` and the keyless `/v1/payment-links/fiat/{id}/transfers`: payment requests paid by bank transfer in ARS into the seller's own account at the bank transfer partner, converted to the request's token; the partner's webhook. Needs `eldorado` |
+| `manteca` | `/v1/local-payments/verification`: the account holder's identity verification at the regional payments partner, which local payments in Latin America need first; the partner's webhook |
 | `trustless-work` | `/v1/protected-payments`, the keyless `/v1/protected-payment-links` and `/v1/admin/protected-payments`: protected payments on Trustless Work (Stellar) |
 
 - **Not listed, not there.** A native plugin `PLUGINS_ENABLED` does not name is
@@ -2640,6 +2669,12 @@ the service under `src/native-plugins/<slug>/`, switched on by the same
   are the one native plugin route group that takes no API key.
 
 ## Upgrading — breaking changes and deploy notes
+
+### Local payments: a new native plugin and two tables
+
+- **Migration `20261203120000_local_payments_verification`** creates `local_payments_verification` and `local_payments_webhook_event`. New tables only.
+- **New routes** (plugin `manteca`): `GET` and `POST /v1/local-payments/verification`, `POST /v1/local-payments/verification/documents` and `POST /v1/local-payments/webhooks`. New error codes: `identity_refused` (400), `verification_exists`, `verification_required` and `identity_in_use` (409), `local_payments_unavailable` (503). New budgets: `local-payments:verification` (5 a minute) and `local-payments:documents` (10).
+- **Off until configured:** add `manteca` to `PLUGINS_ENABLED`, set each environment's `MANTECA_*` variables, add the gateway route and register the webhook (see *Local payments in Latin America*).
 
 ### Charges paid from the payer's page through the P2P marketplace (direct)
 
@@ -3873,6 +3908,11 @@ at least `DATABASE_URL` and `APISIX_GATEWAY_SECRET`.
 | `KOYWE_ACCOUNT_HOLDER` | no | — | The holder shown for the pooled account |
 | `KOYWE_ALIAS`, `KOYWE_CVU` | no | — | Replace the pooled account's alias and CVU (22 digits) |
 | `KOYWE_MIN_ARS`, `KOYWE_MAX_ARS` | no | `1000`, `5000000` | The amounts a charge may ask by bank transfer |
+| `MANTECA_API_URL` | no | `https://api.manteca.dev` | The regional payments partner's production API (the `public` network) |
+| `MANTECA_API_KEY` | for local payments on mainnet | — | The partner's API key, account-wide: kept on the server only. With `MANTECA_WEBHOOK_SECRET` it turns on local payments on mainnet. Must differ from the sandbox one |
+| `MANTECA_WEBHOOK_SECRET` | with the API key | — | The secret registered with the partner for its webhooks (32 characters or more). Must differ from the sandbox one |
+| `MANTECA_SANDBOX_API_URL` | no | `https://sandbox.manteca.dev` | The partner's sandbox (the `testnet` network; no real money moves) |
+| `MANTECA_SANDBOX_API_KEY`, `MANTECA_SANDBOX_WEBHOOK_SECRET` | for local payments on testnet | — | The same pair for the sandbox |
 | `TRUSTLESS_WORK_API_KEY_TESTNET` | for protected payments on testnet | — | Trustless Work's API key for testnet (`dev` keys). The routes exist only with `trustless-work` in `PLUGINS_ENABLED`; without the key they answer `503 misconfigured` on testnet. Requires `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` |
 | `TRUSTLESS_WORK_BASE_URL_TESTNET` | no | `https://dev.api.trustlesswork.com` | Trustless Work's V1 API for testnet |
 | `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` | with the API key | — | Cosmos Pay's platform account (S...): signs deploys and platform disputes, pays their XLM and receives the platform fee. Must trust USDC. A hot key: sweep its fees |

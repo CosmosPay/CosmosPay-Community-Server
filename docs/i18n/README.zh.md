@@ -96,6 +96,8 @@ src/
     eldorado/                     P2P 入金与出金：在 El Dorado 上用本地货币买卖稳定币（Arbitrum）
     koywe/                        二维码收款的 ARS 银行转账：卖家账户（托管 KYB）、存款说明、
                                   合作方的签名 webhook、兑换为代币、清扫任务
+    manteca/                      拉丁美洲本地支付：在区域支付合作方处进行账户持有人身份验证、
+                                  合作方的签名 webhook
     trustless-work/               protected payments on Trustless Work (Stellar): client, envelope checks,
                                   sync / expiry / deadline jobs, the keyless buyer routes, admin/
   health/                         liveness/readiness probes (@Public)
@@ -252,6 +254,10 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | POST | `/v1/defindex/vaults/{vault}/deposit` | `liquidity:write`、`swaps:write` 之一 |  |
 | POST | `/v1/defindex/vaults/{vault}/withdraw` | `liquidity:write`、`swaps:write` 之一 |  |
 | POST | `/v1/defindex/submit` | `liquidity:write`、`swaps:write` 之一 |  |
+| GET | `/v1/local-payments/verification` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/verification` | `onramp:write` | ✓ |
+| POST | `/v1/local-payments/verification/documents` | `onramp:write` | ✓ |
+| POST | `/v1/local-payments/webhooks` | 无：`@Public()`，由区域支付合作方签名；不在 OpenAPI 契约中 |  |
 | GET | `/v1/logs` | `payments:read` |  |
 | GET | `/v1/logs/webhooks` | `webhooks:read` |  |
 | GET | `/v1/offramp/p2p/market` | `offramp:read` | ✓ |
@@ -1587,6 +1593,27 @@ CREATED | AWAITING_FUNDING --merchant cancels--> CANCELLED
 - **Webhook。** `POST /v1/onramp/transfer/webhooks` 是 `@Public()`，不在 OpenAPI 契约中。只有当 `Koywe-Signature` 是原始请求体在 `KOYWE_WEBHOOK_SECRET` 或 `KOYWE_SANDBOX_WEBHOOK_SECRET` 下的小写十六进制 HMAC-SHA256（以恒定时间比较）时才接受投递；验证成功的密钥决定网络。其他一律为 `401 webhook_signature_invalid`。在应用任何内容之前先保存每个信封 id（重复投递不会改变任何东西），立即返回响应，对合作方的调用随后执行；只有保存失败时才返回 `5xx`，以便合作方重新投递。
 - **卡住的兑换。** 合作方的审批策略必须允许 API 用户在所有商户上创建商户、触发 KYB、创建虚拟账户、CRYPTO 账户和 ONRAMP 订单。被策略挂起的订单或账户会使转账保持 `converting` 并附原因，并记录为错误。清扫任务（每分钟一次，需 `OBSERVER_ENABLED`）重试没有订单的兑换（从一分钟开始，加倍，最多一小时），重新读取十分钟后仍未完成的订单，并每十分钟重新读取待处理的 KYB。失败的订单会让收款停留在 `processing`，比索留在商户余额中：交由运维。
 - **运维步骤。** 每个环境用 `npm run bank-transfer:webhook -- register --network testnet`（以及 `public`）注册一次 webhook；它使用该环境的 webhook 密钥签名，`list` 和 `ping --id <id>` 用于检查。网关需要一条恰好针对 `POST /v1/onramp/transfer/webhooks` 的免密钥路由，原样转发请求体；`/v1/payment-links/*` 已经免密钥。在沙盒中，`npm run bank-transfer:simulate -- --merchant <id> --amount 6000 --document 20123456786` 会端到端触发一笔存款。脚本不打印任何密钥。
+## 拉丁美洲本地支付
+
+> **原生插件。** 本节的一切都属于 `manteca` 插件
+> （`src/native-plugins/manteca/`），只有当 `PLUGINS_ENABLED` 列出 `manteca` 时才会提供。
+> 它的路由、错误和发布的契约都把该提供方称为“区域支付合作方”；只有它的变量和 slug 带有其名称。
+
+区域支付合作方在整个拉丁美洲流转本地货币：本地货币与稳定币之间的出入金通道、本地二维码支付（QR 3.0、PIX、Yape、Bre-B 等）以及虚拟账户。每一项都需要先验证账户持有人，因此本版本提供的正是这一步：在合作方处登记此人，由合作方执行 KYC（其终端用户模式），合作方的 webhook 会在每项任务推进时发出通知。出入金、二维码支付和账户将在后续版本中基于同一验证提供。
+
+| 方法 | 路径 | Scope | 用途 |
+| ---- | ---- | ----- | ---- |
+| GET | `/v1/local-payments/verification` | `onramp:read` | 验证进展：状态、任务、尚未完成的部分 |
+| POST | `/v1/local-payments/verification` | `onramp:write` | 发起验证：国家、税号、邮箱，以及可选的个人资料 |
+| POST | `/v1/local-payments/verification/documents` | `onramp:write` | 用于上传身份证件某一面的一次性链接 |
+| POST | `/v1/local-payments/webhooks` | 无（`@Public()`，已签名） | 合作方用户的状态与开户进度变化 |
+
+- **每个账户、每个网络一个人。** 生产密钥在合作方的生产环境中验证，沙箱密钥在其沙箱中验证。共享公钥会被以 `403 account_required` 拒绝：所有匿名钱包都是同一个使用方。已在另一个账户下验证过的税号或邮箱返回 `409 identity_in_use`；合作方无法验证的人返回 `400 identity_refused`，不说明原因。
+- **保留哪些数据。** 合作方的用户编号、状态、每项已发布的任务、国家和税号的最后三位（`local_payments_verification`）。税号、邮箱、个人资料和证件只发往合作方，不去任何别处：证件直接上传到合作方的一次性链接（90 秒），从不经过本服务，合作方的错误文本也从不记录或转发。
+- **中途中断的创建不会丢失。** 该行的 id 就是此人在合作方处的 `externalId`。合作方未响应某次创建时，该行会保留，下一次尝试会接管合作方可能已创建的那个人；被拒绝时则删除该行，以便调用方重试。
+- **Webhook。** `POST /v1/local-payments/webhooks` 是 `@Public()`，且不在 OpenAPI 契约中。只有当 `md-webhook-signature` 是在 `MANTECA_WEBHOOK_SECRET` 或 `MANTECA_SANDBOX_WEBHOOK_SECRET` 下、对请求体或其按键排序的序列化计算出的十六进制 HMAC-SHA256 时（合作方两种都有文档说明），投递才会被接受；能验证通过的密钥决定网络。其他一律为 `401 webhook_signature_invalid`，合作方不会重试。信封没有 id，因此每次投递在应用前按其请求体的 SHA-256 存储，重试只应用一次。较旧的报告绝不会覆盖较新的状态（合作方的 `updatedAt`），只携带部分用户信息的事件也绝不会抹掉其余部分。读取最多每 30 秒从合作方刷新一次，在无法连接合作方时返回最后已知的状态。
+- **运维步骤。** 设置 `MANTECA_SANDBOX_API_KEY` 和 `MANTECA_SANDBOX_WEBHOOK_SECRET`（以及生产环境的一对），把 `manteca` 加入 `PLUGINS_ENABLED`，并用该环境的密钥在合作方处登记 `<gateway>/v1/local-payments/webhooks`（其 `PATCH /crypto/v2/company`，`notificationInfo`）。网关需要一条专门针对 `POST /v1/local-payments/webhooks` 的免密钥路由，并原样透传请求体；它可以只允许合作方的四个 webhook 地址（`18.229.68.94`、`15.229.180.233`、`177.71.146.43`、`18.230.111.80`）。
+
 ## 插件 — 以 slug 命名的扩展
 
 其他团队以**插件**的形式把自己的技术集成到本服务：`plugins/` 下的一个目录，在
@@ -1783,6 +1810,7 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 | `defindex` | `/v1/defindex`——Stellar 上的 DeFindex vaults |
 | `eldorado` | `/v1/onramp/p2p` 和 `/v1/offramp/p2p`：El Dorado 的 P2P 市场所列每条链上的代币，用本地货币买入和卖出；二维码收款，经由无需 key 的 `/v1/payment-links/fiat/{id}` 支付；市场的订单 webhook |
 | `koywe` | `/v1/onramp/transfer/account` 和免密钥的 `/v1/payment-links/fiat/{id}/transfers`：通过 ARS 银行转账付入卖家在银行转账合作方处自有账户的付款请求，兑换为请求的代币；合作方的 webhook。需要 `eldorado` |
+| `manteca` | `/v1/local-payments/verification`：在区域支付合作方处进行账户持有人身份验证，这是拉丁美洲本地支付首先需要的；合作方的 webhook |
 | `trustless-work` | `/v1/protected-payments`、无需 key 的 `/v1/protected-payment-links` 以及 `/v1/admin/protected-payments`：Stellar 上基于 Trustless Work 的受保护付款 |
 
 - **未列出即不存在。** `PLUGINS_ENABLED` 未列出的原生插件永远不会被实例化：其路由返回
@@ -1804,6 +1832,12 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 - **受保护付款同样遵守 DeFindex 的规则**：Trustless Work 构建的每个 envelope 在被记录或签名之前都会经过检查，其 submit 只转发这些记录（见*受保护付款（Trustless Work）*）。其买家路由是原生插件中唯一不需要 API key 的路由组。
 
 ## 升级 — 破坏性变更与部署说明
+
+### 本地支付：一个新的原生插件和两张表
+
+- **迁移 `20261203120000_local_payments_verification`** 创建 `local_payments_verification` 和 `local_payments_webhook_event`。仅新增表。
+- **新路由**（插件 `manteca`）：`GET` 和 `POST /v1/local-payments/verification`、`POST /v1/local-payments/verification/documents` 以及 `POST /v1/local-payments/webhooks`。新错误码：`identity_refused`（400），`verification_exists`、`verification_required` 和 `identity_in_use`（409），`local_payments_unavailable`（503）。新预算：`local-payments:verification`（每分钟 5 次）和 `local-payments:documents`（10 次）。
+- **配置前保持关闭：** 把 `manteca` 加入 `PLUGINS_ENABLED`，设置每个环境的 `MANTECA_*` 变量，添加网关路由并登记 webhook（见 *拉丁美洲本地支付*）。
 
 ### 通过 P2P 市场在付款方页面上支付的收款（直接）
 
@@ -2646,6 +2680,11 @@ curl -H "X-Gateway-Secret: $APISIX_GATEWAY_SECRET" -H "X-Consumer-Username: ops"
 | `KOYWE_ACCOUNT_HOLDER` | 否 | — | 资金池账户显示的户名 |
 | `KOYWE_ALIAS`, `KOYWE_CVU` | 否 | — | 替换资金池账户的别名和 CVU（22 位） |
 | `KOYWE_MIN_ARS`, `KOYWE_MAX_ARS` | 否 | `1000`, `5000000` | 收款可通过银行转账要求的金额范围 |
+| `MANTECA_API_URL` | 否 | `https://api.manteca.dev` | 区域支付合作方的生产 API（`public` 网络） |
+| `MANTECA_API_KEY` | 主网本地支付需要 | — | 合作方的 API 密钥，作用于整个账户：只放在服务器上。与 `MANTECA_WEBHOOK_SECRET` 一起开启主网本地支付。必须与沙箱的不同 |
+| `MANTECA_WEBHOOK_SECRET` | 与 API 密钥一起 | — | 在合作方处为其 webhook 登记的密钥（32 个字符或以上）。必须与沙箱的不同 |
+| `MANTECA_SANDBOX_API_URL` | 否 | `https://sandbox.manteca.dev` | 合作方的沙箱（`testnet` 网络；不涉及真实资金） |
+| `MANTECA_SANDBOX_API_KEY`, `MANTECA_SANDBOX_WEBHOOK_SECRET` | 测试网本地支付需要 | — | 沙箱的同一对 |
 | `TRUSTLESS_WORK_API_KEY_TESTNET` | 测试网上的受保护付款需要 | — | Trustless Work 的测试网 API key（供 `dev` key 使用）。仅当 `PLUGINS_ENABLED` 包含 `trustless-work` 时路由才存在；没有该 key 时，它们在测试网上返回 `503 misconfigured`。需要同时设置 `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` |
 | `TRUSTLESS_WORK_BASE_URL_TESTNET` | 否 | `https://dev.api.trustlesswork.com` | 测试网的 Trustless Work V1 API |
 | `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` | 与 API key 一起 | — | Cosmos Pay 的平台账户（S...）：为部署和平台发起的争议签名，支付其 XLM，并接收平台手续费。必须信任 USDC。这是热密钥：请归集其上的手续费 |
