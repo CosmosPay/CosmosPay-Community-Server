@@ -35,6 +35,7 @@ model Consumer {
   liquidityOps     LiquidityPoolOperation[]
   zkPayments       ZkPayment[]
   usdt0Transfers   Usdt0Transfer[]
+  checkoutSessions CheckoutSession[]
 
   // DeFindex vault transactions built for this consumer (native plugin `defindex`).
   defindexTransactions DefindexTransaction[]
@@ -248,6 +249,12 @@ enum WebhookEventType {
   PROTECTED_PAYMENT_DEADLINE_PASSED
   PROTECTED_PAYMENT_EXPIRED
   PROTECTED_PAYMENT_CANCELLED
+
+  // Checkout sessions (appended by `20261203230000_checkout_sessions`). Both are
+  // terminal (`TERMINAL_WEBHOOK_EVENTS`); COMPLETED may follow EXPIRED when a
+  // late payment lands on the session's payment intent.
+  CHECKOUT_SESSION_COMPLETED
+  CHECKOUT_SESSION_EXPIRED
 }
 
 enum WebhookDeliveryStatus {
@@ -3280,4 +3287,48 @@ model LocalPaymentsAccountTransfer {
   @@unique([network, providerTransferId])
   @@index([accountId, createdAt])
   @@map("local_payments_account_transfer")
+}
+
+/// One purchase a merchant asks to be paid (`/v1/checkout/sessions`), offered
+/// to the buyer in every way the merchant can be paid. Its id (a uuid) is the
+/// capability the keyless page reads it by.
+model CheckoutSession {
+  id         String   @id @default(uuid())
+  consumerId String
+  consumer   Consumer @relation(fields: [consumerId], references: [id], onDelete: Cascade)
+  network    String
+
+  // `open`, `completed` or `expired`; an `open` row past `expiresAt` reads `expired`.
+  status String @default("open")
+
+  // The price, paid to the merchant's wallet: its amount, chain, address and
+  // asset as the session's payment intent normalized them.
+  amount      String
+  chain       String
+  destination String
+  asset       String?
+  assetIssuer String?
+
+  description String?
+  reference   String?
+  successUrl  String?
+  cancelUrl   String?
+
+  idempotencyKey String?
+  requestHash    String
+
+  paymentIntentId String?   @unique
+  completedMethod String?
+  completedAt     DateTime?
+  // When the terminal webhook (COMPLETED or EXPIRED) of the current status was handed to the emitter.
+  notifiedAt      DateTime?
+  expiresAt       DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([consumerId, network, idempotencyKey])
+  @@index([consumerId, network, createdAt])
+  @@index([status, expiresAt])
+  @@map("checkout_session")
 }

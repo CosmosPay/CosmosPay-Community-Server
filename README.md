@@ -83,6 +83,8 @@ src/
   payment-intents/                payment intents on Stellar, Solana and Monad: controller, service, DTOs,
                                   per-chain link builders and verifiers, the observer — emits events
                                   + GET /v1/payment-links/{id}: the payer's view, read with no API key
+  checkout-sessions/              checkout sessions: one purchase offered in every way the merchant can be paid,
+                                  one webhook; GET /v1/payment-links/checkout-sessions/{id}: the buyer's view, no key
   chains/                         chain list, per-chain address rules, units, message signatures, JSON-RPC
   solana/                         Solana RPC client (cluster-checked), Solana Pay links
   evm/                            EVM RPC client for Monad (chain-id-checked), EIP-681 links
@@ -168,6 +170,7 @@ regenerated from the controllers and DTOs on every CI run
 | ----------------- | ------------------------ | -------------------------------------------------------- |
 | Payment intents   | `/v1/payment-intents`    | `pay` intents on Stellar (SEP-7), Solana (Solana Pay) and Monad (EIP-681), SEP-7 `tx`, validation, on-chain observer |
 | Payment links     | `/v1/payment-links`      | One payment intent as its payer sees it, for hosted checkout pages, and a P2P charge in local money (`/fiat/{id}`) — no API key (`@Public`) |
+| Checkout sessions | `/v1/checkout/sessions` | One purchase offered in every way you can be paid, one webhook; the buyer's page reads `/v1/payment-links/checkout-sessions/{id}` (`@Public`) |
 | Swaps             | `/v1/swaps`              | Path-payment quote, build unsigned XDR, submit signed · Solana via Jupiter, Monad via Kuru Flow |
 | Cross-chain swaps | `/v1/cross-chain-swaps` | Across 35 networks through NEAR Intents (Stellar, Solana, Monad, EVM chains, Bitcoin and the UTXO coins, ...): quote, deposit address, status |
 | USDT0             | `/v1/usdt0`              | USDT0 from Stellar to 21 EVM networks through LayerZero (native USDT on Ethereum), mainnet only: quote, build, submit, status |
@@ -242,6 +245,10 @@ Paths use the OpenAPI `{param}` form.
 | GET | `/v1/assets` | — | ✓ |
 | GET | `/v1/balances` | `payments:read` |  |
 | POST | `/v1/blindpay/webhooks` | none — `@Public()`, Svix signature |  |
+| GET | `/v1/checkout/sessions` | `payments:read` |  |
+| POST | `/v1/checkout/sessions` | `payments:write` |  |
+| GET | `/v1/checkout/sessions/{id}` | `payments:read` |  |
+| POST | `/v1/checkout/sessions/{id}/expire` | `payments:write` |  |
 | GET | `/v1/cross-chain-swaps` | `swaps:read` |  |
 | POST | `/v1/cross-chain-swaps` | `swaps:write` | ✓ |
 | GET | `/v1/cross-chain-swaps/assets` | `swaps:read` | ✓ |
@@ -364,6 +371,7 @@ Paths use the OpenAPI `{param}` form.
 | POST | `/v1/payment-links/{id}/deposits` | none: `@Public()`, budgeted per client address |  |
 | GET | `/v1/payment-links/{id}/deposits/{depositId}` | none: `@Public()`, budgeted per client address |  |
 | POST | `/v1/payment-links/{id}/payer` | none: `@Public()`, budgeted per client address |  |
+| GET | `/v1/payment-links/checkout-sessions/{id}` | none: `@Public()`, budgeted per client address |  |
 | GET | `/v1/payment-links/fiat/{id}` | none: `@Public()`, budgeted per client address |  |
 | POST | `/v1/payment-links/fiat/{id}/sessions` | none: `@Public()`, budgeted per client address |  |
 | POST | `/v1/payment-links/fiat/{id}/direct/login` | none: `@Public()`, budgeted per client address |  |
@@ -659,7 +667,7 @@ Event types: `PAYMENT_INTENT_CREATED`, `PAYMENT_INTENT_UPDATED`,
 `SWAP_FAILED`, `LIQUIDITY_CREATED`, `LIQUIDITY_SUBMITTED`, `LIQUIDITY_SUCCEEDED`,
 `LIQUIDITY_FAILED`, `CROSS_CHAIN_SWAP_CREATED`, `CROSS_CHAIN_SWAP_UPDATED`, `CROSS_CHAIN_SWAP_SUCCEEDED`, `CROSS_CHAIN_SWAP_REFUNDED`, `CROSS_CHAIN_SWAP_FAILED`, `CROSS_CHAIN_SWAP_EXPIRED`, plus the BlindPay-sourced `RECEIVER_UPDATED`, `PAYIN_CREATED`,
 `PAYIN_UPDATED`, `PAYIN_COMPLETED`, `PAYOUT_CREATED`, `PAYOUT_UPDATED` and
-`PAYOUT_COMPLETED`, `ZK_PAYMENT_SUCCEEDED`, and the protected payments' `PROTECTED_PAYMENT_CREATED`, `PROTECTED_PAYMENT_FUNDED`, `PROTECTED_PAYMENT_SHIPPED`, `PROTECTED_PAYMENT_APPROVED`, `PROTECTED_PAYMENT_RELEASED`, `PROTECTED_PAYMENT_DISPUTED`, `PROTECTED_PAYMENT_RESOLVED`, `PROTECTED_PAYMENT_DEADLINE_PASSED`, `PROTECTED_PAYMENT_EXPIRED`, `PROTECTED_PAYMENT_CANCELLED`. The authoritative list is the `WebhookEventType` enum in
+`PAYOUT_COMPLETED`, `ZK_PAYMENT_SUCCEEDED`, and the protected payments' `PROTECTED_PAYMENT_CREATED`, `PROTECTED_PAYMENT_FUNDED`, `PROTECTED_PAYMENT_SHIPPED`, `PROTECTED_PAYMENT_APPROVED`, `PROTECTED_PAYMENT_RELEASED`, `PROTECTED_PAYMENT_DISPUTED`, `PROTECTED_PAYMENT_RESOLVED`, `PROTECTED_PAYMENT_DEADLINE_PASSED`, `PROTECTED_PAYMENT_EXPIRED`, `PROTECTED_PAYMENT_CANCELLED`, and the checkout sessions' `CHECKOUT_SESSION_COMPLETED` and `CHECKOUT_SESSION_EXPIRED`. The authoritative list is the `WebhookEventType` enum in
 `prisma/schema.prisma`.
 
 **BlindPay-sourced bodies.** `RECEIVER_UPDATED` / `PAYIN_*` / `PAYOUT_*` carry
@@ -1083,6 +1091,16 @@ The cross-chain route has no test network, so a `dev` key's link on a network pa
 - **Where it settles.** Test USDC on Sepolia, Base Sepolia, Arbitrum Sepolia, OP Sepolia, Polygon Amoy, Avalanche Fuji, Plasma Testnet, X Layer Testnet, the XRP Ledger Testnet, NEAR Testnet, Sui Testnet and Aptos Testnet, and on Monad Testnet as a network to pay from (a Monad link is paid natively). cUSD on BNB Smart Chain Testnet, Gnosis Chiado, Berachain Bepolia and Robinhood Chain Testnet, once `SANDBOX_CUSD_ADDRESSES` names its deployment. Each test USDC answered its symbol and 6 decimals on-chain. Every node is checked before it is trusted, so no sandbox client can reach a mainnet: the EVM chain id (also checked against chainlist), the XRP Ledger's `network_id` 1, NEAR's `chain_id` `testnet`, Sui's testnet chain identifier, Aptos' `chain_id` 2. Scroll's test network was shut down, so a Scroll link is not settled. Abstract (EraVM), HyperCore, Starknet (its test USDC exists, but paying from the treasury needs a deployed Starknet account and Stark-curve signing) and the other networks are not settled yet; the networks route gives the reason.
 - **Operating it.** The treasury pays every payout and refund, so it needs each network's gas coin and test stablecoin; an unfunded treasury only makes deposits wait (a transfer it cannot pay yet is not signed). On the EVM networks it is the address of `SANDBOX_TREASURY_PRIVATE_KEY`; on the XRP Ledger, NEAR, Sui and Aptos it is a key of its own per network, derived from that one (HKDF-SHA256 labelled with the network), so no other variable is needed. `npm run sandbox:keys -- --out <file>` creates the seed, the treasury and a cUSD deployer key in a file outside the repo, `npm run sandbox:status -- --secrets-file <file>` prints each network's treasury address and balances, and `npm run sandbox:deploy-cusd -- --network bsc --secrets-file <file>` deploys cUSD and prints the `SANDBOX_CUSD_ADDRESSES` entry. Unset, the sandbox is off and every network paid through deposit addresses answers `available: false` to a `dev` key.
 - **Per network.** The XRP Ledger and NEAR need a one-time setup once the treasury holds their gas coin: `npm run sandbox:prepare -- --secrets-file <file>` adds the test USDC trustline on the XRP Ledger (until then a payer's payment to the treasury fails in their own wallet, and they keep their funds) and registers the treasury with the test USDC on NEAR. On the XRP Ledger a payout waits until the merchant's account has a test USDC trustline (only that account can add one) and accepts payments without deposit authorization. On NEAR an account must be registered with the token before it can hold it: the treasury registers each deposit account while it waits for the payer, and every payout and refund registers its recipient in the same transaction. On Sui the treasury spends coin objects only: test SUI or USDC credited to its address balance is not spent, and `sandbox:status` shows it apart. Sui is read through its GraphQL service, since its public nodes no longer answer JSON-RPC. Payers' deposits stay at their deposit addresses, and on the XRP Ledger in the treasury (no sweep yet).
+
+### Checkout sessions: one purchase, every way to pay it
+
+`POST /v1/checkout/sessions` is a hosted checkout: the merchant says what it is paid (`amount` of an asset on `chain`, to its own `destination`), where the buyer goes after (`successUrl`, `cancelUrl`) and its own `reference`, then sends the buyer to `url`. Whichever way the buyer pays, the session ends `completed` (`CHECKOUT_SESSION_COMPLETED`) or `expired` (`CHECKOUT_SESSION_EXPIRED`), one durable webhook each.
+
+- **Methods.** This release offers `crypto`: the session's payment intent, paid from any wallet on its network or from another network through a deposit address. Fiat methods come in later releases and appear in `methods` with no change on the merchant's side.
+- **One intent per session.** The intent is created with the merchant's key under a memo drawn from the session's id, the intent's idempotency key, so a retry never makes a second one. The session never outlives it: `expiresAt` is the intent's deadline unless `expiresInMinutes` asks for less.
+- **Completion.** On the intent's `PAYMENT_INTENT_SUCCEEDED`, on any read, and on a sweep that runs on the observer's schedule (`OBSERVER_ENABLED`) and also expires sessions past `expiresAt`. A payment that lands after that completes an `expired` session: the money reached the merchant. `POST /v1/checkout/sessions/{id}/expire` cancels the intent first, so a cancelled order cannot be paid.
+- **The page.** `GET /v1/payment-links/checkout-sessions/{id}` is the buyer's view, read with no key under the keyless `/v1/payment-links/` route: the session's uuid is the capability, and it carries no `reference`, wallet or account.
+- The same `Idempotency-Key` with the same terms answers the same session; other terms are `409 idempotency_conflict`. The shared public key is refused.
 
 ### Wallet sign-in on Solana and Monad
 
@@ -2696,6 +2714,12 @@ the service under `src/native-plugins/<slug>/`, switched on by the same
   are the one native plugin route group that takes no API key.
 
 ## Upgrading — breaking changes and deploy notes
+
+### Checkout sessions: a new module, one table and two webhook events
+
+- **Migration `20261203230000_checkout_sessions`** creates `checkout_session` and appends `CHECKOUT_SESSION_COMPLETED` and `CHECKOUT_SESSION_EXPIRED` to `WebhookEventType`.
+- **New routes:** `POST /v1/checkout/sessions`, `GET /v1/checkout/sessions`, `GET /v1/checkout/sessions/{id}` and `POST /v1/checkout/sessions/{id}/expire` (`payments:*`), and the keyless `GET /v1/payment-links/checkout-sessions/{id}` (budget `payment-links-checkout:read`, 60 a minute), served by the keyless `/v1/payment-links/*` route that already exists.
+- **Nothing to configure**: the sweep runs on the observer's schedule (`OBSERVER_ENABLED`, `OBSERVER_INTERVAL_MS`).
 
 ### Local payments: local accounts, and two tables
 

@@ -54,6 +54,8 @@ src/
   payment-intents/                payment intents on Stellar, Solana and Monad: controller, service, DTOs,
                                   per-chain link builders and verifiers, the observer — emits events
                                   + GET /v1/payment-links/{id}: the payer's view, read with no API key
+  checkout-sessions/              checkout sessions：一笔购买，以商户能收款的所有方式提供，
+                                  一个 webhook；GET /v1/payment-links/checkout-sessions/{id}：买家视图，无需密钥
   chains/                         chain list, per-chain address rules, units, message signatures, JSON-RPC
   solana/                         Solana RPC client (cluster-checked), Solana Pay links
   evm/                            EVM RPC client for Monad (chain-id-checked), EIP-681 links
@@ -136,6 +138,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | ----------------- | ------------------------ | -------------------------------------------------------- |
 | 支付意图          | `/v1/payment-intents`    | Stellar（SEP-7）、Solana（Solana Pay）和 Monad（EIP-681）上的 `pay` 意图、SEP-7 `tx`、校验、链上观察器 |
 | 支付链接          | `/v1/payment-links`      | 付款方所见的单个支付意图，供托管收银页使用，以及一笔以本地货币计的 P2P 收款（`/fiat/{id}`）——无需 API key（`@Public`） |
+| Checkout sessions | `/v1/checkout/sessions` | 一笔购买，以你能收款的所有方式提供，一个 webhook；买家页面读取 `/v1/payment-links/checkout-sessions/{id}`（`@Public`） |
 | Swap | `/v1/swaps` | 路径支付报价、构建未签名 XDR、提交已签名交易 · Solana 经由 Jupiter，Monad 经由 Kuru Flow |
 | 跨链 swap | `/v1/cross-chain-swaps` | 通过 NEAR Intents 在 35 个网络之间（Stellar、Solana、Monad、EVM 链、Bitcoin 与 UTXO 币等）：报价、充值地址、状态 |
 | USDT0 | `/v1/usdt0` | 通过 LayerZero 把 USDT0 从 Stellar 发送到 21 个 EVM 网络（在 Ethereum 上到账为原生 USDT），仅限主网：报价、构建、提交、状态 |
@@ -205,6 +208,10 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | GET | `/v1/assets` | — | ✓ |
 | GET | `/v1/balances` | `payments:read` |  |
 | POST | `/v1/blindpay/webhooks` | 无 — `@Public()`，Svix 签名 |  |
+| GET | `/v1/checkout/sessions` | `payments:read` |  |
+| POST | `/v1/checkout/sessions` | `payments:write` |  |
+| GET | `/v1/checkout/sessions/{id}` | `payments:read` |  |
+| POST | `/v1/checkout/sessions/{id}/expire` | `payments:write` |  |
 | GET | `/v1/cross-chain-swaps` | `swaps:read` |  |
 | POST | `/v1/cross-chain-swaps` | `swaps:write` | ✓ |
 | GET | `/v1/cross-chain-swaps/assets` | `swaps:read` | ✓ |
@@ -327,6 +334,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | POST | `/v1/payment-links/{id}/deposits` | 无：`@Public()`，按客户端地址计预算 |  |
 | GET | `/v1/payment-links/{id}/deposits/{depositId}` | 无：`@Public()`，按客户端地址计预算 |  |
 | POST | `/v1/payment-links/{id}/payer` | 无：`@Public()`，按客户端地址计预算 |  |
+| GET | `/v1/payment-links/checkout-sessions/{id}` | 无：`@Public()`，按客户端地址计预算 |  |
 | GET | `/v1/payment-links/fiat/{id}` | 无：`@Public()`，按客户端地址计预算 |  |
 | POST | `/v1/payment-links/fiat/{id}/sessions` | 无：`@Public()`，按客户端地址计预算 |  |
 | POST | `/v1/payment-links/fiat/{id}/direct/login` | 无：`@Public()`，按客户端地址计预算 |  |
@@ -533,7 +541,7 @@ platform 的 `COSMOS_API_URL`，用逗号分隔，然后在那里运行 `npm run
 
 每个集成方（APISIX 消费者）可以注册一个或多个 webhook 端点。当支付意图发生变化时，平台会触发一个领域事件；**分发器（dispatcher）**会将其扇出到该消费者所有已启用、且订阅了该事件类型的端点（订阅为空 = 全部），记录每次尝试以便追溯，并按线性退避进行重试（`WEBHOOK_*` 环境变量）。
 
-事件类型：`PAYMENT_INTENT_CREATED`、`PAYMENT_INTENT_UPDATED`、`PAYMENT_INTENT_SUCCEEDED`、`PAYMENT_INTENT_FAILED`、`PAYMENT_INTENT_CANCELLED`、`PAYMENT_INTENT_DELETED`、`SWAP_CREATED`、`SWAP_SUBMITTED`、`SWAP_SUCCEEDED`、`SWAP_FAILED`、`LIQUIDITY_CREATED`、`LIQUIDITY_SUBMITTED`、`LIQUIDITY_SUCCEEDED`、`LIQUIDITY_FAILED`、`CROSS_CHAIN_SWAP_CREATED`、`CROSS_CHAIN_SWAP_UPDATED`、`CROSS_CHAIN_SWAP_SUCCEEDED`、`CROSS_CHAIN_SWAP_REFUNDED`、`CROSS_CHAIN_SWAP_FAILED`、`CROSS_CHAIN_SWAP_EXPIRED`，以及来自 BlindPay 的 `RECEIVER_UPDATED`、`PAYIN_CREATED`、`PAYIN_UPDATED`、`PAYIN_COMPLETED`、`PAYOUT_CREATED`、`PAYOUT_UPDATED` 和 `PAYOUT_COMPLETED`，以及 `ZK_PAYMENT_SUCCEEDED`，还有受保护付款的 `PROTECTED_PAYMENT_CREATED`、`PROTECTED_PAYMENT_FUNDED`、`PROTECTED_PAYMENT_SHIPPED`、`PROTECTED_PAYMENT_APPROVED`、`PROTECTED_PAYMENT_RELEASED`、`PROTECTED_PAYMENT_DISPUTED`、`PROTECTED_PAYMENT_RESOLVED`、`PROTECTED_PAYMENT_DEADLINE_PASSED`、`PROTECTED_PAYMENT_EXPIRED` 和 `PROTECTED_PAYMENT_CANCELLED`。权威列表是 `prisma/schema.prisma` 中的 `WebhookEventType` 枚举。
+事件类型：`PAYMENT_INTENT_CREATED`、`PAYMENT_INTENT_UPDATED`、`PAYMENT_INTENT_SUCCEEDED`、`PAYMENT_INTENT_FAILED`、`PAYMENT_INTENT_CANCELLED`、`PAYMENT_INTENT_DELETED`、`SWAP_CREATED`、`SWAP_SUBMITTED`、`SWAP_SUCCEEDED`、`SWAP_FAILED`、`LIQUIDITY_CREATED`、`LIQUIDITY_SUBMITTED`、`LIQUIDITY_SUCCEEDED`、`LIQUIDITY_FAILED`、`CROSS_CHAIN_SWAP_CREATED`、`CROSS_CHAIN_SWAP_UPDATED`、`CROSS_CHAIN_SWAP_SUCCEEDED`、`CROSS_CHAIN_SWAP_REFUNDED`、`CROSS_CHAIN_SWAP_FAILED`、`CROSS_CHAIN_SWAP_EXPIRED`，以及来自 BlindPay 的 `RECEIVER_UPDATED`、`PAYIN_CREATED`、`PAYIN_UPDATED`、`PAYIN_COMPLETED`、`PAYOUT_CREATED`、`PAYOUT_UPDATED` 和 `PAYOUT_COMPLETED`，以及 `ZK_PAYMENT_SUCCEEDED`，还有受保护付款的 `PROTECTED_PAYMENT_CREATED`、`PROTECTED_PAYMENT_FUNDED`、`PROTECTED_PAYMENT_SHIPPED`、`PROTECTED_PAYMENT_APPROVED`、`PROTECTED_PAYMENT_RELEASED`、`PROTECTED_PAYMENT_DISPUTED`、`PROTECTED_PAYMENT_RESOLVED`、`PROTECTED_PAYMENT_DEADLINE_PASSED`、`PROTECTED_PAYMENT_EXPIRED` 和 `PROTECTED_PAYMENT_CANCELLED`，以及 checkout sessions 的 `CHECKOUT_SESSION_COMPLETED` 和 `CHECKOUT_SESSION_EXPIRED`。权威列表是 `prisma/schema.prisma` 中的 `WebhookEventType` 枚举。
 
 **来自 BlindPay 的事件体。** `RECEIVER_UPDATED` / `PAYIN_*` / `PAYOUT_*` 只携带标识和状态——id、状态、金额、支付通道——绝不包含个人数据。服务商对象不会被转发，因为 receiver 的 payload 是一份完整的 KYC 档案，而订阅事件只需要 `webhooks:write`。请使用持有 `kyc:read` / `onramp:read` / `offramp:read` 的 key 通过 API 获取详细信息。字段白名单见 `src/native-plugins/blindpay/blindpay-event-redaction.ts`。
 
@@ -801,6 +809,16 @@ Arc 也是一个支付网络，采用原生结算（见上文 Arc 一节）：`P
 - **结算网络。** 测试 USDC：Sepolia、Base Sepolia、Arbitrum Sepolia、OP Sepolia、Polygon Amoy、Avalanche Fuji、Plasma Testnet、X Layer Testnet、XRP Ledger Testnet、NEAR Testnet、Sui Testnet 和 Aptos Testnet，Monad Testnet 则作为付款来源网络（Monad 链接以原生方式付款）。cUSD：BNB Smart Chain Testnet、Gnosis Chiado、Berachain Bepolia 和 Robinhood Chain Testnet，需 `SANDBOX_CUSD_ADDRESSES` 写明其部署地址。每个测试 USDC 都在链上返回了其符号和 6 位小数。每个节点在被信任前都会核验，因此沙盒客户端无法连到任何主网：EVM 的 chain id（同时对照 chainlist 核实）、XRP Ledger 的 `network_id` 1、NEAR 的 `chain_id` `testnet`、Sui 的测试网链标识符、Aptos 的 `chain_id` 2。Scroll 的测试网已关闭，因此 Scroll 链接不结算。Abstract（EraVM）、HyperCore、Starknet（其测试 USDC 存在，但从金库付款需要一个已部署的 Starknet 账户和 Stark 曲线签名）以及其他网络暂不结算；网络路由会给出原因。
 - **运维。** 金库支付每一笔付款和退款，因此需要每个网络的 gas 币和测试稳定币；金库没有资金时，充值只会等待（金库暂时付不起的转账不会被签名）。在 EVM 网络上，金库是 `SANDBOX_TREASURY_PRIVATE_KEY` 对应的地址；在 XRP Ledger、NEAR、Sui 和 Aptos 上，金库是每个网络各自的密钥，由该密钥派生（以网络为标签的 HKDF-SHA256），因此不需要其他变量。`npm run sandbox:keys -- --out <file>` 在仓库之外的文件中生成种子、金库密钥和 cUSD 部署密钥，`npm run sandbox:status -- --secrets-file <file>` 打印每个网络上金库的地址和余额，`npm run sandbox:deploy-cusd -- --network bsc --secrets-file <file>` 部署 cUSD 并打印 `SANDBOX_CUSD_ADDRESSES` 的条目。未配置时沙盒关闭，所有通过充值地址付款的网络都对 `dev` 密钥返回 `available: false`。
 - **各网络说明。** XRP Ledger 和 NEAR 在金库持有其 gas 币后需要一次性设置：`npm run sandbox:prepare -- --secrets-file <file>` 在 XRP Ledger 上添加测试 USDC 的 trustline（在此之前，付款方向金库的付款会在其自己的钱包中失败，资金仍在其手中），并在 NEAR 上将金库注册到测试 USDC。在 XRP Ledger 上，付款会一直等待，直到商户账户拥有测试 USDC 的 trustline（只有该账户自己能添加）并接受无需充值授权（deposit authorization）的付款。在 NEAR 上，账户必须先在代币上注册才能持有它：金库在等待付款方时为每个充值账户注册，每笔付款和退款都在同一笔交易中为其收款方注册。在 Sui 上，金库只花费 coin 对象：记入其地址余额（address balance）的测试 SUI 或 USDC 不会被花费，`sandbox:status` 会单独显示。Sui 通过其 GraphQL 服务读取，因为其公共节点已不再响应 JSON-RPC。付款方的充值留在各自的充值地址上，在 XRP Ledger 上则留在金库中（暂不归集）。
+
+### Checkout sessions：一笔购买，所有支付方式
+
+`POST /v1/checkout/sessions` 是托管收银台：商户说明收款内容（`chain` 上某资产的 `amount`，付到其自己的 `destination`）、买家之后去哪里（`successUrl`、`cancelUrl`）以及自己的 `reference`，然后把买家引导到 `url`。无论买家如何付款，会话都以 `completed`（`CHECKOUT_SESSION_COMPLETED`）或 `expired`（`CHECKOUT_SESSION_EXPIRED`）结束，各有一个持久的 webhook。
+
+- **支付方式。** 本版本提供 `crypto`：会话的 payment intent，可从其网络上的任意钱包支付，也可通过充值地址从其他网络支付。法币方式在后续版本中加入，会出现在 `methods` 中，商户侧无需改动。
+- **每个会话一个 intent。** intent 使用商户的密钥创建，memo 由会话 id 派生，即 intent 的幂等键，因此重试绝不会创建第二个。会话的有效期绝不超过它：`expiresAt` 是 intent 的截止时间，除非 `expiresInMinutes` 要求更短。
+- **完成。** 在 intent 的 `PAYMENT_INTENT_SUCCEEDED` 时、任何一次读取时，以及按观察器节奏（`OBSERVER_ENABLED`）运行的扫描时完成；该扫描也会让超过 `expiresAt` 的会话过期。之后到账的付款会完成一个 `expired` 会话：钱已到达商户。`POST /v1/checkout/sessions/{id}/expire` 会先取消 intent，因此已取消的订单无法被支付。
+- **页面。** `GET /v1/payment-links/checkout-sessions/{id}` 是买家视图，在无需密钥的 `/v1/payment-links/` 路由下无需密钥读取：会话的 uuid 就是访问凭证，不包含 `reference`、钱包或账户。
+- 相同的 `Idempotency-Key` 加相同条款返回同一会话；条款不同则返回 `409 idempotency_conflict`。共享公钥会被拒绝。
 
 ### Solana 与 Monad 上的钱包登录
 
@@ -1859,6 +1877,12 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 - **受保护付款同样遵守 DeFindex 的规则**：Trustless Work 构建的每个 envelope 在被记录或签名之前都会经过检查，其 submit 只转发这些记录（见*受保护付款（Trustless Work）*）。其买家路由是原生插件中唯一不需要 API key 的路由组。
 
 ## 升级 — 破坏性变更与部署说明
+
+### Checkout sessions：一个新模块、一张表和两个 webhook 事件
+
+- **迁移 `20261203230000_checkout_sessions`** 创建 `checkout_session`，并向 `WebhookEventType` 追加 `CHECKOUT_SESSION_COMPLETED` 和 `CHECKOUT_SESSION_EXPIRED`。
+- **新路由：** `POST /v1/checkout/sessions`、`GET /v1/checkout/sessions`、`GET /v1/checkout/sessions/{id}` 和 `POST /v1/checkout/sessions/{id}/expire`（`payments:*`），以及无需密钥的 `GET /v1/payment-links/checkout-sessions/{id}`（预算 `payment-links-checkout:read`，每分钟 60 次），由已存在的无需密钥 `/v1/payment-links/*` 路由提供服务。
+- **无需配置**：扫描按观察器节奏运行（`OBSERVER_ENABLED`、`OBSERVER_INTERVAL_MS`）。
 
 ### 本地支付：本地账户，以及两张表
 

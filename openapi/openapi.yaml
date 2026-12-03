@@ -20863,6 +20863,365 @@ paths:
           windowMs: 600000
       x-cosmos-scopes:
         - payments:write
+  /v1/checkout/sessions:
+    post:
+      description: >-
+        Creates a purchase to be paid to your wallet (`destination` on `chain`,
+        in `amount` of the asset) and the payment intent behind its `crypto`
+        method: send the buyer to `url`. It ends `completed` when paid, with
+        `CHECKOUT_SESSION_COMPLETED`, or `expired` at `expiresAt` (never later
+        than its payment intent), with `CHECKOUT_SESSION_EXPIRED`; a payment
+        that still lands after that completes it. The same `Idempotency-Key`
+        with the same terms answers the same session, with other terms `409
+        idempotency_conflict`.
+
+
+        Requires the `payments:write` scope.
+      operationId: CheckoutSessionsController_create_v1
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Optional, at most 128 characters. A retry with the same key and the
+            same terms returns the same session; other terms are 409
+            idempotency_conflict.
+          required: false
+          schema:
+            type: string
+            example: order_1234
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCheckoutSessionDto"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CheckoutSessionEntity"
+        "400":
+          description: "`validation_failed`: the body failed validation (an address for
+            another network, an http URL, a description on more than one line).
+            `invalid_amount`: more decimals than the asset has, or not above
+            zero. `network_unsupported` and `asset_unsupported`: as `POST
+            /v1/payment-intents/pay` answers them for the same network and
+            asset."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                validation_failed:
+                  summary: "validation_failed: The body, query or headers failed validation"
+                  value:
+                    statusCode: 400
+                    code: validation_failed
+                    error: Bad Request
+                    message:
+                      - amount must be a positive decimal string
+                      - destination must be a valid Stellar public key
+                    path: /v1/swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                invalid_amount:
+                  summary: "invalid_amount: Not a Stellar amount, or not greater than zero"
+                  value:
+                    statusCode: 400
+                    code: invalid_amount
+                    error: Bad Request
+                    message: Deposit amounts must be greater than zero
+                    path: /v1/liquidity-pools/deposit
+                    timestamp: 2026-09-01T12:00:00.000Z
+                network_unsupported:
+                  summary: "network_unsupported: Cross-chain swaps settle on mainnet only; a dev
+                    key cannot open one"
+                  value:
+                    statusCode: 400
+                    code: network_unsupported
+                    error: Bad Request
+                    message: "Cross-chain swaps run on mainnet only: the cross-chain route has no
+                      test network. Use a prod API key."
+                    path: /v1/cross-chain-swaps
+                    timestamp: 2026-09-01T12:00:00.000Z
+                asset_unsupported:
+                  summary: "asset_unsupported: The cross-chain route cannot swap this asset on the
+                    named chain"
+                  value:
+                    statusCode: 400
+                    code: asset_unsupported
+                    error: Bad Request
+                    message: The cross-chain route does not support asset "yXLM" on stellar. GET
+                      /v1/cross-chain-swaps/assets lists the ones it does.
+                    path: /v1/cross-chain-swaps/quote
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: "`idempotency_conflict`: This Idempotency-Key was already used for
+            a different request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                idempotency_conflict:
+                  summary: "idempotency_conflict: This Idempotency-Key was already used for a
+                    different request"
+                  value:
+                    statusCode: 409
+                    code: idempotency_conflict
+                    error: Conflict
+                    message: This Idempotency-Key was already used for a checkout session with other
+                      terms.
+                    path: /v1/checkout/sessions
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          description: "`provider_unavailable`: a chain node or the cross-chain route is
+            down; retry with the same `Idempotency-Key`. `misconfigured`: as
+            `POST /v1/payment-intents/pay`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                provider_unavailable:
+                  summary: "provider_unavailable: The upstream provider could not be reached, or
+                    timed out"
+                  value:
+                    statusCode: 503
+                    code: provider_unavailable
+                    error: Service Unavailable
+                    message: Could not reach the payment provider.
+                    path: /v1/onramp/quotes
+                    timestamp: 2026-09-01T12:00:00.000Z
+                misconfigured:
+                  summary: "misconfigured: A server-side configuration error: retrying will not
+                    help"
+                  value:
+                    statusCode: 503
+                    code: misconfigured
+                    error: Service Unavailable
+                    message: Fiat is not configured on this deployment (prod).
+                    path: /v1/onramp/quotes
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "504":
+          $ref: "#/components/responses/UpstreamTimeout"
+      summary: Create a checkout session
+      tags:
+        - checkout-sessions
+      x-cosmos-scopes:
+        - payments:write
+      x-cosmos-upstream:
+        - Solana
+        - Monad
+        - Arc
+        - Cross-chain route
+    get:
+      description: >-
+        Your checkout sessions on the key’s network, newest first, as stored
+        (read one to see a payment that just landed). Paginated with `take` and
+        `skip`.
+
+
+        Requires the `payments:read` scope.
+      operationId: CheckoutSessionsController_findAll_v1
+      parameters:
+        - name: take
+          required: false
+          in: query
+          description: "Page size: how many items to return (1 to 100)."
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: skip
+          required: false
+          in: query
+          description: How many items to skip before this page (offset).
+          schema:
+            minimum: 0
+            default: 0
+            type: number
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CheckoutSessionListEntity"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+      summary: List your checkout sessions
+      tags:
+        - checkout-sessions
+      x-cosmos-scopes:
+        - payments:read
+  /v1/checkout/sessions/{id}:
+    get:
+      description: >-
+        One of your checkout sessions on the key’s network, completed first if
+        its payment intent settled (and `CHECKOUT_SESSION_COMPLETED` sent).
+        Another account’s or network’s is a 404.
+
+
+        Requires the `payments:read` scope.
+      operationId: CheckoutSessionsController_findOne_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          description: Cosmos Pay id of the checkout session (a uuid).
+          schema:
+            example: 0b6f3c2e-8a41-4d7e-9c55-2f1e7a9d4b10
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CheckoutSessionEntity"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+      summary: Read one checkout session
+      tags:
+        - checkout-sessions
+      x-cosmos-scopes:
+        - payments:read
+  /v1/checkout/sessions/{id}/expire:
+    post:
+      description: >-
+        Ends an open session before its time (the order was cancelled): cancels
+        its payment intent so it can no longer be paid, marks it `expired` and
+        sends `CHECKOUT_SESSION_EXPIRED`. A session already paid answers
+        `completed`, and one already expired, as it stands.
+
+
+        Requires the `payments:write` scope.
+      operationId: CheckoutSessionsController_expire_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          description: Cosmos Pay id of the checkout session (a uuid).
+          schema:
+            example: 0b6f3c2e-8a41-4d7e-9c55-2f1e7a9d4b10
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CheckoutSessionEntity"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+      summary: Expire a checkout session
+      tags:
+        - checkout-sessions
+      x-cosmos-scopes:
+        - payments:write
+  /v1/payment-links/checkout-sessions/{id}:
+    get:
+      description: "For the hosted checkout page: what the buyer pays, the ways to pay
+        it (`methods`, each with its page) and where to send them after
+        (`successUrl`, `cancelUrl`), with the live status to poll. Called
+        without an API key: the session’s id is the capability. Nothing about
+        the merchant’s account, wallet or `reference` is returned. Answered with
+        `Cache-Control: no-store` and budgeted per client address."
+      operationId: CheckoutPagesController_findOne_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          description: The checkout session id (a uuid).
+          schema:
+            example: 0b6f3c2e-8a41-4d7e-9c55-2f1e7a9d4b10
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicCheckoutSessionEntity"
+          headers:
+            ratelimit-limit:
+              description: Requests allowed in the current window.
+              schema:
+                type: integer
+                example: 30
+            ratelimit-remaining:
+              description: Requests left in the current window.
+              schema:
+                type: integer
+                example: 0
+            ratelimit-reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+                example: 42
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "404":
+          description: No checkout session has this id.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBodyEntity"
+              examples:
+                not_found:
+                  summary: "not_found: No checkout session has this id"
+                  value:
+                    statusCode: 404
+                    code: not_found
+                    error: Not Found
+                    message: Checkout session not found
+                    path: /v1/payment-links/checkout-sessions/0b6f3c2e-8a41-4d7e-9c55-2f1e7a9d4b10
+                    timestamp: 2026-09-01T12:00:00.000Z
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+      summary: Read a checkout session as its buyer sees it (no API key)
+      tags:
+        - checkout-pages
+      x-cosmos-public: true
+      x-cosmos-rate-limit:
+        - name: payment-links-checkout:read
+          limit: 60
+          windowMs: 60000
+      security: []
 info:
   title: Cosmos Pay Payments API
   description: >-
@@ -20910,6 +21269,12 @@ info:
 tags:
   - name: payment-intents
     description: Request a Stellar payment, then watch it settle.
+  - name: checkout-sessions
+    description: A purchase paid to your wallet, offered to the buyer in every way
+      you can be paid, reported with one webhook.
+  - name: checkout-pages
+    description: A checkout session as its buyer sees it, read without an API key
+      (for the hosted checkout page).
   - name: payment-links
     description: A payment link as its payer sees it, read without an API key (for
       hosted checkout pages).
@@ -27975,6 +28340,8 @@ components:
               - PROTECTED_PAYMENT_DEADLINE_PASSED
               - PROTECTED_PAYMENT_EXPIRED
               - PROTECTED_PAYMENT_CANCELLED
+              - CHECKOUT_SESSION_COMPLETED
+              - CHECKOUT_SESSION_EXPIRED
       description: "A webhook endpoint to register: an https URL that receives signed
         event notifications."
       required:
@@ -28053,6 +28420,8 @@ components:
               - PROTECTED_PAYMENT_DEADLINE_PASSED
               - PROTECTED_PAYMENT_EXPIRED
               - PROTECTED_PAYMENT_CANCELLED
+              - CHECKOUT_SESSION_COMPLETED
+              - CHECKOUT_SESSION_EXPIRED
         createdAt:
           format: date-time
           type: string
@@ -28153,6 +28522,8 @@ components:
               - PROTECTED_PAYMENT_DEADLINE_PASSED
               - PROTECTED_PAYMENT_EXPIRED
               - PROTECTED_PAYMENT_CANCELLED
+              - CHECKOUT_SESSION_COMPLETED
+              - CHECKOUT_SESSION_EXPIRED
         createdAt:
           format: date-time
           type: string
@@ -28260,6 +28631,8 @@ components:
               - PROTECTED_PAYMENT_DEADLINE_PASSED
               - PROTECTED_PAYMENT_EXPIRED
               - PROTECTED_PAYMENT_CANCELLED
+              - CHECKOUT_SESSION_COMPLETED
+              - CHECKOUT_SESSION_EXPIRED
       description: Changes to a webhook endpoint; only the fields sent change.
     WebhookDeletedEntity:
       type: object
@@ -28354,6 +28727,8 @@ components:
             - PROTECTED_PAYMENT_DEADLINE_PASSED
             - PROTECTED_PAYMENT_EXPIRED
             - PROTECTED_PAYMENT_CANCELLED
+            - CHECKOUT_SESSION_COMPLETED
+            - CHECKOUT_SESSION_EXPIRED
           example: PAYMENT_INTENT_SUCCEEDED
           description: Type of the event delivered.
         eventId:
@@ -38848,6 +39223,365 @@ components:
       description: The sealed wallet, handed out once to the right code.
       required:
         - ciphertext
+    CreateCheckoutSessionDto:
+      type: object
+      properties:
+        chain:
+          type: string
+          enum:
+            - stellar
+            - solana
+            - monad
+            - arc
+            - eth
+            - base
+            - arb
+            - op
+            - bsc
+            - pol
+            - avax
+            - gnosis
+            - bera
+            - scroll
+            - xlayer
+            - abs
+            - plasma
+            - hood
+            - hypercore
+            - btc
+            - ltc
+            - doge
+            - bch
+            - dash
+            - zec
+            - xrp
+            - tron
+            - ton
+            - near
+            - sui
+            - aptos
+            - movement
+            - starknet
+            - cardano
+            - aleo
+            - fogo
+          default: stellar
+          description: Network your wallet receives the payment on. Omit for Stellar. The
+            tier (mainnet or test network) is the one your API key is for.
+        destination:
+          type: string
+          description: Your wallet on that network, in its own format.
+          example: GCALNQQBXAPZ2WIRSDDBMSTAKCUH5SG6U76YBFLQLIXJTF7FE5AX7AOO
+        amount:
+          type: string
+          description: "What you receive, in the asset’s own units: at most 7 decimals on
+            Stellar, elsewhere the asset’s own decimals."
+          example: "25.50"
+        assetCode:
+          type: string
+          description: Asset code you receive (`USDC`). Omit for the network’s coin. As in
+            `POST /v1/payment-intents/pay`.
+          example: USDC
+        assetIssuer:
+          type: string
+          description: "Stellar: the issuer. Solana: the mint. EVM networks: the token
+            contract. Omit for the network’s coin."
+          example: GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN
+        description:
+          type: string
+          description: A line the buyer reads on the page and in their wallet where the
+            network carries one (Stellar, Solana).
+          example: Orden 1234
+          maxLength: 100
+        reference:
+          type: string
+          description: Your own id for the purchase (an order id), echoed in the session
+            and its webhooks. Never shown to the buyer.
+          example: order_1234
+          maxLength: 128
+        successUrl:
+          type: string
+          description: Where the page sends the buyer once paid (https).
+          example: https://shop.example.com/orders/1234/paid
+        cancelUrl:
+          type: string
+          description: Where the page sends a buyer who gives up (https).
+          example: https://shop.example.com/cart
+        expiresInMinutes:
+          type: number
+          description: How long the session can be paid, in minutes. Never past its
+            payment intent’s own lifetime, which is also the default.
+          minimum: 5
+          maximum: 1440
+          example: 30
+      description: "A purchase to be paid to your wallet: the amount, the network, the
+        address and the asset it reaches you in, and where the buyer goes
+        after."
+      required:
+        - destination
+        - amount
+    CheckoutMethodEntity:
+      type: object
+      properties:
+        method:
+          type: string
+          example: crypto
+          enum:
+            - crypto
+          description: "`crypto`: any wallet on the session’s network, or any token on
+            another network through a deposit address."
+        url:
+          type: string
+          example: https://payments.cosmospay.lat/cmh4x2k9a0001l70g8v5q3z2w
+        paymentIntentId:
+          type: object
+          example: cmh4x2k9a0001l70g8v5q3z2w
+          nullable: true
+          description: "`crypto`: the session’s payment intent."
+      description: One way the session can be paid, and the page the buyer pays it on.
+      required:
+        - method
+        - url
+    CheckoutSessionEntity:
+      type: object
+      properties:
+        id:
+          type: string
+          example: 0b6f3c2e-8a41-4d7e-9c55-2f1e7a9d4b10
+        status:
+          type: string
+          example: open
+          enum:
+            - open
+            - completed
+            - expired
+          description: "`open` until paid or past `expiresAt`, then `completed` or
+            `expired`. A payment that still lands on an `expired` session
+            completes it."
+        amount:
+          type: string
+          example: "25.5"
+        asset:
+          type: object
+          example: USDC
+          nullable: true
+        assetIssuer:
+          type: object
+          example: GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN
+          nullable: true
+        chain:
+          type: string
+          example: stellar
+          enum:
+            - stellar
+            - solana
+            - monad
+            - arc
+            - eth
+            - base
+            - arb
+            - op
+            - bsc
+            - pol
+            - avax
+            - gnosis
+            - bera
+            - scroll
+            - xlayer
+            - abs
+            - plasma
+            - hood
+            - hypercore
+            - btc
+            - ltc
+            - doge
+            - bch
+            - dash
+            - zec
+            - xrp
+            - tron
+            - ton
+            - near
+            - sui
+            - aptos
+            - movement
+            - starknet
+            - cardano
+            - aleo
+            - fogo
+        destination:
+          type: string
+          example: GCALNQQBXAPZ2WIRSDDBMSTAKCUH5SG6U76YBFLQLIXJTF7FE5AX7AOO
+        description:
+          type: object
+          example: Orden 1234
+          nullable: true
+        reference:
+          type: object
+          example: order_1234
+          nullable: true
+        url:
+          type: object
+          example: https://payments.cosmospay.lat/cmh4x2k9a0001l70g8v5q3z2w
+          nullable: true
+          description: "Where to send the buyer: the page of the session’s first method."
+        methods:
+          type: array
+          items:
+            $ref: "#/components/schemas/CheckoutMethodEntity"
+        successUrl:
+          type: object
+          example: https://shop.example.com/orders/1234/paid
+          nullable: true
+        cancelUrl:
+          type: object
+          example: https://shop.example.com/cart
+          nullable: true
+        completedMethod:
+          type: string
+          example: crypto
+          nullable: true
+          enum:
+            - crypto
+        completedAt:
+          type: object
+          example: 2026-12-03T15:20:00.000Z
+          nullable: true
+        expiresAt:
+          type: string
+          example: 2026-12-03T16:00:00.000Z
+        createdAt:
+          type: string
+          example: 2026-12-03T15:00:00.000Z
+        updatedAt:
+          type: string
+          example: 2026-12-03T15:20:00.000Z
+      description: A purchase to be paid to your wallet, offered to the buyer in every
+        way you can be paid.
+      required:
+        - id
+        - status
+        - amount
+        - chain
+        - destination
+        - methods
+        - expiresAt
+        - createdAt
+        - updatedAt
+    CheckoutSessionListEntity:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/CheckoutSessionEntity"
+        total:
+          type: number
+          example: 1
+        take:
+          type: number
+          example: 20
+        skip:
+          type: number
+          example: 0
+      description: A page of your checkout sessions.
+      required:
+        - data
+        - total
+        - take
+        - skip
+    PublicCheckoutSessionEntity:
+      type: object
+      properties:
+        id:
+          type: string
+          example: 0b6f3c2e-8a41-4d7e-9c55-2f1e7a9d4b10
+        status:
+          type: string
+          example: open
+          enum:
+            - open
+            - completed
+            - expired
+        amount:
+          type: string
+          example: "25.5"
+        asset:
+          type: object
+          example: USDC
+          nullable: true
+        assetIssuer:
+          type: object
+          example: GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN
+          nullable: true
+        chain:
+          type: string
+          example: stellar
+          enum:
+            - stellar
+            - solana
+            - monad
+            - arc
+            - eth
+            - base
+            - arb
+            - op
+            - bsc
+            - pol
+            - avax
+            - gnosis
+            - bera
+            - scroll
+            - xlayer
+            - abs
+            - plasma
+            - hood
+            - hypercore
+            - btc
+            - ltc
+            - doge
+            - bch
+            - dash
+            - zec
+            - xrp
+            - tron
+            - ton
+            - near
+            - sui
+            - aptos
+            - movement
+            - starknet
+            - cardano
+            - aleo
+            - fogo
+        description:
+          type: object
+          example: Orden 1234
+          nullable: true
+        methods:
+          type: array
+          items:
+            $ref: "#/components/schemas/CheckoutMethodEntity"
+        successUrl:
+          type: object
+          example: https://shop.example.com/orders/1234/paid
+          nullable: true
+        cancelUrl:
+          type: object
+          example: https://shop.example.com/cart
+          nullable: true
+        expiresAt:
+          type: string
+          example: 2026-12-03T16:00:00.000Z
+      description: "A checkout session as its buyer’s page reads it: what to pay, how,
+        and where to go after. No merchant account, wallet or reference."
+      required:
+        - id
+        - status
+        - amount
+        - chain
+        - methods
+        - expiresAt
     ApiErrorBodyEntity:
       type: object
       properties:

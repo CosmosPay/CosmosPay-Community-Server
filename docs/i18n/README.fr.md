@@ -80,6 +80,8 @@ src/
   payment-intents/                payment intents on Stellar, Solana and Monad: controller, service, DTOs,
                                   per-chain link builders and verifiers, the observer — emits events
                                   + GET /v1/payment-links/{id}: the payer's view, read with no API key
+  checkout-sessions/              checkout sessions : un achat proposé de toutes les façons dont le commerçant peut être payé,
+                                  un webhook ; GET /v1/payment-links/checkout-sessions/{id} : la vue de l'acheteur, sans clé
   chains/                         chain list, per-chain address rules, units, message signatures, JSON-RPC
   solana/                         Solana RPC client (cluster-checked), Solana Pay links
   evm/                            EVM RPC client for Monad (chain-id-checked), EIP-681 links
@@ -165,6 +167,7 @@ régénéré à partir des contrôleurs et des DTO à chaque exécution de la CI
 | ---------------------- | ------------------------ | -------------------------------------------------------- |
 | Intentions de paiement | `/v1/payment-intents`    | Intentions `pay` sur Stellar (SEP-7), Solana (Solana Pay) et Monad (EIP-681), `tx` SEP-7, validation, observateur on-chain |
 | Liens de paiement      | `/v1/payment-links`      | Une intention de paiement telle que la voit le payeur, pour les pages de paiement hébergées, et un encaissement P2P en monnaie locale (`/fiat/{id}`) — sans clé API (`@Public`) |
+| Checkout sessions | `/v1/checkout/sessions` | Un achat proposé de toutes les façons dont vous pouvez être payé, un webhook ; la page de l'acheteur lit `/v1/payment-links/checkout-sessions/{id}` (`@Public`) |
 | Swaps                  | `/v1/swaps`              | Cotation path-payment, construction du XDR non signé, soumission du XDR signé · Solana via Jupiter, Monad via Kuru Flow |
 | Swaps inter-chaînes | `/v1/cross-chain-swaps` | Entre 35 réseaux via NEAR Intents (Stellar, Solana, Monad, chaînes EVM, Bitcoin et les monnaies UTXO, ...) : cotation, adresse de dépôt, statut |
 | USDT0                  | `/v1/usdt0`              | USDT0 depuis Stellar vers 21 réseaux EVM via LayerZero (USDT natif sur Ethereum), mainnet uniquement : cotation, construction, soumission, statut |
@@ -239,6 +242,10 @@ Les chemins utilisent la forme OpenAPI `{param}`.
 | GET | `/v1/assets` | — | ✓ |
 | GET | `/v1/balances` | `payments:read` |  |
 | POST | `/v1/blindpay/webhooks` | aucun — `@Public()`, signature Svix |  |
+| GET | `/v1/checkout/sessions` | `payments:read` |  |
+| POST | `/v1/checkout/sessions` | `payments:write` |  |
+| GET | `/v1/checkout/sessions/{id}` | `payments:read` |  |
+| POST | `/v1/checkout/sessions/{id}/expire` | `payments:write` |  |
 | GET | `/v1/cross-chain-swaps` | `swaps:read` |  |
 | POST | `/v1/cross-chain-swaps` | `swaps:write` | ✓ |
 | GET | `/v1/cross-chain-swaps/assets` | `swaps:read` | ✓ |
@@ -361,6 +368,7 @@ Les chemins utilisent la forme OpenAPI `{param}`.
 | POST | `/v1/payment-links/{id}/deposits` | aucun : `@Public()`, budget par adresse client |  |
 | GET | `/v1/payment-links/{id}/deposits/{depositId}` | aucun : `@Public()`, budget par adresse client |  |
 | POST | `/v1/payment-links/{id}/payer` | aucun : `@Public()`, budget par adresse client |  |
+| GET | `/v1/payment-links/checkout-sessions/{id}` | aucun : `@Public()`, budget par adresse client |  |
 | GET | `/v1/payment-links/fiat/{id}` | aucun : `@Public()`, budget par adresse client |  |
 | POST | `/v1/payment-links/fiat/{id}/sessions` | aucun : `@Public()`, budget par adresse client |  |
 | POST | `/v1/payment-links/fiat/{id}/direct/login` | aucun : `@Public()`, budget par adresse client |  |
@@ -663,7 +671,7 @@ Types d'événements : `PAYMENT_INTENT_CREATED`, `PAYMENT_INTENT_UPDATED`,
 `SWAP_FAILED`, `LIQUIDITY_CREATED`, `LIQUIDITY_SUBMITTED`, `LIQUIDITY_SUCCEEDED`,
 `LIQUIDITY_FAILED`, `CROSS_CHAIN_SWAP_CREATED`, `CROSS_CHAIN_SWAP_UPDATED`, `CROSS_CHAIN_SWAP_SUCCEEDED`, `CROSS_CHAIN_SWAP_REFUNDED`, `CROSS_CHAIN_SWAP_FAILED`, `CROSS_CHAIN_SWAP_EXPIRED`, plus ceux issus de BlindPay : `RECEIVER_UPDATED`, `PAYIN_CREATED`,
 `PAYIN_UPDATED`, `PAYIN_COMPLETED`, `PAYOUT_CREATED`, `PAYOUT_UPDATED` et
-`PAYOUT_COMPLETED`, ainsi que `ZK_PAYMENT_SUCCEEDED` et ceux des paiements protégés : `PROTECTED_PAYMENT_CREATED`, `PROTECTED_PAYMENT_FUNDED`, `PROTECTED_PAYMENT_SHIPPED`, `PROTECTED_PAYMENT_APPROVED`, `PROTECTED_PAYMENT_RELEASED`, `PROTECTED_PAYMENT_DISPUTED`, `PROTECTED_PAYMENT_RESOLVED`, `PROTECTED_PAYMENT_DEADLINE_PASSED`, `PROTECTED_PAYMENT_EXPIRED`, `PROTECTED_PAYMENT_CANCELLED`. La liste de référence est l'enum `WebhookEventType` dans
+`PAYOUT_COMPLETED`, ainsi que `ZK_PAYMENT_SUCCEEDED` et ceux des paiements protégés : `PROTECTED_PAYMENT_CREATED`, `PROTECTED_PAYMENT_FUNDED`, `PROTECTED_PAYMENT_SHIPPED`, `PROTECTED_PAYMENT_APPROVED`, `PROTECTED_PAYMENT_RELEASED`, `PROTECTED_PAYMENT_DISPUTED`, `PROTECTED_PAYMENT_RESOLVED`, `PROTECTED_PAYMENT_DEADLINE_PASSED`, `PROTECTED_PAYMENT_EXPIRED`, `PROTECTED_PAYMENT_CANCELLED`, et ceux des checkout sessions, `CHECKOUT_SESSION_COMPLETED` et `CHECKOUT_SESSION_EXPIRED`. La liste de référence est l'enum `WebhookEventType` dans
 `prisma/schema.prisma`.
 
 **Corps issus de BlindPay.** `RECEIVER_UPDATED` / `PAYIN_*` / `PAYOUT_*` ne transportent
@@ -1104,6 +1112,16 @@ La route inter-réseaux n'a pas de réseau de test : le lien d'une clé `dev` su
 - **Où il règle.** USDC de test sur Sepolia, Base Sepolia, Arbitrum Sepolia, OP Sepolia, Polygon Amoy, Avalanche Fuji, Plasma Testnet, X Layer Testnet, XRP Ledger Testnet, NEAR Testnet, Sui Testnet et Aptos Testnet, et sur Monad Testnet comme réseau depuis lequel payer (un lien Monad est payé nativement). cUSD sur BNB Smart Chain Testnet, Gnosis Chiado, Berachain Bepolia et Robinhood Chain Testnet, dès que `SANDBOX_CUSD_ADDRESSES` nomme son déploiement. Chaque USDC de test a répondu on-chain son symbole et ses 6 décimales. Chaque nœud est vérifié avant qu'on s'y fie, si bien qu'aucun client du sandbox ne peut atteindre un mainnet : le chain id EVM (vérifié aussi auprès de chainlist), le `network_id` 1 du XRP Ledger, le `chain_id` `testnet` de NEAR, l'identifiant de chaîne du testnet de Sui, le `chain_id` 2 d'Aptos. Le réseau de test de Scroll a été arrêté, donc un lien Scroll n'est pas réglé. Abstract (EraVM), HyperCore, Starknet (son USDC de test existe, mais payer depuis la trésorerie exige un compte Starknet déployé et des signatures sur la courbe Stark) et les autres réseaux ne sont pas encore réglés ; la route des réseaux en donne la raison.
 - **Exploitation.** La trésorerie effectue chaque paiement et remboursement : il lui faut le gas et le stablecoin de test de chaque réseau ; une trésorerie sans fonds fait seulement attendre les dépôts (un transfert qu'elle ne peut pas encore payer n'est pas signé). Sur les réseaux EVM, c'est l'adresse de `SANDBOX_TREASURY_PRIVATE_KEY` ; sur le XRP Ledger, NEAR, Sui et Aptos, c'est une clé propre à chaque réseau, dérivée de celle-ci (HKDF-SHA256 étiqueté avec le réseau), donc aucune autre variable n'est nécessaire. `npm run sandbox:keys -- --out <file>` crée la graine, la trésorerie et une clé de déploiement de cUSD dans un fichier hors du dépôt, `npm run sandbox:status -- --secrets-file <file>` affiche l'adresse et les soldes de la trésorerie sur chaque réseau, et `npm run sandbox:deploy-cusd -- --network bsc --secrets-file <file>` déploie cUSD et affiche l'entrée de `SANDBOX_CUSD_ADDRESSES`. Non configuré, le sandbox est éteint et chaque réseau payé par adresses de dépôt répond `available: false` à une clé `dev`.
 - **Par réseau.** Le XRP Ledger et NEAR demandent une préparation unique dès que la trésorerie détient leur jeton de gas : `npm run sandbox:prepare -- --secrets-file <file>` ajoute la trustline de l'USDC de test sur le XRP Ledger (d'ici là, le paiement d'un payeur vers la trésorerie échoue dans son propre wallet, et il garde ses fonds) et enregistre la trésorerie auprès de l'USDC de test sur NEAR. Sur le XRP Ledger, un paiement attend que le compte du marchand ait une trustline de l'USDC de test (seul ce compte peut l'ajouter) et accepte les paiements sans autorisation de dépôt. Sur NEAR, un compte doit être enregistré auprès du jeton avant de pouvoir le détenir : la trésorerie enregistre chaque compte de dépôt pendant qu'elle attend le payeur, et chaque paiement et remboursement enregistre son destinataire dans la même transaction. Sur Sui, la trésorerie ne dépense que des objets coin : le SUI ou l'USDC de test crédité au solde de son adresse n'est pas dépensé, et `sandbox:status` l'affiche à part. Sui est lu via son service GraphQL, car ses nœuds publics ne répondent plus en JSON-RPC. Les dépôts des payeurs restent sur leurs adresses de dépôt, et sur le XRP Ledger dans la trésorerie (pas encore de balayage).
+
+### Checkout sessions : un achat, toutes les façons de le payer
+
+`POST /v1/checkout/sessions` est un checkout hébergé : le commerçant dit ce qu'il reçoit (`amount` d'un actif sur `chain`, vers son propre `destination`), où va l'acheteur ensuite (`successUrl`, `cancelUrl`) et sa propre `reference`, puis envoie l'acheteur vers `url`. Quelle que soit la façon dont l'acheteur paie, la session se termine `completed` (`CHECKOUT_SESSION_COMPLETED`) ou `expired` (`CHECKOUT_SESSION_EXPIRED`), avec un webhook durable chacun.
+
+- **Méthodes.** Cette version propose `crypto` : le payment intent de la session, payé depuis n'importe quel wallet sur son réseau ou depuis un autre réseau via une adresse de dépôt. Les méthodes fiat arrivent dans des versions ultérieures et apparaissent dans `methods` sans changement côté commerçant.
+- **Un intent par session.** L'intent est créé avec la clé du commerçant sous un mémo tiré de l'id de la session, la clé d'idempotence de l'intent, donc une nouvelle tentative n'en crée jamais un second. La session ne lui survit jamais : `expiresAt` est l'échéance de l'intent, sauf si `expiresInMinutes` demande moins.
+- **Clôture.** Sur le `PAYMENT_INTENT_SUCCEEDED` de l'intent, à chaque lecture, et par un balayage au rythme de l'observateur (`OBSERVER_ENABLED`) qui fait aussi expirer les sessions passées `expiresAt`. Un paiement qui arrive après complète une session `expired` : l'argent est arrivé au commerçant. `POST /v1/checkout/sessions/{id}/expire` annule d'abord l'intent, pour qu'une commande annulée ne puisse pas être payée.
+- **La page.** `GET /v1/payment-links/checkout-sessions/{id}` est la vue de l'acheteur, lue sans clé sous la route sans clé `/v1/payment-links/` : l'uuid de la session est la capacité, et elle ne porte ni `reference`, ni wallet, ni compte.
+- La même `Idempotency-Key` avec les mêmes conditions renvoie la même session ; avec d'autres conditions, `409 idempotency_conflict`. La clé publique partagée est refusée.
 
 ### Connexion du portefeuille sur Solana et Monad
 
@@ -2789,6 +2807,12 @@ plugins isolés.
   qui ne prend aucune clé API.
 
 ## Mise à niveau — changements incompatibles et notes de déploiement
+
+### Checkout sessions : un nouveau module, une table et deux événements de webhook
+
+- **La migration `20261203230000_checkout_sessions`** crée `checkout_session` et ajoute `CHECKOUT_SESSION_COMPLETED` et `CHECKOUT_SESSION_EXPIRED` à `WebhookEventType`.
+- **Nouvelles routes :** `POST /v1/checkout/sessions`, `GET /v1/checkout/sessions`, `GET /v1/checkout/sessions/{id}` et `POST /v1/checkout/sessions/{id}/expire` (`payments:*`), et la route sans clé `GET /v1/payment-links/checkout-sessions/{id}` (budget `payment-links-checkout:read`, 60 par minute), servie par la route sans clé `/v1/payment-links/*` qui existe déjà.
+- **Rien à configurer** : le balayage tourne au rythme de l'observateur (`OBSERVER_ENABLED`, `OBSERVER_INTERVAL_MS`).
 
 ### Paiements locaux : comptes locaux, et deux tables
 
