@@ -2,6 +2,11 @@
 
 All notable changes to the Cosmos Pay Community Server are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org) by [git-cliff](https://git-cliff.org).
+## [1.18.0] - 2026-12-03
+
+### Features
+- Checkout sessions, one purchase paid every way the merchant can be paid (#179) (8370520)
+
 ## [1.17.0] - 2026-12-03
 
 ### Features
