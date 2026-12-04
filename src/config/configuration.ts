@@ -757,6 +757,16 @@ export interface AppConfig {
       intervalMs: number;
     };
   };
+  /**
+   * The Cosmos Explorer's sign-in, as `GET /v1/explorer/account` checks its
+   * access tokens: the issuer EXACTLY as its discovery document states it, and
+   * the explorer's client id, the only audience accepted. Either one empty
+   * turns the route off (`503 explorer_link_disabled`).
+   */
+  explorer: {
+    oidcIssuer: string;
+    oidcClientId: string;
+  };
 }
 
 function parseSwaggerEnabled(): boolean {
@@ -1501,5 +1511,10 @@ export default (): AppConfig => ({
         10,
       ),
     },
+  },
+  // Checked at boot by `identity-env.ts`: both or neither, an https issuer.
+  explorer: {
+    oidcIssuer: process.env.EXPLORER_OIDC_ISSUER?.trim() ?? '',
+    oidcClientId: process.env.EXPLORER_OIDC_CLIENT_ID?.trim() ?? '',
   },
 });

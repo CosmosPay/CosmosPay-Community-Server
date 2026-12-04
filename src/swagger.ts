@@ -144,6 +144,19 @@ export function buildSwaggerConfig(openapi: AppConfig['openapi']) {
           'accepts it.',
       },
       SEP_TOKEN_SCHEME,
+    )
+    // The Cosmos Explorer's access token, the same way: its route is `@Public()`
+    // to the gateway and checks this token itself.
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description:
+          "An access token from the Cosmos Explorer's own sign-in (RS256, " +
+          "issued for the explorer's client id), sent by the explorer's server.",
+      },
+      EXPLORER_TOKEN_SCHEME,
     );
 
   // Optionally point the spec at the public gateway host (root URL — paths
@@ -243,6 +256,8 @@ const TAG_DESCRIPTIONS: Record<string, string> = {
     'The wallet’s sign-in (a provider or an emailed code) and the sealed seed backup stored for an account.',
   recovery:
     'SEP-1 discovery, SEP-10 web authentication and SEP-30 account recovery, served only by a recovery deployment.',
+  explorer:
+    'What the Cosmos Explorer reads about the person signed in to it: their Cosmos Wallet wallets and latest activity, behind the explorer’s own access token.',
   plugins:
     'Extensions served under a slug: list them, install one for this key, and run its actions.',
   'Yield vaults':
@@ -409,6 +424,12 @@ const RESPONSE_STATUS: Record<SharedErrorResponse, number> = {
  */
 export const SEP_TOKEN_SCHEME = 'sep-token';
 
+/** The scheme `GET /v1/explorer/account` declares: the explorer's own access token. */
+export const EXPLORER_TOKEN_SCHEME = 'explorer-token';
+
+/** The schemes a `@Public()` route may still declare: tokens it checks itself. */
+const ROUTE_TOKEN_SCHEMES = [SEP_TOKEN_SCHEME, EXPLORER_TOKEN_SCHEME];
+
 /** An operation plus the vendor extensions this codebase's decorators publish. */
 interface CosmosOperation extends OperationObject {
   [PUBLIC_EXTENSION_KEY]?: boolean;
@@ -522,12 +543,13 @@ export function attachErrorResponses(document: OpenAPIObject): OpenAPIObject {
 
     // A public route is served without GATEWAY credentials at all. Saying so is
     // what makes an imported collection work: the tool otherwise sends the
-    // document-level auth and the reader wonders which header was wrong. The one
-    // requirement a public route may still carry is SEP-30's own token, which it
-    // declared itself and which is not the gateway's to waive.
+    // document-level auth and the reader wonders which header was wrong. The
+    // requirements a public route may still carry are the tokens it checks
+    // itself (SEP-30's, the explorer's), which it declared and which are not the
+    // gateway's to waive.
     if (operation[PUBLIC_EXTENSION_KEY]) {
-      operation.security = (operation.security ?? []).filter(
-        (requirement) => SEP_TOKEN_SCHEME in requirement,
+      operation.security = (operation.security ?? []).filter((requirement) =>
+        ROUTE_TOKEN_SCHEMES.some((scheme) => scheme in requirement),
       );
     }
 

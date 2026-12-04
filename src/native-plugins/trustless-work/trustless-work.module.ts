@@ -2,10 +2,12 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AdminModule } from '@/admin/admin.module';
 import type { AppConfig } from '@/config/configuration';
+import { ExplorerActivityModule } from '@/explorer/explorer-activity.module';
 import { ProtectedPaymentsAdminService } from '@/native-plugins/trustless-work/admin/protected-payments-admin.service';
 import { TrustlessWorkAdminController } from '@/native-plugins/trustless-work/admin/trustless-work-admin.controller';
 import { ProtectedPaymentActionsService } from '@/native-plugins/trustless-work/protected-payment-actions.service';
 import { ProtectedPaymentDeadlineService } from '@/native-plugins/trustless-work/protected-payment-deadline.service';
+import { ProtectedPaymentExplorerActivity } from '@/native-plugins/trustless-work/protected-payment-explorer-activity';
 import { ProtectedPaymentExpiryService } from '@/native-plugins/trustless-work/protected-payment-expiry.service';
 import { ProtectedPaymentLifecycle } from '@/native-plugins/trustless-work/protected-payment-lifecycle.service';
 import { ProtectedPaymentLinksController } from '@/native-plugins/trustless-work/protected-payment-links.controller';
@@ -24,10 +26,11 @@ import { TrustlessWorkKeys } from '@/native-plugins/trustless-work/trustless-wor
  * `PLUGINS_ENABLED` lists `trustless-work`, and it refuses to boot then with
  * keys that do not parse or that share an account. Owns the `protected_payment`
  * and `protected_payment_transaction` tables; imports the core AdminModule for
- * its guard, read-audit interceptor and audit trail.
+ * its guard, read-audit interceptor and audit trail, and registers the payments
+ * a consumer created as its share of the Cosmos Explorer's activity feed.
  */
 @Module({
-  imports: [AdminModule],
+  imports: [AdminModule, ExplorerActivityModule],
   controllers: [
     ProtectedPaymentsController,
     ProtectedPaymentLinksController,
@@ -45,6 +48,7 @@ import { TrustlessWorkKeys } from '@/native-plugins/trustless-work/trustless-wor
     ProtectedPaymentSyncService,
     ProtectedPaymentExpiryService,
     ProtectedPaymentDeadlineService,
+    ProtectedPaymentExplorerActivity,
   ],
 })
 export class TrustlessWorkModule {

@@ -52,6 +52,12 @@ process.env.WALLET_AUTH_RETURN_URLS = 'cosmoswallet://auth/done';
 process.env.WALLET_AUTH_OIDC_ISSUER = '';
 process.env.WALLET_AUTH_OIDC_CLIENT_ID = '';
 process.env.WALLET_AUTH_OIDC_CLIENT_SECRET = '';
+// The Cosmos Explorer's own sign-in client, a fixture one: the explorer suite
+// answers its discovery and key set itself, and a developer's .env may point at
+// a real provider. Both, because identity-env refuses one without the other.
+process.env.EXPLORER_OIDC_ISSUER =
+  'https://auth.example.test/application/o/explorer/';
+process.env.EXPLORER_OIDC_CLIENT_ID = 'explorer-e2e';
 // The key that seals a sign-in session token. Without it every route that seals or
 // opens one answers 503 `misconfigured`, so a suite asserting how a bad token is
 // refused would only ever see the missing configuration.
