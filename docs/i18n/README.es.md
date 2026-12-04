@@ -108,6 +108,8 @@ src/
   public-key/                     GET /v1/public-key: the shared public key, keyless
   easy-recovery/                  moving a wallet between two devices: a five-minute mailbox for the wallet sealed
                                   to the new device's key, released once to the code on the old device's screen
+  explorer/                       GET /v1/explorer/account: the Cosmos Wallet wallets and latest activity of the
+                                  person signed in to the Cosmos Explorer, behind the explorer's own access token
   mailer/                         this service's own sender (Resend): sign-in and recovery codes
   gateway-keys/                   mints wallet accounts' keys in APISIX (admin client, consumer forwarder)
   analytics/                      summary, balances, API logs, webhook logs
@@ -181,6 +183,7 @@ se regenera a partir de los controllers y DTOs en cada ejecución de CI
 | Alias                 | `/v1/aliases`            | Identificadores de pago reclamables: reclamar, resolver, recuperar |
 | Inicio de sesión del wallet | `/v1/wallet` | Google / GitHub / código por email, y el respaldo cifrado de la semilla |
 | Recuperación fácil | `/v1/wallet/easy-recovery` | Mover un wallet entre dos dispositivos con un buzón de cinco minutos que este servicio no puede abrir |
+| Explorer | `/v1/explorer` | Los wallets de Cosmos Wallet y la actividad reciente de quien inició sesión en Cosmos Explorer, con el access token propio del explorer (`@Public`) |
 | Activos               | `/v1/assets`             | Registro curado de activos por red                        |
 | Key pública           | `/v1/public-key`         | La API key pública compartida, servida sin key (`@Public`) |
 | Pagos protegidos      | `/v1/protected-payments` | Pagos retenidos en un contrato de Trustless Work hasta la entrega (USDC en Stellar, 1,95 %): crear, despachar, aprobar, liberar, disputar |
@@ -252,6 +255,7 @@ consola llega a ella. Las rutas usan la forma `{param}` de OpenAPI.
 | DELETE | `/v1/customers/{id}` | `customers:write` |  |
 | POST | `/v1/customers/{id}/wallets` | `customers:write` |  |
 | DELETE | `/v1/customers/{id}/wallets/{walletId}` | `customers:write` |  |
+| GET | `/v1/explorer/account` | ninguno, `@Public()`: el bearer token propio del explorer, presupuesto por dirección de cliente |  |
 | GET | `/v1/health/liveness` | ninguno — `@Public()` |  |
 | GET | `/v1/health/readiness` | ninguno — `@Public()` |  |
 | GET | `/v1/kyc/bank-details` | `kyc:read` |  |
@@ -2738,6 +2742,12 @@ misma lista `PLUGINS_ENABLED` que los plugins aislados.
 
 ## Actualización — cambios incompatibles y notas de despliegue
 
+### Cosmos Explorer: los wallets y la actividad de quien inició sesión
+
+- **Nueva ruta `GET /v1/explorer/account`** (`@Public()`, presupuesto `explorer:account`: 300 por minuto por dirección de cliente) para el servidor de Cosmos Explorer. No lleva API key: su autoridad es el access token OIDC propio del explorer en `Authorization: Bearer`, verificado aquí (solo RS256, una clave que publica el JWKS del issuer, `iss` exacto, `aud` igual a `EXPLORER_OIDC_CLIENT_ID`, `exp` y `nbf` con 30 s de margen). Responde `Cache-Control: no-store` con `wallets` (los wallets de la cuenta de Cosmos Wallet, uno por red y dirección) y `activity` (sus últimos 50 eventos). Códigos de error nuevos: `invalid_token` (401, para cualquier problema del token, sin detalle) y `explorer_link_disabled` (503).
+- **La cuenta se busca por el email del token, y solo cuando el token dice `email_verified: true`.** Cualquier otro token, por genuino que sea, recibe listas vacías; no hay alternativa. La actividad es solo lo que escribió el consumer propio de la cuenta (`cosmos_wallet_<id>`): swaps en todas las cadenas, swaps cross-chain, transferencias USDT0, payment intents, operaciones de liquidez, las sesiones P2P que abrió y sus pagos protegidos. Las filas de otros consumers que solo nombran una de sus direcciones quedan fuera, porque cualquiera puede escribir una dirección.
+- **Apagado hasta configurarlo:** definir `EXPLORER_OIDC_ISSUER` y `EXPLORER_OIDC_CLIENT_ID` juntos. El servidor del explorer llama al servicio directamente, así que no se agrega ninguna ruta al gateway; debería enviar la dirección del visitante en `X-Forwarded-For`, o todos los visitantes comparten el presupuesto del host del explorer. Sin migración.
+
 ### Cobros pagados desde la página de quien paga a través del mercado P2P (directo)
 
 - **Las migraciones `20261113120000_p2p_direct_orders` y `20261124120000_p2p_direct_processing_deadline`** agregan las columnas nullable `processingSessionId` y `processingUntil` (con un índice sobre `status, processingUntil`) a `p2p_payment_request`; no se reescribe nada. Correr `migrate deploy` antes de que sirva el build nuevo.
@@ -3987,6 +3997,8 @@ Cada variable leída de `process.env` en `src/` se valida en el arranque mediant
 | `ELDORADO_TIMEOUT_MS` | no | `10000` | Presupuesto de una llamada al mercado P2P (ms) |
 | `ELDORADO_WEBHOOK_JWKS_URL_MAINNET` | no | `https://api.eldorado.io/api/.well-known/jwks.json` | Dónde publica el mercado P2P las claves con las que firma sus webhooks de órdenes de mainnet (`POST /v1/onramp/p2p/webhooks`) |
 | `ELDORADO_WEBHOOK_JWKS_URL_TESTNET` | no | `https://api-testnet.eldorado.io/api/.well-known/jwks.json` | Lo mismo para el sandbox |
+| `EXPLORER_OIDC_ISSUER` | no | — | El issuer OIDC propio de Cosmos Explorer, exactamente como lo declara su documento de discovery, por https (el de Authentik termina en barra). Con `EXPLORER_OIDC_CLIENT_ID` activa `GET /v1/explorer/account`, que verifica los access tokens RS256 del explorer contra el JWKS del issuer. Los dos o ninguno (si no, el arranque se rechaza); sin definir, la ruta responde `503 explorer_link_disabled` |
+| `EXPLORER_OIDC_CLIENT_ID` | con el issuer | — | El client id OIDC del explorer: el `aud` de un access token tiene que ser exactamente este |
 | `KOYWE_API_URL` | no | `https://api.koywe.com` | La API de producción del socio de transferencias (cobros de la red `public`) |
 | `KOYWE_API_KEY` | para transferencias en mainnet | — | La clave de API del socio; con `KOYWE_SECRET`, `KOYWE_ORGANIZATION_ID` y `KOYWE_WEBHOOK_SECRET` activa las transferencias en mainnet |
 | `KOYWE_SECRET` | con la clave de API | — | El secreto de esa clave |

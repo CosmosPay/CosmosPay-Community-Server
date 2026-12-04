@@ -367,6 +367,17 @@ export enum ApiErrorCode {
   /** The order was already paid, or ended, so it cannot be cancelled. */
   OrderNotCancellable = 'order_not_cancellable',
 
+  // --- Cosmos Explorer (the explorer's own sign-in) --------------------------
+  /**
+   * The explorer's bearer token is missing, malformed, signed by the wrong key
+   * or algorithm, for another issuer or audience, or out of its lifetime. One
+   * code for all of them on purpose: which check failed is not the caller's to
+   * learn.
+   */
+  InvalidToken = 'invalid_token',
+  /** This deployment has no explorer sign-in configured, so the route is off. */
+  ExplorerLinkDisabled = 'explorer_link_disabled',
+
   // --- service --------------------------------------------------------------
   Misconfigured = 'misconfigured',
   Internal = 'internal_error',

@@ -735,6 +735,20 @@ export const API_ERROR_CASES: Readonly<Record<ApiErrorCode, ApiErrorCase>> = {
     path: '/v1/payment-links/fiat/cmh4x2k9a0001l70g8v5q3z2w/direct/orders/0b8f4c6e-2a71-4c1e-9d3b-5f7a8e9c1d20/cancel',
   },
 
+  // --- Cosmos Explorer -------------------------------------------------------
+  [ApiErrorCode.InvalidToken]: {
+    statuses: [401],
+    summary: 'The bearer token is missing, invalid or expired',
+    message: 'The access token is missing, invalid or expired. Sign in again.',
+    path: '/v1/explorer/account',
+  },
+  [ApiErrorCode.ExplorerLinkDisabled]: {
+    statuses: [503],
+    summary: 'This deployment does not serve the explorer account read',
+    message: 'The explorer account link is not enabled on this deployment.',
+    path: '/v1/explorer/account',
+  },
+
   // --- service --------------------------------------------------------------
   [ApiErrorCode.Misconfigured]: {
     statuses: [503],
