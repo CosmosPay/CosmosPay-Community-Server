@@ -47,7 +47,7 @@ function footer(reason: string): EmailFooter {
 
 /** `**` is the copy's only markup; a name someone typed must not toggle bold. */
 function plain(s: string): string {
-  return s.replace(/\*\*/g, '*​*');
+  return s.replace(/\*\*/g, '*\u200b*');
 }
 
 /** The wallet sign-in code (`POST /v1/wallet/auth/email/start`). */
