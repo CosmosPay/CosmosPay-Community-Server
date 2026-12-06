@@ -1,15 +1,24 @@
 import { FALLBACK_CODE_MINUTES } from '@/mailer/mailer.constants';
+import {
+  codeBox,
+  emailLayout,
+  type EmailFooter,
+  eyebrow,
+  heading,
+  notice,
+  paragraph,
+  steps,
+  tokenBox,
+} from '@/mailer/cosmos-email';
 
 /**
- * The two emails this service sends: the wallet's sign-in code and a recovery
- * server's code. Pure functions, so a spec can render them without a container.
+ * The wallet emails this service sends: the sign-in code, a recovery server's
+ * code and an alias recovery token. Pure functions, so a spec can render them
+ * without a container. They use the shared Cosmos email design
+ * (`@/mailer/cosmos-email`), the same kit as the developer platform and the
+ * explorer.
  *
- * Both used to be rendered and sent by the developer platform, which this
- * service posted each code to. That put the platform in the path of every
- * sign-in and every recovery, and it is the piece that goes down; the copy moved
- * here unchanged.
- *
- * The code never goes in the subject in either: a subject is what a locked
+ * The code never goes in the subject or the preheader: those are what a locked
  * phone shows on its notification.
  */
 
@@ -17,16 +26,6 @@ export interface RenderedEmail {
   subject: string;
   html: string;
   text: string;
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(
-    /[&<>"']/g,
-    (c) =>
-      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[
-        c
-      ] as string,
-  );
 }
 
 /** Minutes left until `expiresAt`, for the copy only; never below one. */
@@ -37,38 +36,18 @@ export function minutesUntil(expiresAt: Date, now = Date.now()): number {
     : FALLBACK_CODE_MINUTES;
 }
 
-const CARD_OPEN =
-  '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
-  '<meta name="viewport" content="width=device-width, initial-scale=1.0">' +
-  '<title>Cosmos Pay</title></head>' +
-  `<body style="margin:0;background:#f6f6fb;font-family:'Poppins',Arial,sans-serif;color:#1a1830;">` +
-  '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:32px 0;"><tr><td align="center">' +
-  '<table role="presentation" width="480" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #ececf3;">' +
-  '<tr><td style="padding:30px 34px 28px;">';
+const PRIVACY = {
+  label: 'Privacy and terms',
+  href: 'https://cosmospay.lat/tos',
+};
 
-const CARD_CLOSE = '</td></tr></table></td></tr></table></body></html>';
-
-function codeBox(code: string): string {
-  return (
-    '<div style="font-size:34px;font-weight:700;letter-spacing:.32em;text-align:center;background:#f3f1ff;' +
-    `color:#13112a;padding:18px 0;border-radius:12px;border:1px solid #e4def9;">${escapeHtml(code)}</div>`
-  );
+function footer(reason: string): EmailFooter {
+  return { reason, links: [PRIVACY] };
 }
 
-function eyebrow(label: string): string {
-  return `<div style="font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:#6b47ff;font-weight:600;">${label}</div>`;
-}
-
-function heading(text: string): string {
-  return `<h1 style="font-size:22px;margin:14px 0 6px;color:#13112a;">${text}</h1>`;
-}
-
-function lead(html: string): string {
-  return `<p style="font-size:15px;line-height:1.6;color:#4a4862;margin:0 0 22px;">${html}</p>`;
-}
-
-function footnote(html: string): string {
-  return `<p style="font-size:13px;line-height:1.6;color:#8a89a0;margin:22px 0 0;">${html}</p>`;
+/** `**` is the copy's only markup; a name someone typed must not toggle bold. */
+function plain(s: string): string {
+  return s.replace(/\*\*/g, '*​*');
 }
 
 /** The wallet sign-in code (`POST /v1/wallet/auth/email/start`). */
@@ -77,69 +56,83 @@ export function renderLoginCodeEmail(v: {
   code: string;
   minutes: number;
 }): RenderedEmail {
-  const name = escapeHtml(v.name);
-  const html =
-    CARD_OPEN +
-    eyebrow('Cosmos&nbsp;Pay') +
-    heading('Your wallet sign-in code') +
-    lead(
-      `Hi ${name}, use the code below to sign in to the <b>CosmosPay&nbsp;Wallet</b>. ` +
-        "If you didn't try to sign in, you can safely ignore this email: nobody gets in without the code.",
-    ) +
-    codeBox(v.code) +
-    footnote(
-      `This code expires in ${v.minutes}&nbsp;minutes and can be used once. Never share it: ` +
-        'anyone with this code could sign in to your wallet account.',
-    ) +
-    CARD_CLOSE;
+  const subject = 'Your Cosmos Pay Wallet sign-in code';
+  const html = emailLayout(
+    {
+      lang: 'en',
+      title: subject,
+      preheader: `It expires in ${v.minutes} minutes. Never share it.`,
+      label: 'Wallet',
+      footer: footer(
+        'You received this email because someone asked for a code to sign in to Cosmos Pay Wallet with this address.',
+      ),
+    },
+    eyebrow('Sign-in') +
+      heading('Your sign-in code') +
+      paragraph(
+        `Hi ${plain(v.name)}, use this code to sign in to **Cosmos Pay Wallet**.`,
+      ) +
+      codeBox(
+        v.code,
+        `It expires in ${v.minutes} minutes and can be used once.`,
+      ) +
+      notice(
+        "Didn't try to sign in?",
+        'Ignore this email: nobody gets in without the code. Never share it, not even with someone who says they are from Cosmos Pay.',
+      ),
+  );
   const text = [
     `Hi ${v.name},`,
     '',
-    'Use this code to sign in to the CosmosPay Wallet:',
+    'Use this code to sign in to Cosmos Pay Wallet:',
     '',
     `    ${v.code}`,
     '',
     `This code expires in ${v.minutes} minutes and can be used once. If you didn't try to sign in,`,
-    'ignore this email: nobody gets in without the code.',
+    'ignore this email: nobody gets in without the code. Never share it.',
     '',
-    'CosmosPay',
+    'Cosmos Pay',
   ].join('\n');
-  return { subject: 'Your CosmosPay wallet sign-in code', html, text };
+  return { subject, html, text };
 }
 
 /**
  * An alias recovery token (`POST /v1/aliases/:name/recovery`).
  *
- * The token is half of what moves a payment handle — and every payment sent to
- * it — to a new key, so the copy tells someone who did not ask to share nothing.
- * It stays out of the subject for the usual reason: a subject is what a locked
- * phone shows on its notification.
+ * The token is half of what moves a payment handle, and every payment sent to
+ * it, to a new key, so the copy tells someone who did not ask to share nothing.
  */
 export function renderAliasRecoveryEmail(v: {
   name: string;
   token: string;
   minutes: number;
 }): RenderedEmail {
-  const name = escapeHtml(v.name);
-  const token =
-    '<div style="font-size:15px;font-weight:600;word-break:break-all;text-align:center;background:#f3f1ff;' +
-    `color:#13112a;padding:16px;border-radius:12px;border:1px solid #e4def9;font-family:monospace;">${escapeHtml(v.token)}</div>`;
-  const html =
-    CARD_OPEN +
-    eyebrow('Cosmos&nbsp;Pay') +
-    heading('Recover your payment alias') +
-    lead(
-      `Someone asked to recover the alias <b>${name}</b>, which is registered to this email. ` +
-        'Paste the token below into your wallet, together with the new address that should ' +
-        'receive payments sent to this alias.',
-    ) +
-    token +
-    footnote(
-      `This token expires in ${v.minutes}&nbsp;minutes and can be used once. <b>If you did not ` +
-        'ask to recover this alias, ignore this email and do not share the token</b> with ' +
-        'anyone. Whoever uses it takes the payments sent to this name.',
-    ) +
-    CARD_CLOSE;
+  const subject = 'Recover your Cosmos Pay payment alias';
+  const name = plain(v.name);
+  const html = emailLayout(
+    {
+      lang: 'en',
+      title: subject,
+      preheader: `Paste the token into your wallet. It expires in ${v.minutes} minutes.`,
+      label: 'Wallet',
+      footer: footer(
+        `You received this email because the alias ${name} is registered with this address.`,
+      ),
+    },
+    eyebrow('Payment alias') +
+      heading('Recover your alias') +
+      paragraph(
+        `Someone asked to recover the alias **${name}**, registered to this email. Paste this token into your wallet, together with the new address that should receive the payments sent to this alias.`,
+      ) +
+      tokenBox(
+        v.token,
+        `It expires in ${v.minutes} minutes and can be used once.`,
+      ) +
+      notice(
+        "Didn't ask for this?",
+        'Ignore this email and **do not share the token**. Whoever uses it takes the payments sent to this alias.',
+      ),
+  );
   const text = [
     'Hi,',
     '',
@@ -152,19 +145,19 @@ export function renderAliasRecoveryEmail(v: {
     'this alias, ignore this email and do not share the token with anyone. Whoever uses it',
     'takes the payments sent to this name.',
     '',
-    'CosmosPay',
+    'Cosmos Pay',
   ].join('\n');
-  return { subject: 'Recover your CosmosPay payment alias', html, text };
+  return { subject, html, text };
 }
 
 /**
  * A recovery server's code (SEP-30, roles `a` and `b`).
  *
- * The copy names WHICH server sent it and says up front that the other one
- * sends its own: the person receives two of these with different codes, and a
- * second one must read as expected rather than as a glitch — or as a phisher's
- * "use this one instead". It also tells someone who did not ask to share
- * nothing: a recovery code is half of what re-keys a wallet.
+ * The copy names WHICH server sent it and shows that the other one sends its
+ * own: the person receives two of these with different codes, and a second one
+ * must read as expected rather than as a glitch, or as a phisher's "use this
+ * one instead". It also tells someone who did not ask to share nothing: a
+ * recovery code is half of what re-keys a wallet.
  */
 export function renderRecoveryCodeEmail(v: {
   role: 'a' | 'b';
@@ -172,23 +165,39 @@ export function renderRecoveryCodeEmail(v: {
   minutes: number;
 }): RenderedEmail {
   const server = v.role === 'a' ? 'A' : 'B';
-  const html =
-    CARD_OPEN +
-    eyebrow(`Cosmos&nbsp;Pay &middot; Recovery server&nbsp;${server}`) +
-    heading('Your wallet recovery code') +
-    lead(
-      'Someone asked to <b>recover a Cosmos wallet</b> registered to this email address. ' +
-        `This code is from <b>recovery server&nbsp;${server}</b>. Recovery uses two independent ` +
-        'servers and each one sends its own code, so you will receive a second email with a ' +
-        'different code. The wallet needs both.',
-    ) +
-    codeBox(v.code) +
-    footnote(
-      `This code expires in ${v.minutes}&nbsp;minutes and can be used once. <b>If you did not ask ` +
-        'to recover a wallet, ignore this email and do not share the code</b> with anyone, ' +
-        'including anyone claiming to be CosmosPay.',
-    ) +
-    CARD_CLOSE;
+  const other = server === 'A' ? 'B' : 'A';
+  const subject = `Your Cosmos Pay Wallet recovery code (server ${server})`;
+  const step = (mark: 'A' | 'B') => ({
+    mark,
+    title: `Server ${mark}`,
+    caption: mark === server ? 'This email' : 'Another email',
+    active: mark === server,
+  });
+  const html = emailLayout(
+    {
+      lang: 'en',
+      title: subject,
+      preheader: `The wallet needs this code and the one from server ${other}.`,
+      label: 'Wallet',
+      footer: footer(
+        'You received this email because this address is registered to recover a Cosmos wallet.',
+      ),
+    },
+    eyebrow(`Wallet recovery · Server ${server}`) +
+      heading('Your recovery code') +
+      paragraph(
+        'Someone asked to **recover a Cosmos wallet** registered to this email. Recovery uses two independent servers and each one sends its own code, so you will get a second email with a different code. The wallet needs both.',
+      ) +
+      steps([step('A'), step('B')]) +
+      codeBox(
+        v.code,
+        `It expires in ${v.minutes} minutes and can be used once.`,
+      ) +
+      notice(
+        "Didn't ask to recover a wallet?",
+        'Ignore this email and **do not share the code** with anyone, not even someone who says they are from Cosmos Pay.',
+      ),
+  );
   const text = [
     'Hi,',
     '',
@@ -202,13 +211,9 @@ export function renderRecoveryCodeEmail(v: {
     '',
     `This code expires in ${v.minutes} minutes and can be used once.`,
     'If you did not ask to recover a wallet, ignore this email and do not share the code',
-    'with anyone, including anyone claiming to be CosmosPay.',
+    'with anyone, including anyone claiming to be Cosmos Pay.',
     '',
-    'CosmosPay',
+    'Cosmos Pay',
   ].join('\n');
-  return {
-    subject: `Your CosmosPay wallet recovery code (server ${server})`,
-    html,
-    text,
-  };
+  return { subject, html, text };
 }

@@ -1,5 +1,7 @@
+import { EMAIL_ASSETS } from '@/mailer/cosmos-email';
 import {
   minutesUntil,
+  renderAliasRecoveryEmail,
   renderLoginCodeEmail,
   renderRecoveryCodeEmail,
 } from '@/mailer/wallet-emails';
@@ -42,6 +44,52 @@ describe('wallet emails', () => {
     expect(b.subject).toContain('server B');
     expect(a.subject).not.toContain('111111');
     expect(b.html).toContain('222222');
+  });
+
+  it('keeps codes and tokens out of the preheader a lock screen shows', () => {
+    const login = renderLoginCodeEmail({
+      name: 'Ada',
+      code: '123456',
+      minutes: 10,
+    });
+    const alias = renderAliasRecoveryEmail({
+      name: 'ada.shop',
+      token: 'rcv_secret_token_value',
+      minutes: 30,
+    });
+    const preheader = (html: string) =>
+      /<div style="display:none;[^>]*>([^<]*)/.exec(html)?.[1] ?? '';
+    expect(preheader(login.html)).toContain('10 minutes');
+    expect(preheader(login.html)).not.toContain('123456');
+    expect(preheader(alias.html)).not.toContain('rcv_secret_token_value');
+    expect(alias.html).toContain('rcv_secret_token_value');
+  });
+
+  it('does not let a display name switch bold on or off', () => {
+    const msg = renderLoginCodeEmail({
+      name: 'Ada** and **more',
+      code: '123456',
+      minutes: 10,
+    });
+    expect(msg.html.match(/<strong /g)).toHaveLength(1);
+  });
+
+  it('marks which of the two recovery servers sent the code', () => {
+    const a = renderRecoveryCodeEmail({
+      role: 'a',
+      code: '111111',
+      minutes: 5,
+    });
+    expect(a.html).toContain('Server A');
+    expect(a.html).toContain('This email');
+    expect(a.html).toContain('Another email');
+    expect(a.html).toContain('server B');
+  });
+
+  it('loads the logo from the public brand folder', () => {
+    const msg = renderLoginCodeEmail({ name: 'Ada', code: '1', minutes: 1 });
+    expect(msg.html).toContain(`${EMAIL_ASSETS}logo-ink.png`);
+    expect(msg.html).not.toContain('—');
   });
 
   it('quotes at least one minute, rounded', () => {
