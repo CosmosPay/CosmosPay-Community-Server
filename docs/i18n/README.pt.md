@@ -108,7 +108,7 @@ src/
   public-key/                     GET /v1/public-key: the shared public key, keyless
   easy-recovery/                  moving a wallet between two devices: a five-minute mailbox for the wallet sealed
                                   to the new device's key, released once to the code on the old device's screen
-  mailer/                         this service's own sender (Resend): sign-in and recovery codes
+  mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
   gateway-keys/                   mints wallet accounts' keys in APISIX (admin client, consumer forwarder)
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
@@ -1250,7 +1250,7 @@ que mais cai — levava junto todo login:
 
 | Antes passava pela plataforma | Agora |
 | --- | --- |
-| Enviar o código de login da wallet | Este serviço envia (`MAIL_FROM` + `MAIL_RESEND_API_KEY` / `MAIL_SMTP_*`) |
+| Enviar o código de login da wallet | Este serviço envia (`MAIL_FROM` + `MAIL_SMTP_*`) |
 | Emitir as API keys de uma conta de wallet ao fim do login | Este serviço as emite no APISIX (`APISIX_ADMIN_URL`, `APISIX_ADMIN_KEY`) |
 | O código por email de um servidor de recuperação | Cada servidor de recuperação envia o seu (`RECOVERY_EMAIL_CODES=true` + seu próprio `MAIL_*`) |
 | A chave pública compartilhada (`/api/public-key`) | `GET /v1/public-key` |
@@ -2702,6 +2702,12 @@ serviço em `src/native-plugins/<slug>/`, ligados pela mesma lista
 
 ## Atualização — mudanças incompatíveis e notas de deploy
 
+### Email: só SMTP, a API do Resend saiu
+
+- **`MAIL_RESEND_API_KEY` não é mais lida.** Todo email que este serviço envia (códigos de login da wallet, códigos de recuperação, recuperação de alias, comprovantes de pagamento) sai por SMTP (`MAIL_SMTP_HOST`, `MAIL_SMTP_PORT`, `MAIL_SMTP_SECURE`, `MAIL_SMTP_USER`, `MAIL_SMTP_PASS`). Em produção é o servidor de email próprio da Cosmos, só de envio (Postfix com DKIM), no mesmo host, então não há cota de envio de terceiros; os limites próprios de cada porta continuam.
+- **Troque o ambiente antes do deploy.** A versão que roda hoje já envia por SMTP quando `MAIL_RESEND_API_KEY` não está definida: defina `MAIL_SMTP_*` e o novo `MAIL_FROM`, remova `MAIL_RESEND_API_KEY` no deploy principal e nos dois servidores de recuperação, reinicie-os e só então faça o deploy desta. Um deploy que ainda tem `MAIL_FROM` com apenas `MAIL_RESEND_API_KEY` se recusa a iniciar e nomeia a variável.
+- **Envios que falham são registrados só como `smtp failed: <code> <reply code>`**: o texto do servidor SMTP pode trazer o endereço do destinatário.
+
 ### Cobranças pagas pela página de quem paga por meio do mercado P2P (direto)
 
 - **As migrações `20261113120000_p2p_direct_orders` e `20261124120000_p2p_direct_processing_deadline`** adicionam as colunas anuláveis `processingSessionId` e `processingUntil` (com um índice em `status, processingUntil`) a `p2p_payment_request`; nada é reescrito. Rode `migrate deploy` antes de o build novo servir.
@@ -3835,9 +3841,8 @@ Toda variável lida de `process.env` em `src/` é validada no boot por
 | `APISIX_ADMIN_KEY` | para o login da wallet | — | Admin key do APISIX. Vale para todo o gateway — veja [Nenhuma requisição depende da plataforma de desenvolvedores](#nenhuma-requisição-depende-da-plataforma-de-desenvolvedores). Recusada num servidor de recuperação |
 | `APISIX_ADMIN_TIMEOUT_MS` | não | `10000` | Orçamento de uma chamada à Admin API (ms) |
 | `WALLET_KEY_SWAP_FEE_BPS` | não | `65` | Comissão de swap embutida nas chaves das contas de wallet (a taxa do plano `community`) |
-| `MAIL_RESEND_API_KEY` | para a porta de email | — | API key do Resend com a qual este serviço envia os códigos de login e de recuperação |
-| `MAIL_FROM` | com a chave do Resend / SMTP | — | Remetente verificado, ex. `Cosmos Pay <no-reply@example.com>` |
-| `MAIL_SMTP_HOST` | não | — | Servidor SMTP, usado quando `MAIL_RESEND_API_KEY` não está definida |
+| `MAIL_FROM` | com `MAIL_SMTP_HOST` | — | Remetente no domínio que o servidor de email assina (DKIM), ex. `Cosmos Pay <no-reply@mailing.example.com>` |
+| `MAIL_SMTP_HOST` | para a porta de email | — | Servidor SMTP pelo qual este serviço envia os emails de login, recuperação e comprovantes (em produção, o Postfix próprio em `127.0.0.1`) |
 | `MAIL_SMTP_PORT` | não | `587` | Porta SMTP |
 | `MAIL_SMTP_SECURE` | não | `false` | `true` para TLS implícito (465), `false` para STARTTLS (587) |
 | `MAIL_SMTP_USER` | não | — | Usuário SMTP |

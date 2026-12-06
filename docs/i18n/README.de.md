@@ -108,7 +108,7 @@ src/
   public-key/                     GET /v1/public-key: the shared public key, keyless
   easy-recovery/                  moving a wallet between two devices: a five-minute mailbox for the wallet sealed
                                   to the new device's key, released once to the code on the old device's screen
-  mailer/                         this service's own sender (Resend): sign-in and recovery codes
+  mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
   gateway-keys/                   mints wallet accounts' keys in APISIX (admin client, consumer forwarder)
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
@@ -1291,7 +1291,7 @@ Teil, das am häufigsten ausfällt — riss jede Anmeldung mit:
 
 | Lief früher über die Plattform | Jetzt |
 | --- | --- |
-| Den Anmeldecode der Wallet senden | Dieser Dienst sendet ihn (`MAIL_FROM` + `MAIL_RESEND_API_KEY` / `MAIL_SMTP_*`) |
+| Den Anmeldecode der Wallet senden | Dieser Dienst sendet ihn (`MAIL_FROM` + `MAIL_SMTP_*`) |
 | Die API-Keys eines Wallet-Kontos am Ende einer Anmeldung ausstellen | Dieser Dienst stellt sie in APISIX aus (`APISIX_ADMIN_URL`, `APISIX_ADMIN_KEY`) |
 | Der per E-Mail versandte Code eines Wiederherstellungsservers | Jeder Wiederherstellungsserver sendet seinen eigenen (`RECOVERY_EMAIL_CODES=true` + eigenes `MAIL_*`) |
 | Der gemeinsame öffentliche Key (`/api/public-key`) | `GET /v1/public-key` |
@@ -2791,6 +2791,12 @@ eingeschaltet werden.
 
 ## Upgrade — Breaking Changes und Deploy-Hinweise
 
+### Mail: nur noch SMTP, die Resend-API entfällt
+
+- **`MAIL_RESEND_API_KEY` wird nicht mehr gelesen.** Jede E-Mail dieses Dienstes (Anmeldecodes der Wallet, Wiederherstellungscodes, Alias-Wiederherstellung, Zahlungsbelege) geht über SMTP raus (`MAIL_SMTP_HOST`, `MAIL_SMTP_PORT`, `MAIL_SMTP_SECURE`, `MAIL_SMTP_USER`, `MAIL_SMTP_PASS`). In Produktion ist das der eigene reine Versand-Mailserver von Cosmos (Postfix mit DKIM) auf demselben Host, also ohne Versandkontingent eines Dritten; die eigenen Limits jeder Tür bleiben.
+- **Stellen Sie die Umgebung vor dem Deploy um.** Die heute laufende Version sendet bereits über SMTP, wenn `MAIL_RESEND_API_KEY` nicht gesetzt ist: Setzen Sie `MAIL_SMTP_*` und das neue `MAIL_FROM`, entfernen Sie `MAIL_RESEND_API_KEY` im Haupt-Deployment und auf beiden Wiederherstellungsservern, starten Sie sie neu und deployen Sie erst dann diese Version. Ein Deployment, das noch `MAIL_FROM` mit nur `MAIL_RESEND_API_KEY` hat, startet nicht und nennt die Variable.
+- **Fehlgeschlagene Sendungen werden nur als `smtp failed: <code> <reply code>` protokolliert**: Der Text des SMTP-Servers kann die Adresse des Empfängers enthalten.
+
 ### Anforderungen, die auf der Seite des Zahlenden über den P2P-Marktplatz bezahlt werden (direkt)
 
 - **Die Migrationen `20261113120000_p2p_direct_orders` und `20261124120000_p2p_direct_processing_deadline`** fügen `p2p_payment_request` die nullable Spalten `processingSessionId` und `processingUntil` hinzu (mit einem Index auf `status, processingUntil`); nichts wird umgeschrieben. Vor dem neuen Build `migrate deploy` ausführen.
@@ -3963,9 +3969,8 @@ passen Sie mindestens `DATABASE_URL` und `APISIX_GATEWAY_SECRET` an.
 | `APISIX_ADMIN_KEY` | für die Wallet-Anmeldung | — | APISIX-Admin-Key. Gilt für das ganze Gateway — siehe [Keine Anfrage hängt von der Entwicklerplattform ab](#keine-anfrage-hängt-von-der-entwicklerplattform-ab). Auf einem Wiederherstellungsserver abgelehnt |
 | `APISIX_ADMIN_TIMEOUT_MS` | nein | `10000` | Budget für einen Admin-API-Aufruf (ms) |
 | `WALLET_KEY_SWAP_FEE_BPS` | nein | `65` | Swap-Provision in den Keys von Wallet-Konten (der Satz des Plans `community`) |
-| `MAIL_RESEND_API_KEY` | für die E-Mail-Tür | — | Resend-API-Key, mit dem dieser Dienst Anmelde- und Wiederherstellungscodes sendet |
-| `MAIL_FROM` | mit dem Resend / SMTP-Key | — | Verifizierter Absender, z. B. `Cosmos Pay <no-reply@example.com>` |
-| `MAIL_SMTP_HOST` | nein | — | SMTP-Server, genutzt wenn `MAIL_RESEND_API_KEY` nicht gesetzt ist |
+| `MAIL_FROM` | mit `MAIL_SMTP_HOST` | — | Absender auf der Domain, die der Mailserver signiert (DKIM), z. B. `Cosmos Pay <no-reply@mailing.example.com>` |
+| `MAIL_SMTP_HOST` | für die E-Mail-Tür | — | SMTP-Server, über den dieser Dienst Anmelde-, Wiederherstellungs- und Beleg-Mails sendet (in Produktion das selbst gehostete Postfix auf `127.0.0.1`) |
 | `MAIL_SMTP_PORT` | nein | `587` | SMTP-Port |
 | `MAIL_SMTP_SECURE` | nein | `false` | `true` für implizites TLS (465), `false` für STARTTLS (587) |
 | `MAIL_SMTP_USER` | nein | — | SMTP-Benutzer |

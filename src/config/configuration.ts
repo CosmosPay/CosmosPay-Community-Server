@@ -290,11 +290,11 @@ export interface AppConfig {
     requiredOnLegacy: boolean;
   };
   /**
-   * This service's own sender: Resend when `resendApiKey` is set, otherwise SMTP.
-   * No `from`, or neither transport, disables every email door.
+   * This service's own sender, over SMTP (on the production server, the
+   * self-hosted Postfix on loopback). No `from`, or no SMTP host, disables every
+   * email door.
    */
   mail: {
-    resendApiKey: string;
     smtp: {
       host: string;
       port: number;
@@ -1016,7 +1016,6 @@ export default (): AppConfig => ({
       ).toLowerCase() === 'true',
   },
   mail: {
-    resendApiKey: process.env.MAIL_RESEND_API_KEY?.trim() ?? '',
     smtp: {
       host: process.env.MAIL_SMTP_HOST?.trim() ?? '',
       port: parseInt(

@@ -106,7 +106,7 @@ src/
   public-key/                     GET /v1/public-key: the shared public key, keyless
   easy-recovery/                  moving a wallet between two devices: a five-minute mailbox for the wallet sealed
                                   to the new device's key, released once to the code on the old device's screen
-  mailer/                         this service's own sender (Resend): sign-in and recovery codes
+  mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
   gateway-keys/                   mints wallet accounts' keys in APISIX (admin client, consumer forwarder)
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
@@ -1231,7 +1231,7 @@ Developer platform developers के लिए API keys बनाता है �
 
 | पहले platform से होकर जाता था | अब |
 | --- | --- |
-| Wallet का sign-in code भेजना | यह सर्विस भेजती है (`MAIL_FROM` + `MAIL_RESEND_API_KEY` / `MAIL_SMTP_*`) |
+| Wallet का sign-in code भेजना | यह सर्विस भेजती है (`MAIL_FROM` + `MAIL_SMTP_*`) |
 | Sign-in के अंत में wallet खाते की API keys जारी करना | यह सर्विस उन्हें APISIX में जारी करती है (`APISIX_ADMIN_URL`, `APISIX_ADMIN_KEY`) |
 | किसी recovery server का email से भेजा code | हर recovery server अपना code खुद भेजता है (`RECOVERY_EMAIL_CODES=true` + अपना `MAIL_*`) |
 | साझा public key (`/api/public-key`) | `GET /v1/public-key` |
@@ -2629,6 +2629,12 @@ seal होती हैं और कभी लौटाई नहीं जा
 
 ## अपग्रेड — breaking changes और deploy नोट्स
 
+### Mail: अब सिर्फ SMTP, Resend API हटा दी गई
+
+- **`MAIL_RESEND_API_KEY` अब पढ़ी नहीं जाती।** यह सर्विस जो भी email भेजती है (wallet sign-in codes, recovery codes, alias recovery, payment receipts) वह SMTP से जाता है (`MAIL_SMTP_HOST`, `MAIL_SMTP_PORT`, `MAIL_SMTP_SECURE`, `MAIL_SMTP_USER`, `MAIL_SMTP_PASS`)। Production में यह उसी host पर Cosmos का अपना send-only mail server (DKIM के साथ Postfix) है, इसलिए किसी third party का sending quota नहीं है; हर door की अपनी limits बनी रहती हैं।
+- **Deploy से पहले environment बदलें।** आज चल रही release `MAIL_RESEND_API_KEY` सेट न होने पर पहले से SMTP से भेजती है: `MAIL_SMTP_*` और नया `MAIL_FROM` सेट करें, main deployment और दोनों recovery servers से `MAIL_RESEND_API_KEY` हटाएँ, उन्हें restart करें, और उसके बाद ही यह release deploy करें। जिस deployment में अभी भी `MAIL_FROM` के साथ सिर्फ `MAIL_RESEND_API_KEY` है, वह boot होने से मना करता है और variable का नाम बताता है।
+- **Failed sends सिर्फ `smtp failed: <code> <reply code>` के रूप में log होते हैं**: SMTP server के text में recipient का address हो सकता है।
+
 ### payer के page से P2P marketplace के ज़रिए चुकाए गए charges (direct)
 
 - **Migrations `20261113120000_p2p_direct_orders` और `20261124120000_p2p_direct_processing_deadline`** `p2p_payment_request` में nullable `processingSessionId` और `processingUntil` जोड़ते हैं (`status, processingUntil` पर एक index के साथ); कुछ भी दोबारा नहीं लिखा जाता। नया build serve होने से पहले `migrate deploy` चलाएँ।
@@ -3728,9 +3734,8 @@ type दोबारा बनाए बिना enum value drop नहीं �
 | `APISIX_ADMIN_KEY` | wallet sign-in के लिए | — | APISIX admin key। पूरे gateway पर लागू — देखें [कोई भी request developer platform पर निर्भर नहीं है](#कोई-भी-request-developer-platform-पर-निर्भर-नहीं-है)। Recovery server पर अस्वीकार |
 | `APISIX_ADMIN_TIMEOUT_MS` | नहीं | `10000` | एक Admin API कॉल का बजट (ms) |
 | `WALLET_KEY_SWAP_FEE_BPS` | नहीं | `65` | Wallet खातों की keys में शामिल swap commission (`community` plan की दर) |
-| `MAIL_RESEND_API_KEY` | email door के लिए | — | Resend API key जिससे यह सर्विस sign-in और recovery codes भेजती है |
-| `MAIL_FROM` | Resend / SMTP key के साथ | — | Verified sender, जैसे `Cosmos Pay <no-reply@example.com>` |
-| `MAIL_SMTP_HOST` | नहीं | — | SMTP server, जब `MAIL_RESEND_API_KEY` सेट न हो तब उपयोग होता है |
+| `MAIL_FROM` | `MAIL_SMTP_HOST` के साथ | — | उस domain पर sender जिसे mail server sign करता है (DKIM), जैसे `Cosmos Pay <no-reply@mailing.example.com>` |
+| `MAIL_SMTP_HOST` | email door के लिए | — | SMTP server जिससे यह सर्विस sign-in, recovery और receipt mail भेजती है (production में `127.0.0.1` पर self-hosted Postfix) |
 | `MAIL_SMTP_PORT` | नहीं | `587` | SMTP port |
 | `MAIL_SMTP_SECURE` | नहीं | `false` | implicit TLS (465) के लिए `true`, STARTTLS (587) के लिए `false` |
 | `MAIL_SMTP_USER` | नहीं | — | SMTP user |
