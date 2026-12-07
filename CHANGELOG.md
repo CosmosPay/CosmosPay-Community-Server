@@ -2,6 +2,22 @@
 
 All notable changes to the Cosmos Pay Community Server are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org) by [git-cliff](https://git-cliff.org).
+## [1.18.0] - 2026-12-03
+
+### Features
+- Checkout sessions, one purchase paid every way the merchant can be paid (#179) (8370520)
+
+## [1.17.0] - 2026-12-03
+
+### Features
+- Manteca native plugin, identity verification first (#174) (602342c)
+- Purchases and sales of stablecoins (Manteca ramps) (#175) (98efd8b)
+- Pay merchants' local QR codes from the stablecoin (#176) (acaedfe)
+- Local bank accounts in local money (CVU, PIX, CLABE, Bre-B) (#177) (449206a)
+
+### Bug Fixes
+- Bump cross-spawn to 7.1.2 (GHSA-ghv9-86vm-4v8m) (#178) (34f908b)
+
 ## [1.16.0] - 2026-11-25
 
 ### Features

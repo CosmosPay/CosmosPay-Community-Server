@@ -1,3 +1,13 @@
+import {
+  amount as amountBlock,
+  button,
+  details,
+  type DetailRow,
+  emailLayout,
+  heading,
+  paragraph,
+  statusPill,
+} from '@/mailer/cosmos-email';
 import type { RenderedEmail } from '@/mailer/wallet-emails';
 
 /** The languages a payment receipt is written in. */
@@ -44,6 +54,11 @@ interface ReceiptCopy {
   view: string;
   explorer: string;
   footnote: string;
+  /** The product shown beside the logo. */
+  label: string;
+  /** The line under the amount; `{network}` is the network's name. */
+  onNetwork: string;
+  privacy: string;
 }
 
 /**
@@ -68,6 +83,9 @@ const COPY: Record<ReceiptEmailLang, ReceiptCopy> = {
     explorer: 'View the transaction',
     footnote:
       'You received this email because this address was entered at checkout. If you did not make this payment, you can ignore it.',
+    label: 'Payments',
+    onNetwork: 'on the {network} network',
+    privacy: 'Privacy and terms',
   },
   es: {
     subject: 'Tu comprobante de pago',
@@ -84,6 +102,9 @@ const COPY: Record<ReceiptEmailLang, ReceiptCopy> = {
     explorer: 'Ver la transacción',
     footnote:
       'Recibiste este correo porque esta dirección se ingresó en el checkout. Si no hiciste este pago, puedes ignorarlo.',
+    label: 'Pagos',
+    onNetwork: 'en la red {network}',
+    privacy: 'Privacidad y términos',
   },
   pt: {
     subject: 'Seu comprovante de pagamento',
@@ -100,6 +121,9 @@ const COPY: Record<ReceiptEmailLang, ReceiptCopy> = {
     explorer: 'Ver a transação',
     footnote:
       'Você recebeu este e-mail porque este endereço foi informado no checkout. Se você não fez este pagamento, pode ignorá-lo.',
+    label: 'Pagamentos',
+    onNetwork: 'na rede {network}',
+    privacy: 'Privacidade e termos',
   },
   fr: {
     subject: 'Votre reçu de paiement',
@@ -116,6 +140,9 @@ const COPY: Record<ReceiptEmailLang, ReceiptCopy> = {
     explorer: 'Voir la transaction',
     footnote:
       "Vous recevez cet e-mail parce que cette adresse a été saisie lors du paiement. Si vous n'avez pas effectué ce paiement, vous pouvez l'ignorer.",
+    label: 'Paiements',
+    onNetwork: 'sur le réseau {network}',
+    privacy: 'Confidentialité et conditions',
   },
   de: {
     subject: 'Ihre Zahlungsbestätigung',
@@ -132,6 +159,9 @@ const COPY: Record<ReceiptEmailLang, ReceiptCopy> = {
     explorer: 'Transaktion ansehen',
     footnote:
       'Sie erhalten diese E-Mail, weil diese Adresse an der Kasse eingegeben wurde. Wenn Sie diese Zahlung nicht getätigt haben, können Sie sie ignorieren.',
+    label: 'Zahlungen',
+    onNetwork: 'im Netzwerk {network}',
+    privacy: 'Datenschutz und Bedingungen',
   },
   hi: {
     subject: 'आपके भुगतान की रसीद',
@@ -148,6 +178,9 @@ const COPY: Record<ReceiptEmailLang, ReceiptCopy> = {
     explorer: 'ट्रांज़ैक्शन देखें',
     footnote:
       'आपको यह ईमेल इसलिए मिला क्योंकि चेकआउट में यह पता दर्ज किया गया था। अगर यह भुगतान आपने नहीं किया, तो आप इसे अनदेखा कर सकते हैं।',
+    label: 'भुगतान',
+    onNetwork: '{network} नेटवर्क पर',
+    privacy: 'गोपनीयता और शर्तें',
   },
   zh: {
     subject: '您的付款收据',
@@ -164,6 +197,9 @@ const COPY: Record<ReceiptEmailLang, ReceiptCopy> = {
     explorer: '查看交易',
     footnote:
       '您收到此邮件，是因为结账时填写了此邮箱地址。如果这笔付款不是您本人所付，可以忽略此邮件。',
+    label: '支付',
+    onNetwork: '{network} 网络',
+    privacy: '隐私与条款',
   },
 };
 
@@ -177,16 +213,6 @@ const DATE_LOCALES: Record<ReceiptEmailLang, string> = {
   hi: 'hi-IN',
   zh: 'zh-CN',
 };
-
-function escapeHtml(s: string): string {
-  return s.replace(
-    /[&<>"']/g,
-    (c) =>
-      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[
-        c
-      ] as string,
-  );
-}
 
 /** An https URL with no credentials, or null: the only links a receipt carries. */
 function safeLink(url: string | null): string | null {
@@ -202,10 +228,10 @@ function safeLink(url: string | null): string | null {
 }
 
 /**
- * A payment receipt, in the payer's checkout language: a table of what was
- * paid and the ids to look it up by, then two links this service built (the
- * payment's page on the hosted checkout, the transaction on its explorer).
- * Every value is escaped.
+ * A payment receipt, in the payer's checkout language, in the shared Cosmos
+ * email design: the amount, a table of the ids to look it up by, and only two
+ * links this service built (the transaction on its explorer, the payment's page
+ * on the hosted checkout as the button). Every value is escaped.
  */
 export function renderPaymentReceiptEmail(
   v: PaymentReceiptFields,
@@ -234,41 +260,63 @@ export function renderPaymentReceiptEmail(
     ...(v.txHash ? [[t.transaction, v.txHash] as [string, string]] : []),
   ];
 
+  const explorer = safeLink(v.explorerUrl);
+  const paymentPage = safeLink(v.paymentUrl);
   const links = [
-    [t.view, safeLink(v.paymentUrl)],
-    [t.explorer, safeLink(v.explorerUrl)],
+    [t.view, paymentPage],
+    [t.explorer, explorer],
   ].filter((l): l is [string, string] => l[1] !== null);
 
-  const tableRows = rows
-    .map(
-      ([label, value]) =>
-        '<tr>' +
-        `<td style="padding:8px 0;color:#8a89a0;font-size:13px;vertical-align:top;width:38%;">${escapeHtml(label)}</td>` +
-        `<td style="padding:8px 0;color:#13112a;font-size:14px;word-break:break-all;">${escapeHtml(value)}</td>` +
-        '</tr>',
-    )
-    .join('');
+  const cells: DetailRow[] = [
+    ...(v.amount === null ? [{ label: t.network, value: v.network }] : []),
+    ...(v.paidFrom
+      ? [
+          {
+            label: t.paidFrom,
+            value: `${v.paidFrom.amount} ${v.paidFrom.asset} (${v.paidFrom.network})`,
+          },
+        ]
+      : []),
+    { label: t.date, value: `${when} UTC` },
+    { label: t.paymentId, value: v.paymentId, mono: true },
+    ...(v.txHash
+      ? [
+          {
+            label: t.transaction,
+            value: v.txHash,
+            mono: true,
+            ...(explorer ? { href: explorer } : {}),
+          },
+        ]
+      : []),
+  ];
+  const summary =
+    v.amount !== null ? `${v.amount} ${v.asset} · ${v.network}` : v.network;
 
-  const html =
-    `<!doctype html><html lang="${v.lang}"><head><meta charset="utf-8">` +
-    '<meta name="viewport" content="width=device-width, initial-scale=1.0">' +
-    `<title>${escapeHtml(t.subject)}</title></head>` +
-    `<body style="margin:0;background:#f6f6fb;font-family:'Poppins',Arial,sans-serif;color:#1a1830;">` +
-    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:32px 0;"><tr><td align="center">' +
-    '<table role="presentation" width="480" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #ececf3;">' +
-    '<tr><td style="padding:30px 34px 28px;">' +
-    `<div style="font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:#6b47ff;font-weight:600;">${escapeHtml(t.eyebrow)}</div>` +
-    `<h1 style="font-size:22px;margin:14px 0 6px;color:#13112a;">${escapeHtml(t.heading)}</h1>` +
-    `<p style="font-size:15px;line-height:1.6;color:#4a4862;margin:0 0 18px;">${escapeHtml(t.lead)}</p>` +
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${tableRows}</table>` +
-    links
-      .map(
-        ([label, url]) =>
-          `<p style="font-size:14px;margin:14px 0 0;"><a href="${escapeHtml(url)}" style="color:#13112a;text-decoration:underline;">${escapeHtml(label)}</a></p>`,
-      )
-      .join('') +
-    `<p style="font-size:13px;line-height:1.6;color:#8a89a0;margin:22px 0 0;">${escapeHtml(t.footnote)}</p>` +
-    '</td></tr></table></td></tr></table></body></html>';
+  const html = emailLayout(
+    {
+      lang: v.lang,
+      title: t.subject,
+      preheader: `${summary} · ${when} UTC`,
+      label: t.label,
+      footer: {
+        reason: t.footnote,
+        links: [{ label: t.privacy, href: 'https://cosmospay.lat/tos' }],
+      },
+    },
+    statusPill(t.eyebrow) +
+      heading(t.heading) +
+      paragraph(t.lead, 22) +
+      (v.amount !== null
+        ? amountBlock(
+            v.amount,
+            v.asset,
+            t.onNetwork.replace('{network}', v.network),
+          )
+        : '') +
+      details(cells) +
+      (paymentPage ? button(t.view, paymentPage) : ''),
+  );
 
   const text = [
     t.heading,

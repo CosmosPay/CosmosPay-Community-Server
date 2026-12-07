@@ -81,6 +81,11 @@ export const TERMINAL_WEBHOOK_EVENTS = [
   'PROTECTED_PAYMENT_RESOLVED',
   'PROTECTED_PAYMENT_EXPIRED',
   'PROTECTED_PAYMENT_CANCELLED',
+  // Durability: a checkout session ends once per status (a compare-and-swap),
+  // and the bus listener, every read and the sweep may all see it: the claim
+  // is also what makes them one notification.
+  'CHECKOUT_SESSION_COMPLETED',
+  'CHECKOUT_SESSION_EXPIRED',
 ] as const satisfies readonly WebhookEventType[];
 
 export type TerminalWebhookEventType = (typeof TERMINAL_WEBHOOK_EVENTS)[number];

@@ -641,6 +641,66 @@ export const API_ERROR_CASES: Readonly<Record<ApiErrorCode, ApiErrorCase>> = {
       'taxId must be a CUIT or CUIL: 11 digits whose check digit verifies (a company: a CUIT starting 30, 33 or 34)',
     path: '/v1/onramp/transfer/account',
   },
+  [ApiErrorCode.VerificationExists]: {
+    statuses: [409],
+    summary: 'A verification already exists on this network',
+    message:
+      'This account already started a verification on this network: read it with GET /v1/local-payments/verification.',
+    path: '/v1/local-payments/verification',
+  },
+  [ApiErrorCode.VerificationRequired]: {
+    statuses: [409],
+    summary: 'No verification has been started yet',
+    message:
+      'Start a verification first: POST /v1/local-payments/verification.',
+    path: '/v1/local-payments/verification/documents',
+  },
+  [ApiErrorCode.IdentityInUse]: {
+    statuses: [409],
+    summary: 'The tax id or email belongs to another account',
+    message:
+      'This tax id or email is already verified under another account. Sign in with that account.',
+    path: '/v1/local-payments/verification',
+  },
+  [ApiErrorCode.IdentityRefused]: {
+    statuses: [400],
+    summary: 'The person cannot be verified',
+    message: 'This person cannot be verified for local payments.',
+    path: '/v1/local-payments/verification',
+  },
+  [ApiErrorCode.AmountRequired]: {
+    statuses: [422],
+    summary: 'The QR or key has no amount of its own',
+    message: 'This QR has no amount of its own: preview it again with amount.',
+    path: '/v1/local-payments/qr-payments/preview',
+  },
+  [ApiErrorCode.PaymentDestinationInvalid]: {
+    statuses: [400],
+    summary: 'The QR or payment key cannot be paid',
+    message:
+      'This QR or payment key cannot be paid: it is unknown, expired or over the amount one payment may carry.',
+    path: '/v1/local-payments/qr-payments/preview',
+  },
+  [ApiErrorCode.PaymentLockExpired]: {
+    statuses: [409],
+    summary: 'The preview lapsed before it was paid',
+    message: 'This preview has expired: preview the QR again to pay it.',
+    path: '/v1/local-payments/qr-payments/cmi9a1b2c0001l70g3h4j5k6m/pay',
+  },
+  [ApiErrorCode.LocalAccountExists]: {
+    statuses: [409],
+    summary:
+      'The person already holds a local account in this currency elsewhere',
+    message:
+      'You already hold a local account in this currency, opened outside this Cosmos Pay account.',
+    path: '/v1/local-payments/accounts',
+  },
+  [ApiErrorCode.LocalPaymentsUnavailable]: {
+    statuses: [503],
+    summary: 'Local payments cannot be served right now',
+    message: 'Local payments are not available right now: retry shortly.',
+    path: '/v1/local-payments/verification',
+  },
 
   // --- payment requests paid from the payer's page, P2P (direct, `eldorado`) --
   [ApiErrorCode.SessionExpired]: {

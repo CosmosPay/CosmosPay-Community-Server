@@ -17,6 +17,7 @@ import {
   DEFAULT_KOYWE_MIN_ARS,
   DEFAULT_KOYWE_SANDBOX_NETWORK,
   DEFAULT_KOYWE_SANDBOX_TOKEN,
+  DEFAULT_MANTECA_API_URL,
   DEFAULT_KURU_BASE_URL,
   DEFAULT_ARC_LOG_BLOCK_RANGE,
   DEFAULT_ARC_RPC,
@@ -147,6 +148,20 @@ export interface KoyweEnvironmentConfig {
   organizationId: string;
   merchantId: string;
   /** The secret the webhook endpoint was registered with: deliveries are HMAC-SHA256 of the raw body under it. */
+  webhookSecret: string;
+}
+
+/**
+ * One environment of the regional payments partner (native plugin `manteca`):
+ * production (`MANTECA_*`) for the `public` network, the sandbox
+ * (`MANTECA_SANDBOX_*`) for `testnet`. An environment without its API key or
+ * its webhook secret serves nothing (`isMantecaEnvironmentComplete`).
+ */
+export interface MantecaEnvironmentConfig {
+  apiUrl: string;
+  /** Account-wide: kept only here, sent only in the provider's `md-api-key` header. */
+  apiKey: string;
+  /** The secret registered with the provider for webhooks: deliveries are HMAC-SHA256 under it. */
   webhookSecret: string;
 }
 
@@ -577,6 +592,15 @@ export interface AppConfig {
     sandboxNetwork: string;
     sandboxToken: string;
   };
+  /**
+   * The `manteca` native plugin: local payments in Latin America through the
+   * regional payments partner. This release verifies the account holder (the
+   * provider runs the KYC); every value is optional, and a network whose
+   * environment is incomplete serves nothing.
+   */
+  manteca: {
+    environments: Record<StellarNetwork, MantecaEnvironmentConfig>;
+  };
   /** The `trustless-work` native plugin: protected payments on Trustless Work V1. */
   trustlessWork: {
     networks: Record<StellarNetwork, TrustlessWorkNetworkConfig>;
@@ -923,6 +947,25 @@ function koyweEnvironment(network: StellarNetwork): KoyweEnvironmentConfig {
     secret: env('SECRET'),
     organizationId: env('ORGANIZATION_ID'),
     merchantId: env('MERCHANT_ID'),
+    webhookSecret: env('WEBHOOK_SECRET'),
+  };
+}
+
+/**
+ * One environment of the regional payments partner: `MANTECA_<name>` for
+ * production (`public`), `MANTECA_SANDBOX_<name>` for the sandbox (`testnet`).
+ * Relations between the values are checked when the plugin boots
+ * (`assertMantecaConfigConsistent`), not here.
+ */
+function mantecaEnvironment(network: StellarNetwork): MantecaEnvironmentConfig {
+  const prefix = network === 'public' ? 'MANTECA_' : 'MANTECA_SANDBOX_';
+  const env = (name: string) => process.env[`${prefix}${name}`]?.trim() ?? '';
+  return {
+    apiUrl: (env('API_URL') || DEFAULT_MANTECA_API_URL[network]).replace(
+      /\/+$/,
+      '',
+    ),
+    apiKey: env('API_KEY'),
     webhookSecret: env('WEBHOOK_SECRET'),
   };
 }
@@ -1373,6 +1416,12 @@ export default (): AppConfig => ({
     sandboxToken: (
       process.env.KOYWE_SANDBOX_TOKEN?.trim() || DEFAULT_KOYWE_SANDBOX_TOKEN
     ).toUpperCase(),
+  },
+  manteca: {
+    environments: {
+      public: mantecaEnvironment('public'),
+      testnet: mantecaEnvironment('testnet'),
+    },
   },
   trustlessWork: {
     networks: {

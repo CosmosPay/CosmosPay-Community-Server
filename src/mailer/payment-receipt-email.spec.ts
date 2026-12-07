@@ -18,6 +18,14 @@ const FIELDS = {
 
 const LANGS: ReceiptEmailLang[] = ['en', 'es', 'pt', 'fr', 'de', 'hi', 'zh'];
 
+/** The links a receipt carries besides the design's fixed cosmospay.lat ones. */
+function builtLinks(html: string): string[] {
+  const hrefs = [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+  return [...new Set(hrefs)]
+    .filter((h) => !h.startsWith('https://cosmospay.lat'))
+    .sort();
+}
+
 describe('renderPaymentReceiptEmail', () => {
   it.each(LANGS)('writes a full receipt in %s, naming no provider', (lang) => {
     const email = renderPaymentReceiptEmail({ ...FIELDS, lang });
@@ -36,10 +44,9 @@ describe('renderPaymentReceiptEmail', () => {
 
   it('links only the payment page and the explorer, and only https ones', () => {
     const email = renderPaymentReceiptEmail({ ...FIELDS, lang: 'en' });
-    const hrefs = [...email.html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
-    expect(hrefs).toEqual([
-      'https://payments.cosmospay.lat/cmh4x2k9a0001l70g8v5q3z2w',
+    expect(builtLinks(email.html)).toEqual([
       'https://basescan.org/tx/0xabc',
+      'https://payments.cosmospay.lat/cmh4x2k9a0001l70g8v5q3z2w',
     ]);
     const unsafe = renderPaymentReceiptEmail({
       ...FIELDS,
@@ -47,7 +54,8 @@ describe('renderPaymentReceiptEmail', () => {
       paymentUrl: 'javascript:alert(1)',
       explorerUrl: 'http://basescan.org/tx/0xabc',
     });
-    expect(unsafe.html).not.toContain('href=');
+    expect(builtLinks(unsafe.html)).toEqual([]);
+    expect(unsafe.html).not.toContain('javascript:');
     expect(unsafe.text).not.toContain('javascript:');
   });
 

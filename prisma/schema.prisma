@@ -35,6 +35,7 @@ model Consumer {
   liquidityOps     LiquidityPoolOperation[]
   zkPayments       ZkPayment[]
   usdt0Transfers   Usdt0Transfer[]
+  checkoutSessions CheckoutSession[]
 
   // DeFindex vault transactions built for this consumer (native plugin `defindex`).
   defindexTransactions DefindexTransaction[]
@@ -50,6 +51,13 @@ model Consumer {
   // Native plugin `koywe`: the provider account (merchant) its bank transfers
   // are paid into, one per network.
   bankTransferAccounts BankTransferAccount[]
+
+  // Native plugin `manteca`: the identity verification its local payments
+  // need, one per network.
+  localPaymentsVerifications LocalPaymentsVerification[]
+  localPaymentsRamps         LocalPaymentsRamp[]
+  localPaymentsQrPayments    LocalPaymentsQrPayment[]
+  localPaymentsAccounts      LocalPaymentsAccount[]
 
   // Protected payments this consumer created as the merchant, and the
   // transactions built for them (native plugin `trustless-work`).
@@ -241,6 +249,12 @@ enum WebhookEventType {
   PROTECTED_PAYMENT_DEADLINE_PASSED
   PROTECTED_PAYMENT_EXPIRED
   PROTECTED_PAYMENT_CANCELLED
+
+  // Checkout sessions (appended by `20261203230000_checkout_sessions`). Both are
+  // terminal (`TERMINAL_WEBHOOK_EVENTS`); COMPLETED may follow EXPIRED when a
+  // late payment lands on the session's payment intent.
+  CHECKOUT_SESSION_COMPLETED
+  CHECKOUT_SESSION_EXPIRED
 }
 
 enum WebhookDeliveryStatus {
@@ -2849,6 +2863,168 @@ model BankTransferCryptoAccount {
   @@map("bank_transfer_crypto_account")
 }
 
+// Native plugin `manteca`: local payments in Latin America through the
+// regional payments partner. A person's identity verification there, one per
+// consumer and network (the partner runs the KYC: the end-user model). Only
+// the partner's user number, the status, each known onboarding task, the
+// country and the last three digits of the tax id are kept: the tax id, the
+// email, the name and the documents go to the partner and nowhere else.
+model LocalPaymentsVerification {
+  id         String   @id @default(cuid())
+  consumerId String
+  consumer   Consumer @relation(fields: [consumerId], references: [id], onDelete: Cascade)
+  network    String
+
+  // ISO 3166-1 alpha-2 (`AR`), and the tax id's last three digits.
+  country   String
+  taxIdHint String
+
+  // The partner's user number, null until the partner answered the creation.
+  // This row's id is the user's `externalId` there, so a creation that died
+  // half way is found again by it.
+  providerUserId    String?
+  // `onboarding`, `active` or `inactive`.
+  status            String    @default("onboarding")
+  // `{ [task]: { required, status } }`, only the tasks this service publishes.
+  tasks             Json?
+  // The partner's own `updatedAt` of what was applied: an older delivery
+  // arriving late never overwrites a newer state.
+  providerUpdatedAt DateTime?
+  // When the partner was last asked (reads refresh at most every 30 seconds).
+  checkedAt         DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([consumerId, network])
+  @@unique([network, providerUserId])
+  @@map("local_payments_verification")
+}
+
+// Native plugin `manteca`: a purchase (local money in, a stablecoin out to the
+// person's own address) or a sale (a stablecoin in, local money out to the
+// person's own account), one synthetic operation at the regional payments
+// partner. The payout account is kept only as its last four characters.
+model LocalPaymentsRamp {
+  id         String   @id @default(cuid())
+  consumerId String
+  consumer   Consumer @relation(fields: [consumerId], references: [id], onDelete: Cascade)
+  network    String
+
+  // `buy` or `sell`; the stablecoin, the local currency, and the partner's
+  // name of the network the stablecoin moves on (`SOLANA`).
+  side          String
+  asset         String
+  currency      String
+  cryptoNetwork String
+  // A purchase: the address the stablecoin is delivered to.
+  address       String?
+  // A sale: the payout rail and the last four characters of the account.
+  payoutNetwork String?
+  payoutHint    String?
+  // What the caller asked: `fiat` or `token`, and the amount, a decimal string.
+  amountUnit    String
+  amount        String
+
+  // The caller's `Idempotency-Key` and a hash of the terms it was sent with.
+  idempotencyKey String?
+  requestHash    String
+
+  // The partner's synthetic, null until the partner answered the creation.
+  // This row's id is its `externalId` there, so a creation that died half
+  // way is found again by it.
+  syntheticId       String?
+  syntheticNumberId String?
+  // `creating`, `awaiting_deposit`, `processing`, `completed` or `cancelled`.
+  status            String    @default("creating")
+  depositAddress    String?
+  depositAlias      String?
+  depositExpiresAt  DateTime?
+  fiatAmount        String?
+  tokenAmount       String?
+  price             String?
+  // The stage error codes the partner reported (`C3`), never their text.
+  errorCodes        String[]  @default([])
+  providerUpdatedAt DateTime?
+  checkedAt         DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([consumerId, network, idempotencyKey])
+  @@unique([network, syntheticId])
+  @@index([consumerId, network, createdAt])
+  @@map("local_payments_ramp")
+}
+
+// Native plugin `manteca`: a merchant's local QR or payment key (QR 3.0, PIX,
+// Bre-B, Yape...) paid in local money from the person's stablecoin, through
+// the regional payments partner: previewed (the partner's lock), then paid
+// (one synthetic operation). The destination is kept only as a SHA-256 (a key
+// may be a phone, an email or a tax id); the merchant's name is shown to the
+// payer and kept, its tax id only as three digits.
+model LocalPaymentsQrPayment {
+  id         String   @id @default(cuid())
+  consumerId String
+  consumer   Consumer @relation(fields: [consumerId], references: [id], onDelete: Cascade)
+  network    String
+
+  destinationHash String
+  // The partner's rail (`QR3`, `PIX`...), the stablecoin paid with, and the
+  // partner's name of the network it is sent from when the payment waits for it.
+  rail            String?
+  asset           String
+  fundingNetwork  String
+  // The merchant as the lock decoded it.
+  recipientName   String?
+  recipientIdHint String?
+  // What the merchant receives, and what it costs.
+  localCurrency   String?
+  localAmount     String?
+  assetAmount     String?
+  price           String?
+
+  // The partner's lock, and until when it holds.
+  lockCode      String
+  lockExpiresAt DateTime
+
+  syntheticId       String?
+  // `previewed`, `creating`, `awaiting_deposit`, `processing`, `completed` or
+  // `cancelled`; `expired` is never stored (a preview past its lock reads it).
+  status            String    @default("previewed")
+  depositAddress    String?
+  // What the partner refunded, a decimal string in the stablecoin.
+  refundedAmount    String?
+  errorCodes        String[]  @default([])
+  providerUpdatedAt DateTime?
+  checkedAt         DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([network, syntheticId])
+  @@index([consumerId, network, createdAt])
+  @@map("local_payments_qr_payment")
+}
+
+// Every signed delivery of the regional payments partner's webhook, by the
+// SHA-256 of its body (its envelope has no id, and a retry repeats the body),
+// written before anything is applied: a redelivery is recognised and applied
+// once. The body itself is never stored.
+model LocalPaymentsWebhookEvent {
+  id      String @id
+  network String
+  event   String
+
+  // When it was applied; null for an event this release does not act on, or
+  // one whose application failed.
+  processedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([createdAt])
+  @@map("local_payments_webhook_event")
+}
+
 // ---------------------------------------------------------------------------
 // Protected payments (native plugin `trustless-work`). A merchant creates one;
 // the buyer's first fund call deploys a Trustless Work single-release contract
@@ -3051,4 +3227,108 @@ model PaymentPayerSession {
 
   @@index([intentId, createdAt])
   @@map("payment_payer_session")
+}
+
+/// A bank account of the person's own in local money (native plugin `manteca`):
+/// a CVU, PIX key, CLABE or Bre-B key at the regional payments partner. One per
+/// consumer, network and currency. Its id is the partner's `externalId`.
+model LocalPaymentsAccount {
+  id         String   @id @default(cuid())
+  consumerId String
+  consumer   Consumer @relation(fields: [consumerId], references: [id], onDelete: Cascade)
+  network    String
+  currency   String
+
+  // `pending`, `active`, `failed` or `inactive`.
+  status            String    @default("pending")
+  providerAccountId String?
+  // The network the account is reached on (`BANK_TRANSFER`, `PIX`, `BREB`...).
+  rail              String?
+  // What the person shares to be paid: the CVU, PIX key or CLABE, its alias,
+  // and (Brazil) the static PIX code. The account holder's tax id is not kept.
+  address           String?
+  alias             String?
+  qrCode            String?
+  checkedAt         DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  transfers LocalPaymentsAccountTransfer[]
+
+  @@unique([consumerId, network, currency])
+  @@unique([network, address])
+  @@map("local_payments_account")
+}
+
+/// Money into or out of a local account, as the partner reported it. Only the
+/// last characters of the counterparty's account are kept: no name, no tax id.
+model LocalPaymentsAccountTransfer {
+  id        String               @id @default(cuid())
+  accountId String
+  account   LocalPaymentsAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  network   String
+
+  providerTransferId String
+  // `deposit` or `withdrawal`; `pending`, `completed` or `cancelled`.
+  direction          String
+  status             String
+  currency           String
+  amount             String
+  // What is still delivered after returns; equals `amount` until one.
+  filledAmount       String
+  counterpartyHint   String?
+  providerCreatedAt  DateTime?
+  providerUpdatedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([network, providerTransferId])
+  @@index([accountId, createdAt])
+  @@map("local_payments_account_transfer")
+}
+
+/// One purchase a merchant asks to be paid (`/v1/checkout/sessions`), offered
+/// to the buyer in every way the merchant can be paid. Its id (a uuid) is the
+/// capability the keyless page reads it by.
+model CheckoutSession {
+  id         String   @id @default(uuid())
+  consumerId String
+  consumer   Consumer @relation(fields: [consumerId], references: [id], onDelete: Cascade)
+  network    String
+
+  // `open`, `completed` or `expired`; an `open` row past `expiresAt` reads `expired`.
+  status String @default("open")
+
+  // The price, paid to the merchant's wallet: its amount, chain, address and
+  // asset as the session's payment intent normalized them.
+  amount      String
+  chain       String
+  destination String
+  asset       String?
+  assetIssuer String?
+
+  description String?
+  reference   String?
+  successUrl  String?
+  cancelUrl   String?
+
+  idempotencyKey String?
+  requestHash    String
+
+  paymentIntentId String?   @unique
+  completedMethod String?
+  completedAt     DateTime?
+  // When the terminal webhook (COMPLETED or EXPIRED) of the current status was handed to the emitter.
+  notifiedAt      DateTime?
+  expiresAt       DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([consumerId, network, idempotencyKey])
+  @@index([consumerId, network, createdAt])
+  @@index([status, expiresAt])
+  @@map("checkout_session")
 }

@@ -767,6 +767,37 @@ class EnvironmentVariables {
   @IsIn(['USDC', 'USDT', 'usdc', 'usdt'])
   KOYWE_SANDBOX_TOKEN?: string;
 
+  // --- Local payments (native plugin `manteca`) ---
+  // The types only. Every value is optional: a network whose API key or
+  // webhook secret is missing serves nothing. That the two webhook secrets
+  // differ is checked when the plugin boots (`assertMantecaConfigConsistent`).
+  @ValidateIf(isSet)
+  @IsUrl(URL_OPTIONS)
+  MANTECA_API_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  MANTECA_API_KEY?: string;
+
+  /** Chosen by the operator and registered with the provider: long and random. */
+  @ValidateIf(isSet)
+  @IsString()
+  @MinLength(32)
+  MANTECA_WEBHOOK_SECRET?: string;
+
+  @ValidateIf(isSet)
+  @IsUrl(URL_OPTIONS)
+  MANTECA_SANDBOX_API_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  MANTECA_SANDBOX_API_KEY?: string;
+
+  @ValidateIf(isSet)
+  @IsString()
+  @MinLength(32)
+  MANTECA_SANDBOX_WEBHOOK_SECRET?: string;
+
   /** Let Cosmos Pay's own merchant (KOYWE_MERCHANT_ID) take the requests of sellers without an account. */
   @ValidateIf(isSet)
   @IsBooleanString()

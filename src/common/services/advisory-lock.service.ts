@@ -119,4 +119,6 @@ export enum AdvisoryLockKey {
   // 881_022 is the deposit slots' two-key class (`PAYMENT_DEPOSIT_LOCK_CLASS`).
   PaymentReceiptSweeper = 881_023,
   SandboxDepositObserver = 881_024,
+  // 881_025 is the receipts' per-recipient class (`PAYMENT_RECEIPT_LOCK_CLASS`).
+  CheckoutSessionSweeper = 881_026,
 }

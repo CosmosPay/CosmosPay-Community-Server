@@ -81,6 +81,8 @@ src/
   payment-intents/                payment intents on Stellar, Solana and Monad: controller, service, DTOs,
                                   per-chain link builders and verifiers, the observer — emits events
                                   + GET /v1/payment-links/{id}: the payer's view, read with no API key
+  checkout-sessions/              checkout sessions: una compra ofrecida en todas las formas en que cobra el comercio,
+                                  un webhook; GET /v1/payment-links/checkout-sessions/{id}: la vista del comprador, sin clave
   chains/                         chain list, per-chain address rules, units, message signatures, JSON-RPC
   solana/                         Solana RPC client (cluster-checked), Solana Pay links
   evm/                            EVM RPC client for Monad (chain-id-checked), EIP-681 links
@@ -123,6 +125,8 @@ src/
     eldorado/                     on-ramp y off-ramp P2P: moneda local y stablecoins en El Dorado (Arbitrum)
     koywe/                        transferencias bancarias en ARS para cobros con QR: cuentas de vendedores (KYB alojado),
                                   instrucciones de depósito, webhook firmado del socio, conversión al token, barrido
+    manteca/                      pagos locales en América Latina: la verificación de identidad del titular
+                                  en el socio de pagos regionales, el webhook firmado del socio
     trustless-work/               protected payments on Trustless Work (Stellar): client, envelope checks,
                                   sync / expiry / deadline jobs, the keyless buyer routes, admin/
   health/                         liveness/readiness probes (@Public)
@@ -164,6 +168,7 @@ se regenera a partir de los controllers y DTOs en cada ejecución de CI
 | --------------------- | ------------------------ | --------------------------------------------------------- |
 | Intenciones de pago   | `/v1/payment-intents`    | Intenciones `pay` en Stellar (SEP-7), Solana (Solana Pay) y Monad (EIP-681), `tx` SEP-7, validación, observador on-chain |
 | Enlaces de pago       | `/v1/payment-links`      | Una intención de pago tal como la ve quien paga, para páginas de checkout alojadas, y un cobro P2P en moneda local (`/fiat/{id}`) — sin API key (`@Public`) |
+| Checkout sessions | `/v1/checkout/sessions` | Una compra ofrecida en todas las formas en que cobrás, un webhook; la página del comprador lee `/v1/payment-links/checkout-sessions/{id}` (`@Public`) |
 | Swaps                 | `/v1/swaps`              | Cotización de path payment, construcción del XDR sin firmar, envío del firmado · Solana vía Jupiter, Monad vía Kuru Flow |
 | Swaps entre redes | `/v1/cross-chain-swaps` | Entre 35 redes a través de NEAR Intents (Stellar, Solana, Monad, redes EVM, Bitcoin y las monedas UTXO, ...): cotización, dirección de depósito, estado |
 | USDT0                 | `/v1/usdt0`              | USDT0 desde Stellar a 21 redes EVM a través de LayerZero (USDT nativo en Ethereum), solo mainnet: cotización, construcción, envío, estado |
@@ -239,6 +244,10 @@ consola llega a ella. Las rutas usan la forma `{param}` de OpenAPI.
 | GET | `/v1/assets` | — | ✓ |
 | GET | `/v1/balances` | `payments:read` |  |
 | POST | `/v1/blindpay/webhooks` | ninguno — `@Public()`, firma Svix |  |
+| GET | `/v1/checkout/sessions` | `payments:read` |  |
+| POST | `/v1/checkout/sessions` | `payments:write` |  |
+| GET | `/v1/checkout/sessions/{id}` | `payments:read` |  |
+| POST | `/v1/checkout/sessions/{id}/expire` | `payments:write` |  |
 | GET | `/v1/cross-chain-swaps` | `swaps:read` |  |
 | POST | `/v1/cross-chain-swaps` | `swaps:write` | ✓ |
 | GET | `/v1/cross-chain-swaps/assets` | `swaps:read` | ✓ |
@@ -288,6 +297,22 @@ consola llega a ella. Las rutas usan la forma `{param}` de OpenAPI.
 | POST | `/v1/defindex/vaults/{vault}/deposit` | uno de `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/vaults/{vault}/withdraw` | uno de `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/submit` | uno de `liquidity:write`, `swaps:write` |  |
+| GET | `/v1/local-payments/accounts` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/accounts` | `onramp:write` | ✓ |
+| GET | `/v1/local-payments/accounts/{id}` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/accounts/{id}/transfers` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/qr-payments` | `offramp:read` | ✓ |
+| POST | `/v1/local-payments/qr-payments/preview` | `offramp:write` | ✓ |
+| GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | ✓ |
+| POST | `/v1/local-payments/qr-payments/{id}/pay` | `offramp:write` | ✓ |
+| GET | `/v1/local-payments/ramps` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/ramps` | `onramp:write` | ✓ |
+| GET | `/v1/local-payments/ramps/quote` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/ramps/{id}` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/verification` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/verification` | `onramp:write` | ✓ |
+| POST | `/v1/local-payments/verification/documents` | `onramp:write` | ✓ |
+| POST | `/v1/local-payments/webhooks` | ninguno: `@Public()`, firmado por el socio de pagos regionales; fuera del contrato OpenAPI |  |
 | GET | `/v1/logs` | `payments:read` |  |
 | GET | `/v1/logs/webhooks` | `webhooks:read` |  |
 | GET | `/v1/offramp/p2p/market` | `offramp:read` | ✓ |
@@ -345,6 +370,7 @@ consola llega a ella. Las rutas usan la forma `{param}` de OpenAPI.
 | POST | `/v1/payment-links/{id}/deposits` | ninguno: `@Public()`, presupuesto por dirección de cliente |  |
 | GET | `/v1/payment-links/{id}/deposits/{depositId}` | ninguno: `@Public()`, presupuesto por dirección de cliente |  |
 | POST | `/v1/payment-links/{id}/payer` | ninguno: `@Public()`, presupuesto por dirección de cliente |  |
+| GET | `/v1/payment-links/checkout-sessions/{id}` | ninguno: `@Public()`, presupuesto por dirección de cliente |  |
 | GET | `/v1/payment-links/fiat/{id}` | ninguno: `@Public()`, presupuesto por dirección de cliente |  |
 | POST | `/v1/payment-links/fiat/{id}/sessions` | ninguno: `@Public()`, presupuesto por dirección de cliente |  |
 | POST | `/v1/payment-links/fiat/{id}/direct/login` | ninguno: `@Public()`, presupuesto por dirección de cliente |  |
@@ -650,7 +676,7 @@ Tipos de evento: `PAYMENT_INTENT_CREATED`, `PAYMENT_INTENT_UPDATED`,
 `SWAP_FAILED`, `LIQUIDITY_CREATED`, `LIQUIDITY_SUBMITTED`, `LIQUIDITY_SUCCEEDED`,
 `LIQUIDITY_FAILED`, `CROSS_CHAIN_SWAP_CREATED`, `CROSS_CHAIN_SWAP_UPDATED`, `CROSS_CHAIN_SWAP_SUCCEEDED`, `CROSS_CHAIN_SWAP_REFUNDED`, `CROSS_CHAIN_SWAP_FAILED`, `CROSS_CHAIN_SWAP_EXPIRED`, además de los provenientes de BlindPay `RECEIVER_UPDATED`,
 `PAYIN_CREATED`, `PAYIN_UPDATED`, `PAYIN_COMPLETED`, `PAYOUT_CREATED`,
-`PAYOUT_UPDATED` y `PAYOUT_COMPLETED`, `ZK_PAYMENT_SUCCEEDED`, y los de los pagos protegidos (`PROTECTED_PAYMENT_CREATED`, `PROTECTED_PAYMENT_FUNDED`, `PROTECTED_PAYMENT_SHIPPED`, `PROTECTED_PAYMENT_APPROVED`, `PROTECTED_PAYMENT_RELEASED`, `PROTECTED_PAYMENT_DISPUTED`, `PROTECTED_PAYMENT_RESOLVED`, `PROTECTED_PAYMENT_DEADLINE_PASSED`, `PROTECTED_PAYMENT_EXPIRED`, `PROTECTED_PAYMENT_CANCELLED`). La lista autoritativa es el enum
+`PAYOUT_UPDATED` y `PAYOUT_COMPLETED`, `ZK_PAYMENT_SUCCEEDED`, y los de los pagos protegidos (`PROTECTED_PAYMENT_CREATED`, `PROTECTED_PAYMENT_FUNDED`, `PROTECTED_PAYMENT_SHIPPED`, `PROTECTED_PAYMENT_APPROVED`, `PROTECTED_PAYMENT_RELEASED`, `PROTECTED_PAYMENT_DISPUTED`, `PROTECTED_PAYMENT_RESOLVED`, `PROTECTED_PAYMENT_DEADLINE_PASSED`, `PROTECTED_PAYMENT_EXPIRED`, `PROTECTED_PAYMENT_CANCELLED`, y los de checkout sessions `CHECKOUT_SESSION_COMPLETED` y `CHECKOUT_SESSION_EXPIRED`). La lista autoritativa es el enum
 `WebhookEventType` en `prisma/schema.prisma`.
 
 **Cuerpos provenientes de BlindPay.** `RECEIVER_UPDATED` / `PAYIN_*` / `PAYOUT_*`
@@ -1094,6 +1120,16 @@ La ruta entre redes no tiene red de pruebas, así que el enlace de una clave `de
 - **Dónde se liquida.** USDC de prueba en Sepolia, Base Sepolia, Arbitrum Sepolia, OP Sepolia, Polygon Amoy, Avalanche Fuji, Plasma Testnet, X Layer Testnet, XRP Ledger Testnet, NEAR Testnet, Sui Testnet y Aptos Testnet, y en Monad Testnet como red desde la que pagar (un enlace en Monad se paga de forma nativa). cUSD en BNB Smart Chain Testnet, Gnosis Chiado, Berachain Bepolia y Robinhood Chain Testnet, una vez que `SANDBOX_CUSD_ADDRESSES` nombra su despliegue. Cada USDC de prueba respondió on-chain su símbolo y sus 6 decimales. Cada nodo se comprueba antes de confiar en él, así que ningún cliente del sandbox puede llegar a una mainnet: el chain id EVM (también comprobado contra chainlist), el `network_id` 1 del XRP Ledger, el `chain_id` `testnet` de NEAR, el identificador de cadena de la testnet de Sui, el `chain_id` 2 de Aptos. La red de prueba de Scroll se apagó, así que un enlace en Scroll no se liquida. Abstract (EraVM), HyperCore, Starknet (su USDC de prueba existe, pero pagar desde la tesorería necesita una cuenta de Starknet desplegada y firmas con la curva Stark) y las demás redes todavía no se liquidan; la ruta de redes da el motivo.
 - **Operarlo.** La tesorería hace cada pago y reembolso, así que necesita el gas y la stablecoin de prueba de cada red; una tesorería sin fondos solo hace esperar a los depósitos (una transferencia que todavía no puede pagar no se firma). En las redes EVM es la dirección de `SANDBOX_TREASURY_PRIVATE_KEY`; en el XRP Ledger, NEAR, Sui y Aptos es una clave propia por red, derivada de esa (HKDF-SHA256 etiquetada con la red), así que no hace falta otra variable. `npm run sandbox:keys -- --out <file>` crea la semilla, la tesorería y una clave de despliegue de cUSD en un archivo fuera del repo, `npm run sandbox:status -- --secrets-file <file>` imprime la dirección y los saldos de la tesorería en cada red, y `npm run sandbox:deploy-cusd -- --network bsc --secrets-file <file>` despliega cUSD e imprime la entrada de `SANDBOX_CUSD_ADDRESSES`. Sin configurar, el sandbox está apagado y cada red que se paga con direcciones de depósito responde `available: false` a una clave `dev`.
 - **Por red.** El XRP Ledger y NEAR necesitan una preparación única una vez que la tesorería tiene su moneda de gas: `npm run sandbox:prepare -- --secrets-file <file>` agrega la trustline del USDC de prueba en el XRP Ledger (hasta entonces el pago de un pagador a la tesorería falla en su propia wallet, y conserva sus fondos) y registra la tesorería en el USDC de prueba en NEAR. En el XRP Ledger un pago espera hasta que la cuenta del comercio tenga una trustline del USDC de prueba (solo esa cuenta puede agregarla) y acepte pagos sin autorización de depósito. En NEAR una cuenta debe estar registrada en el token antes de poder tenerlo: la tesorería registra cada cuenta de depósito mientras espera al pagador, y cada pago y reembolso registra a su destinatario en la misma transacción. En Sui la tesorería solo gasta objetos coin: el SUI o USDC de prueba acreditado al saldo de su dirección no se gasta, y `sandbox:status` lo muestra aparte. Sui se lee a través de su servicio GraphQL, ya que sus nodos públicos ya no responden JSON-RPC. Los depósitos de los pagadores quedan en sus direcciones de depósito, y en el XRP Ledger en la tesorería (todavía no hay barrido).
+
+### Checkout sessions: una compra, todas las formas de pagarla
+
+`POST /v1/checkout/sessions` es un checkout alojado: el comercio dice qué cobra (`amount` de un activo en `chain`, a su propio `destination`), adónde va el comprador después (`successUrl`, `cancelUrl`) y su propia `reference`, y manda al comprador a `url`. Pague como pague el comprador, la sesión termina `completed` (`CHECKOUT_SESSION_COMPLETED`) o `expired` (`CHECKOUT_SESSION_EXPIRED`), con un webhook durable cada una.
+
+- **Métodos.** Esta versión ofrece `crypto`: el payment intent de la sesión, pagado desde cualquier wallet en su red o desde otra red con una dirección de depósito. Los métodos fiat llegan en versiones posteriores y aparecen en `methods` sin cambios del lado del comercio.
+- **Un intent por sesión.** El intent se crea con la clave del comercio bajo un memo derivado del id de la sesión, la clave de idempotencia del intent, así que un reintento nunca crea otro. La sesión nunca dura más que él: `expiresAt` es el vencimiento del intent salvo que `expiresInMinutes` pida menos.
+- **Cierre.** Con el `PAYMENT_INTENT_SUCCEEDED` del intent, con cualquier lectura y con un barrido que corre al ritmo del observador (`OBSERVER_ENABLED`) y además vence las sesiones pasadas de `expiresAt`. Un pago que llega después completa una sesión `expired`: el dinero llegó al comercio. `POST /v1/checkout/sessions/{id}/expire` primero cancela el intent, así una orden cancelada no se puede pagar.
+- **La página.** `GET /v1/payment-links/checkout-sessions/{id}` es la vista del comprador, leída sin clave bajo la ruta sin clave `/v1/payment-links/`: el uuid de la sesión es la capacidad, y no lleva `reference`, wallet ni cuenta.
+- El mismo `Idempotency-Key` con los mismos términos responde la misma sesión; con otros términos, `409 idempotency_conflict`. La clave pública compartida se rechaza.
 
 ### Inicio de sesión de la wallet en Solana y Monad
 
@@ -2473,6 +2509,43 @@ Quien paga en Argentina paga un cobro con QR en pesos por transferencia bancaria
 - **El webhook.** `POST /v1/onramp/transfer/webhooks` es `@Public()` y queda fuera del contrato OpenAPI. Una entrega se acepta solo cuando `Koywe-Signature` es el HMAC-SHA256 en hex minúscula del cuerpo crudo bajo `KOYWE_WEBHOOK_SECRET` o `KOYWE_SANDBOX_WEBHOOK_SECRET`, comparado en tiempo constante; el secreto que verifica decide la red. Cualquier otra cosa es `401 webhook_signature_invalid`. El id de cada sobre se guarda antes de aplicar nada (una reentrega no cambia nada), la respuesta sale enseguida y las llamadas al socio corren después; solo un fallo al guardarlo responde `5xx`, para que el socio la reenvíe.
 - **Conversiones trabadas.** La política de aprobación del socio debe permitir, para el usuario de API, crear comercios, disparar el KYB, crear cuentas virtuales, cuentas CRYPTO y órdenes ONRAMP en todos los comercios. Una orden o una cuenta que la política retiene deja la transferencia en `converting` con el motivo, registrado como error. Un barrido (cada minuto, con `OBSERVER_ENABLED`) reintenta las conversiones sin orden (desde un minuto, duplicando, como mucho una hora), vuelve a leer las órdenes sin terminar tras diez minutos y los KYB pendientes cada diez minutos. Una orden fallida deja el cobro en `processing` con los pesos en el saldo del comercio: operaciones.
 - **Pasos del operador.** Registrar el webhook una vez por entorno con `npm run bank-transfer:webhook -- register --network testnet` (y `public`); firma con el secreto de webhook de ese entorno, y `list` y `ping --id <id>` lo comprueban. El gateway necesita una ruta sin clave exactamente para `POST /v1/onramp/transfer/webhooks` que pase el cuerpo sin cambios; `/v1/payment-links/*` ya es sin clave. En el sandbox, `npm run bank-transfer:simulate -- --merchant <id> --amount 6000 --document 20123456786` dispara un depósito de punta a punta. Los scripts no imprimen ningún secreto.
+## Pagos locales en América Latina
+
+> **Un plugin nativo.** Todo lo de esta sección es el plugin `manteca`
+> (`src/native-plugins/manteca/`), que se sirve solo cuando `PLUGINS_ENABLED` incluye `manteca`.
+> Sus rutas, sus errores y el contrato publicado llaman al proveedor "el socio de pagos
+> regionales"; solo sus variables y su slug llevan su nombre.
+
+El socio de pagos regionales mueve dinero local en América Latina: rampas entre moneda local y stablecoins, pagos con QR locales (QR 3.0, PIX, Yape, Bre-B y otros) y cuentas virtuales. Cada uno necesita antes al titular verificado, así que esta versión sirve ese paso: la persona se registra en el socio, que hace el KYC (su modelo de usuario final), y el webhook del socio informa cada tarea a medida que avanza. Sobre esa verificación sirve las rampas: compras (entra moneda local, sale USDC o USDT a la dirección propia de la persona) y ventas (entra la stablecoin, sale moneda local a la cuenta propia de la persona). También paga los QR y las claves de pago locales de los comercios con la stablecoin de la persona. Y abre cuentas bancarias propias de la persona en moneda local, en las que cualquiera puede pagarle.
+
+| Método | Ruta | Scope | Para qué |
+| ------ | ---- | ----- | -------- |
+| GET | `/v1/local-payments/verification` | `onramp:read` | En qué está la verificación: estado, tareas, lo que falta |
+| POST | `/v1/local-payments/verification` | `onramp:write` | Iniciarla: país, identificación tributaria, email y, opcionalmente, datos personales |
+| POST | `/v1/local-payments/verification/documents` | `onramp:write` | Un enlace de un solo uso para subir un lado del documento de identidad |
+| GET | `/v1/local-payments/ramps/quote` | `onramp:read` | El precio actual de una orden y su otro lado (indicativo) |
+| POST | `/v1/local-payments/ramps` | `onramp:write` | Abrir una compra o una venta (respeta `Idempotency-Key`); necesita una verificación `active` |
+| GET | `/v1/local-payments/ramps` | `onramp:read` | Las rampas del llamador en la red de la clave, la más nueva primero |
+| GET | `/v1/local-payments/ramps/{id}` | `onramp:read` | Una rampa, refrescada desde el socio mientras está abierta |
+| POST | `/v1/local-payments/qr-payments/preview` | `offramp:write` | Decodificar y cotizar el QR o la clave de pago de un comercio (el lock del socio) |
+| POST | `/v1/local-payments/qr-payments/{id}/pay` | `offramp:write` | Pagar una vista previa, una sola vez |
+| GET | `/v1/local-payments/qr-payments` | `offramp:read` | Los pagos con QR del llamador en la red de la clave, el más nuevo primero |
+| GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | Un pago con QR, refrescado desde el socio mientras está en curso |
+| POST | `/v1/local-payments/accounts` | `onramp:write` | Abrir una cuenta bancaria propia de la persona en una moneda, o responder la que ya tiene |
+| GET | `/v1/local-payments/accounts` | `onramp:read` | Las cuentas locales del llamador en la red de la clave |
+| GET | `/v1/local-payments/accounts/{id}` | `onramp:read` | Una cuenta local, refrescada desde el socio mientras está `pending` |
+| GET | `/v1/local-payments/accounts/{id}/transfers` | `onramp:read` | El dinero que entra y sale de ella, el más nuevo primero |
+| POST | `/v1/local-payments/webhooks` | ninguno (`@Public()`, firmado) | Los cambios de estado y de onboarding de los usuarios del socio |
+
+- **Una persona por cuenta y red.** Una clave de producción verifica en la producción del socio; una de sandbox, en su sandbox. La clave pública compartida se rechaza con `403 account_required`: todas las wallets anónimas son ese único consumidor. Una identificación tributaria o un email ya verificados en otra cuenta dan `409 identity_in_use`; una persona que el socio no puede verificar da `400 identity_refused`, sin decir el motivo.
+- **Qué se guarda.** El número de usuario del socio, el estado, cada tarea publicada, el país y los últimos tres dígitos de la identificación tributaria (`local_payments_verification`). La identificación tributaria, el email, los datos personales y el documento van al socio y a ningún otro lado: el documento se sube directo al enlace de un solo uso del socio (90 segundos), nunca a través de este servicio, y el texto de error del socio nunca se registra ni se reenvía.
+- **Rampas.** Cada rampa es una operación que el socio corre de punta a punta: espera el dinero en `deposit` (moneda local a una cuenta bancaria, alias o código de pago en una compra; la stablecoin a la dirección de depósito propia de la persona en `network` en una venta), ordena y paga. Una compra entrega USDC o USDT en Stellar, Solana, Ethereum, Polygon, Base, Arbitrum, BNB Chain o Tron (cada red lleva solo las stablecoins que el socio lista para ella) a la `address` pedida; una venta paga ARS, BRL, MXN, CLP, PEN o COP a la cuenta propia de la persona, de la que se guardan solo los últimos cuatro caracteres. Una venta todavía no se puede fondear en Stellar, hasta que el socio confirme cómo distingue un depósito allí. Estados: `creating`, `awaiting_deposit`, `processing`, `completed`, `cancelled`, movidos por el `SYNTHETIC_STATUS_UPDATE` del socio y por las lecturas (como mucho cada 15 segundos mientras está abierta). El id de la rampa es el `externalId` de la operación en el socio, así que una creación que no tuvo respuesta se encuentra de nuevo por él; la misma `Idempotency-Key` con los mismos términos responde la misma rampa, y con otros términos da `409 idempotency_conflict`. Las cotizaciones son indicativas: la orden vuelve a cotizar cuando corre.
+- **Pagos con QR.** El QR o la clave de pago de un comercio (QR 3.0, PIX, Bre-B, Yape y Plin, QR de Paraguay y Bolivia) primero se previsualiza: el socio lo decodifica y bloquea su precio, y quien paga ve el nombre del comercio, lo que el comercio recibe y lo que cuesta en USDC o USDT, hasta `expiresAt`. Un QR sin monto propio da `422 amount_required` hasta que se envía `amount`; uno que el socio no puede pagar da `400 payment_destination_invalid`. Pagar una vista previa corre una operación del socio, una sola vez (una segunda llamada la responde tal como está; pasado el lock, `409 payment_lock_expired`). El socio debita el saldo de la persona en la stablecoin; donde su configuración de empresa hace que el pago espere un depósito, el pago queda en `awaiting_deposit` con la dirección de depósito propia de la persona en la red que eligió, y la wallet envía la stablecoin ahí, así que el dinero queda en la wallet hasta ese momento. Del destino se guarda solo un SHA-256 (una clave puede ser un teléfono, un email o una identificación tributaria), y de la identificación tributaria del comercio, tres dígitos. `PAYMENT_REFUND` suma a `refundedAmount`; un reembolso total queda `cancelled`.
+- **Cuentas locales.** Una persona verificada abre una cuenta bancaria propia en moneda local: un CVU (ARS, Argentina), una clave PIX (BRL, Brasil), una CLABE (MXN, México) o una llave Bre-B (COP, Colombia). Cualquiera puede pagarle ahí desde un banco o una app de pagos. El socio la abre para la persona ya verificada (una por persona y moneda; pedirla de nuevo responde la que ya tiene, y una `failed` se vuelve a abrir con el mismo id). Queda `pending` mientras el banco la registra, y sus `details` (número, alias y, en Brasil, un código PIX estático) aparecen cuando está `active`. Una que la persona abrió fuera de esta cuenta de Cosmos Pay da `409 local_account_exists`. El `VIRTUAL_ACCOUNT_STATUS_UPDATE` del socio solo mueve una cuenta hacia adelante (el evento no trae hora), `VIRTUAL_ACCOUNT_TRANSFER_STATUS` registra cada transferencia por la cuenta que movió, y `VIRTUAL_ACCOUNT_TRANSFER_REVERTED` solo baja `filledAmount` (si no queda nada: `cancelled`). De una transferencia se guardan solo los montos, el estado y los últimos cuatro caracteres de la cuenta del otro lado: ni nombre ni identificación tributaria. Convertir la moneda local en stablecoin todavía no se ofrece: espera la respuesta del socio sobre cómo el saldo de una cuenta se usa en una compra.
+- **Una creación que muere a mitad de camino no se pierde.** El id de la fila es el `externalId` de la persona en el socio. Cuando el socio no responde una creación, la fila se conserva y el intento siguiente adopta a la persona que pudo haber creado; un rechazo borra la fila para que se pueda intentar de nuevo.
+- **El webhook.** `POST /v1/local-payments/webhooks` es `@Public()` y queda fuera del contrato OpenAPI. Una entrega se acepta solo cuando `md-webhook-signature` es el HMAC-SHA256 en hex, con `MANTECA_WEBHOOK_SECRET` o `MANTECA_SANDBOX_WEBHOOK_SECRET`, del cuerpo o de su serialización con claves ordenadas (el socio documenta ambas); el secreto que verifica decide la red. Cualquier otra cosa es `401 webhook_signature_invalid`, que el socio no reintenta. El sobre no trae id, así que cada entrega se guarda por el SHA-256 de su cuerpo antes de aplicarse, y un reintento se aplica una sola vez. Un informe más viejo nunca pisa un estado más nuevo (el `updatedAt` del socio), y un evento que trae solo parte del usuario nunca borra el resto. Las lecturas se refrescan desde el socio como mucho cada 30 segundos y sirven el último estado conocido mientras no se lo puede alcanzar.
+- **Pasos del operador.** Definir `MANTECA_SANDBOX_API_KEY` y `MANTECA_SANDBOX_WEBHOOK_SECRET` (y el par de producción), agregar `manteca` a `PLUGINS_ENABLED` y registrar `<gateway>/v1/local-payments/webhooks` en el socio con el secreto de ese entorno (su `PATCH /crypto/v2/company`, `notificationInfo`). El gateway necesita una ruta sin clave exactamente para `POST /v1/local-payments/webhooks` que pase el cuerpo sin cambios; puede admitir solo las cuatro direcciones de webhook del socio (`18.229.68.94`, `15.229.180.233`, `177.71.146.43`, `18.230.111.80`).
+
 ## Plugins — extensiones bajo un slug
 
 Otros equipos integran su tecnología en este servicio como un **plugin**: una carpeta
@@ -2703,6 +2776,7 @@ misma lista `PLUGINS_ENABLED` que los plugins aislados.
 | `defindex` | `/v1/defindex`: vaults de DeFindex en Stellar |
 | `eldorado` | `/v1/onramp/p2p` y `/v1/offramp/p2p`: tokens en todas las cadenas que lista el mercado P2P de El Dorado, comprados y vendidos por moneda local; cobros con QR, pagados a través de `/v1/payment-links/fiat/{id}` (sin key); el webhook de órdenes del mercado |
 | `koywe` | `/v1/onramp/transfer/account` y el `/v1/payment-links/fiat/{id}/transfers` sin clave: solicitudes de pago cobradas por transferencia bancaria en ARS a la cuenta propia del vendedor en el socio de transferencias, convertidas al token de la solicitud; el webhook del socio. Requiere `eldorado` |
+| `manteca` | `/v1/local-payments/verification` y `/v1/local-payments/ramps`: la verificación de identidad del titular en el socio de pagos regionales, compras y ventas de USDC y USDT por moneda local en América Latina, y `/v1/local-payments/qr-payments`, QR de comercios pagados con la stablecoin, y `/v1/local-payments/accounts`, cuentas bancarias propias de la persona en moneda local; el webhook del socio |
 | `trustless-work` | `/v1/protected-payments`, `/v1/protected-payment-links` (sin key) y `/v1/admin/protected-payments`: pagos protegidos sobre Trustless Work (Stellar) |
 
 - **Si no está en la lista, no existe.** Un plugin nativo que `PLUGINS_ENABLED` no
@@ -2743,6 +2817,36 @@ misma lista `PLUGINS_ENABLED` que los plugins aislados.
 - **`MAIL_RESEND_API_KEY` ya no se lee.** Todo correo que envía este servicio (códigos de inicio de sesión del wallet, códigos de recuperación, recuperación de alias, comprobantes de pago) sale por SMTP (`MAIL_SMTP_HOST`, `MAIL_SMTP_PORT`, `MAIL_SMTP_SECURE`, `MAIL_SMTP_USER`, `MAIL_SMTP_PASS`). En producción es el servidor de correo propio de Cosmos, solo de envío (Postfix con DKIM), en el mismo host, así que no hay cuota de envío de terceros; los límites propios de cada puerta siguen.
 - **Cambia el entorno antes de desplegar.** La versión que corre hoy ya envía por SMTP cuando `MAIL_RESEND_API_KEY` no está definida: define `MAIL_SMTP_*` y el nuevo `MAIL_FROM`, quita `MAIL_RESEND_API_KEY` en el despliegue principal y en los dos servidores de recuperación, reinícialos y recién entonces despliega esta. Un despliegue que todavía tiene `MAIL_FROM` con solo `MAIL_RESEND_API_KEY` se niega a arrancar y nombra la variable.
 - **Los envíos fallidos se registran solo como `smtp failed: <code> <reply code>`**: el texto del servidor SMTP puede llevar la dirección del destinatario.
+
+### Checkout sessions: un módulo nuevo, una tabla y dos eventos de webhook
+
+- **La migración `20261203230000_checkout_sessions`** crea `checkout_session` y agrega `CHECKOUT_SESSION_COMPLETED` y `CHECKOUT_SESSION_EXPIRED` a `WebhookEventType`.
+- **Rutas nuevas:** `POST /v1/checkout/sessions`, `GET /v1/checkout/sessions`, `GET /v1/checkout/sessions/{id}` y `POST /v1/checkout/sessions/{id}/expire` (`payments:*`), y la ruta sin clave `GET /v1/payment-links/checkout-sessions/{id}` (presupuesto `payment-links-checkout:read`, 60 por minuto), servida por la ruta sin clave `/v1/payment-links/*` que ya existe.
+- **Nada que configurar**: el barrido corre al ritmo del observador (`OBSERVER_ENABLED`, `OBSERVER_INTERVAL_MS`).
+
+### Pagos locales: cuentas locales, y dos tablas
+
+- **La migración `20261203210000_local_payments_accounts`** crea `local_payments_account` y `local_payments_account_transfer`. Solo tablas nuevas.
+- **Rutas nuevas** (plugin `manteca`): `POST /v1/local-payments/accounts`, `GET /v1/local-payments/accounts`, `GET /v1/local-payments/accounts/{id}` y `GET /v1/local-payments/accounts/{id}/transfers`, con los scopes `onramp:*`. Código de error nuevo: `local_account_exists` (409). Presupuesto nuevo: `local-payments:accounts` (5 por minuto).
+- **Pedile al socio que envíe los eventos de las cuentas** (`VIRTUAL_ACCOUNT_STATUS_UPDATE`, `VIRTUAL_ACCOUNT_TRANSFER_STATUS`, `VIRTUAL_ACCOUNT_TRANSFER_REVERTED`) al webhook ya registrado, con el mismo secreto. Sin ellos una cuenta igual se activa al leerla, pero no se lista ninguna transferencia.
+
+### Pagos locales: pagos con QR, y una tabla
+
+- **La migración `20261203180000_local_payments_qr_payments`** crea `local_payments_qr_payment`. Solo una tabla nueva.
+- **Rutas nuevas** (plugin `manteca`): `POST /v1/local-payments/qr-payments/preview`, `POST /v1/local-payments/qr-payments/{id}/pay`, `GET /v1/local-payments/qr-payments` y `GET /v1/local-payments/qr-payments/{id}`, con los scopes `offramp:*`. Códigos de error nuevos: `payment_destination_invalid` (400), `payment_lock_expired` (409), `amount_required` (422). Presupuestos nuevos: `local-payments:qr-preview` (20 por minuto) y `local-payments:qr-pay` (10).
+- **Nada que configurar**; el `PAYMENT_REFUND` del socio llega al webhook ya registrado. Que un pago espere un depósito es una configuración del socio para la empresa: pedile que active la etapa de depósito para wallets de autocustodia.
+
+### Pagos locales: compras y ventas, y una tabla
+
+- **La migración `20261203150000_local_payments_ramps`** crea `local_payments_ramp`. Solo una tabla nueva.
+- **Rutas nuevas** (plugin `manteca`): `GET /v1/local-payments/ramps/quote`, `POST` y `GET /v1/local-payments/ramps`, `GET /v1/local-payments/ramps/{id}`. Ningún código de error nuevo: una rampa antes de que la verificación esté `active` da `409 verification_required`. Presupuestos nuevos: `local-payments:ramps` (10 por minuto) y `local-payments:ramp-quotes` (60).
+- **Nada que configurar** más allá de las variables que el plugin ya tiene; el `SYNTHETIC_STATUS_UPDATE` del socio llega al webhook ya registrado.
+
+### Pagos locales: un plugin nativo nuevo y dos tablas
+
+- **La migración `20261203120000_local_payments_verification`** crea `local_payments_verification` y `local_payments_webhook_event`. Solo tablas nuevas.
+- **Rutas nuevas** (plugin `manteca`): `GET` y `POST /v1/local-payments/verification`, `POST /v1/local-payments/verification/documents` y `POST /v1/local-payments/webhooks`. Códigos de error nuevos: `identity_refused` (400), `verification_exists`, `verification_required` e `identity_in_use` (409), `local_payments_unavailable` (503). Presupuestos nuevos: `local-payments:verification` (5 por minuto) y `local-payments:documents` (10).
+- **Apagado hasta configurarlo:** agregar `manteca` a `PLUGINS_ENABLED`, definir las variables `MANTECA_*` de cada entorno, agregar la ruta del gateway y registrar el webhook (ver *Pagos locales en América Latina*).
 
 ### Cobros pagados desde la página de quien paga a través del mercado P2P (directo)
 
@@ -4007,6 +4111,11 @@ Cada variable leída de `process.env` en `src/` se valida en el arranque mediant
 | `KOYWE_ACCOUNT_HOLDER` | no | — | El titular que se muestra para la cuenta agrupada |
 | `KOYWE_ALIAS`, `KOYWE_CVU` | no | — | Reemplazan el alias y el CVU (22 dígitos) de la cuenta agrupada |
 | `KOYWE_MIN_ARS`, `KOYWE_MAX_ARS` | no | `1000`, `5000000` | Los montos que un cobro puede pedir por transferencia |
+| `MANTECA_API_URL` | no | `https://api.manteca.dev` | La API de producción del socio de pagos regionales (la red `public`) |
+| `MANTECA_API_KEY` | para pagos locales en mainnet | — | La clave de API del socio, válida para toda la cuenta: se guarda solo en el servidor. Con `MANTECA_WEBHOOK_SECRET` activa los pagos locales en mainnet. Debe ser distinta de la del sandbox |
+| `MANTECA_WEBHOOK_SECRET` | con la clave de API | — | El secreto registrado en el socio para sus webhooks (32 caracteres o más). Debe ser distinto del del sandbox |
+| `MANTECA_SANDBOX_API_URL` | no | `https://sandbox.manteca.dev` | El sandbox del socio (la red `testnet`; no se mueve dinero real) |
+| `MANTECA_SANDBOX_API_KEY`, `MANTECA_SANDBOX_WEBHOOK_SECRET` | para pagos locales en testnet | — | El mismo par para el sandbox |
 | `TRUSTLESS_WORK_API_KEY_TESTNET` | para pagos protegidos en testnet | — | API key de Trustless Work para testnet (keys `dev`). Las rutas existen solo con `trustless-work` en `PLUGINS_ENABLED`; sin la key responden `503 misconfigured` en testnet. Requiere `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` |
 | `TRUSTLESS_WORK_BASE_URL_TESTNET` | no | `https://dev.api.trustlesswork.com` | API V1 de Trustless Work para testnet |
 | `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` | con la API key | — | La cuenta de plataforma de Cosmos Pay (S...): firma los despliegues y las disputas de la plataforma, paga su XLM y recibe la comisión de la plataforma. Debe confiar en USDC. Es una clave caliente: retira sus comisiones |

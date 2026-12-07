@@ -193,6 +193,17 @@ export const DEFAULT_KOYWE_SANDBOX_NETWORK = 'POLYGON';
 export const DEFAULT_KOYWE_SANDBOX_TOKEN = 'USDT';
 
 /**
+ * The regional payments partner's API (native plugin `manteca`) when
+ * `MANTECA_API_URL` / `MANTECA_SANDBOX_API_URL` is unset: production serves the
+ * `public` network's requests, the sandbox (where no real money moves) the
+ * `testnet` ones. Both from the provider's authentication guide.
+ */
+export const DEFAULT_MANTECA_API_URL: Record<StellarNetwork, string> = {
+  public: 'https://api.manteca.dev',
+  testnet: 'https://sandbox.manteca.dev',
+};
+
+/**
  * The most a DeFindex transaction may charge its signer in fees, in stroops
  * (1 XLM), when `DEFINDEX_MAX_FEE_STROOPS` is unset: the inclusion fee and the
  * Soroban resource fee together. A deposit that invests through a Blend
