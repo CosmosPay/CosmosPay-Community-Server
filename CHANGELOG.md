@@ -2,6 +2,22 @@
 
 All notable changes to the Cosmos Pay Community Server are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org) by [git-cliff](https://git-cliff.org).
+## [1.19.0] - 2026-12-07
+
+### Features
+- Sign-in and wallets for developers' own users (d57468c)
+- New Cosmos email design for wallet codes, recovery and receipts (02592d8)
+
+### Bug Fixes
+- Register the app sign-in answer as a spec schema (cc89ef6)
+- Bump cross-spawn to 7.1.2 (314c61a)
+
+### Refactor
+- Send through SMTP only, drop the Resend API (9c7bb59)
+
+### Dependencies
+- Cross-spawn 7.1.2 and minimatch 11.0.10 for new advisories (c91f8fc)
+
 ## [1.18.0] - 2026-12-03
 
 ### Features
