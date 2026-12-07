@@ -141,6 +141,7 @@ const appRequest = (appId: string | undefined, origin: string | undefined) => ({
   WalletAuthVerifyEmailEntity,
   WalletCodeInvalidEntity,
   WalletSignInFinishedEntity,
+  WalletAppSignInFinishedEntity,
 )
 @Controller({ path: 'wallet/auth', version: '1' })
 export class WalletAuthController {
