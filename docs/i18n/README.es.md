@@ -98,6 +98,8 @@ src/
                                   a treasury, cUSD and treasury-setup script support
   usdt0/                          USDT0 from Stellar to EVM networks through LayerZero's OFT: routes, quote,
                                   build + relay the Soroban `send`, status from the ledger and LayerZero Scan
+  cctp/                           USDC from Stellar through Circle CCTP V2 + Forwarding Service: routes, quote,
+                                  build + relay the router `exec` (commission, approve, burn), status from Iris
   zk-payments/                    private payments: confidential transfers on Cosmos Pay's token, verified on-chain;
                                   the confidential token SDK is loaded only by confidential-sdk.ts
   liquidity-pools/                AMM deposit/withdraw, pool + position reads, cost basis + commission on gain
@@ -176,6 +178,7 @@ se regenera a partir de los controllers y DTOs en cada ejecución de CI
 | Swaps                 | `/v1/swaps`              | Cotización de path payment, construcción del XDR sin firmar, envío del firmado · Solana vía Jupiter, Monad vía Kuru Flow |
 | Swaps entre redes | `/v1/cross-chain-swaps` | Entre 35 redes a través de NEAR Intents (Stellar, Solana, Monad, redes EVM, Bitcoin y las monedas UTXO, ...): cotización, dirección de depósito, estado |
 | USDT0                 | `/v1/usdt0`              | USDT0 desde Stellar a 21 redes EVM a través de LayerZero (USDT nativo en Ethereum), solo mainnet: cotización, construcción, envío, estado |
+| Puente de USDC        | `/v1/cctp`               | USDC desde Stellar a USDC nativo en 8 redes (EVM y Solana) a través de Circle CCTP V2, solo mainnet: cotización, construcción, envío, estado |
 | Pagos privados        | `/v1/zk-payments`        | Pagos confidenciales sobre el token confidencial de Cosmos Pay (monto oculto on-chain, comisión del 0,18 %), por ahora solo en testnet |
 | Checkout privado      | `/v1/zk-checkout`        | La mitad de un pago privado que le toca a quien paga: leerlo, confirmarlo, la configuración de la red (`@Public`) |
 | Pools de liquidez     | `/v1/liquidity-pools`    | Depósito / retiro en AMM, posiciones, comisión sobre la ganancia |
@@ -448,6 +451,11 @@ consola llega a ella. Las rutas usan la forma `{param}` de OpenAPI.
 | POST | `/v1/usdt0/transfers` | `swaps:write` | ✓ |
 | GET | `/v1/usdt0/transfers/{id}` | `swaps:read` | ✓ |
 | POST | `/v1/usdt0/transfers/{id}/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/routes` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/quote` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/transfers` | `swaps:write` | ✓ |
+| POST | `/v1/cctp/transfers/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/transfers/{hash}` | `swaps:read` | ✓ |
 | GET | `/v1/wallet-apps` | `wallet-apps:read` |  |
 | POST | `/v1/wallet-apps` | `wallet-apps:write` |  |
 | GET | `/v1/wallet-apps/jwks/{id}` | ninguno, `@Public()`, presupuesto por dirección de cliente |  |
@@ -1389,6 +1397,9 @@ Accesible hoy con la key pública:
 | `POST /v1/usdt0/transfers` | Construye una transacción sin firmar que firma quien llama; un `Idempotency-Key` repetido solo se responde si la solicitud coincide |
 | `POST /v1/usdt0/transfers/:id/submit` | Transmite una transacción firmada por quien llama, después de comprobar que es la de esa transferencia y que lleva una firma; requiere el `X-Record-Token` de la transferencia; con límite de tasa |
 | `GET /v1/usdt0/transfers/:id` | Una transferencia por su id y su token de registro, como en un swap |
+| `GET /v1/cctp/routes` \| `POST /v1/cctp/quote` | El catálogo de rutas y una cotización de la tabla de comisiones de Circle; funciones puras de la solicitud |
+| `POST /v1/cctp/transfers` \| `POST /v1/cctp/transfers/submit` | Construye una transacción sin firmar que firma quien llama; el envío retransmite solo una transacción construida para el mismo consumidor (su `submitToken`); con límite de tasa |
+| `GET /v1/cctp/transfers/{hash}` | Datos públicos del ledger y de la atestación, leídos por hash de transacción |
 | `POST /v1/liquidity-pools/deposit` \| `withdraw` | Construyen envelopes sin firmar |
 | `POST /v1/liquidity-pools/operations/:id/submit` | Transmite un envelope firmado por quien llama, bajo las mismas verificaciones que el submit de swaps; con límite de tasa |
 | `GET /v1/liquidity-pools` \| `/:poolId` \| `/positions` | Datos públicos on-chain leídos desde Horizon |
@@ -1948,6 +1959,53 @@ requiere el `publicToken` que respondió su create, enviado como `X-Record-Token
 | `GET /v1/usdt0/transfers` | `swaps:read` | Las transferencias del consumidor (no con la key pública compartida) |
 | `GET /v1/usdt0/transfers/{id}` | `swaps:read` | Una transferencia, actualizada desde el ledger y LayerZero Scan |
 | `POST /v1/usdt0/transfers/{id}/submit` | `swaps:write` | Retransmitir la transacción firmada y esperar al ledger: `SUBMITTED`, con el guid |
+
+## USDC desde Stellar (el puente de USDC, Circle CCTP)
+
+`/v1/cctp` envía USDC desde Stellar a **USDC nativo** en Ethereum, Arbitrum, Avalanche,
+Base, Monad, Optimism, Polygon y Solana a través del Cross-Chain Transfer Protocol de
+Circle (CCTP V2) y su Forwarding Service: el USDC se quema en Stellar, Circle atestigua
+la quema y el relayer de Circle acuña en el destino y cobra su comisión de lo que acuña,
+así que allí no se firma ni se paga nada. El titular firma una sola transacción Soroban:
+el router inmutable de Creit Tech (`CBZV3HBP672BV7FF3ZILVT4CNPW3N5V2WTJ2LAGOAYW5R7L2D5SLUDFZ`)
+ejecuta `exec` con el `USDC.transfer` de la comisión del plan, un `approve` de exactamente
+lo quemado al TokenMessengerMinter (`CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL`)
+y `deposit_for_burn_with_hook`. La autorización que registra la simulación tiene que ser
+exactamente ese árbol, o no se entrega nada. No hay que registrarse en Circle ni hace
+falta clave: la API de atestaciones (Iris, `CCTP_IRIS_API_URL`) es pública.
+
+```
+routes → quote → create (unsigned XDR + submitToken) → the holder signs
+       → POST /transfers/submit → GET /transfers/{hash}: attesting → forwarding → complete
+```
+
+**Solo mainnet**, como USDT0: una clave `dev` lee las rutas como `available: false` y
+recibe `400 network_unsupported` en todo lo demás. **Comisiones:** la comisión del plan en
+USDC (como en los swaps, pagada a `STELLAR_SWAP_FEE_WALLET`, que debe confiar en USDC),
+el `maxFee` de Circle sobre lo quemado (su comisión de reenvío más la del protocolo; Circle
+puede cobrarlo entero, así que `amountReceived` es el peor caso) y la comisión de red de
+Stellar en XLM. El USDC de Stellar tiene 7 decimales y CCTP lleva 6, así que un 7.º
+decimal queda en la cuenta como `dust`. Un destinatario de Solana es una dirección de
+wallet: el USDC se acuña en su cuenta de token USDC y, cuando esa cuenta todavía no existe,
+el hook le pide al relayer que la abra (`recipientSetup`, que cuesta más).
+
+**Sin estado.** Sin tabla: una transferencia se sigue por el hash de su transacción de
+Stellar, desde Iris y el ledger. El envío retransmite solo una transacción que este
+servicio construyó para el mismo consumidor: la creación responde `submitToken`, un HMAC
+del consumidor y el hash con una clave derivada de `APISIX_GATEWAY_SECRET`, y el envío
+rechaza cualquier otra. Rotar ese secreto invalida los tokens de las transacciones que
+todavía no se enviaron. Iris bloquea una dirección que pasa de 35 solicitudes por
+segundo, así que sus respuestas se reutilizan unos segundos.
+
+### Rutas del puente de USDC
+
+| Ruta | Scope | Para qué |
+| --- | --- | --- |
+| `GET /v1/cctp/routes` | `swaps:read` | Las redes a las que llega USDC desde Stellar, con sus dominios y tokens |
+| `POST /v1/cctp/quote` | `swaps:read` | La comisión, lo quemado, el tope de comisión de Circle y lo que llega en el peor caso; no persiste nada |
+| `POST /v1/cctp/transfers` | `swaps:write` | La transacción del router sin firmar y su `submitToken`; `maxFee` rechaza una comisión que subió (`quote_expired`) |
+| `POST /v1/cctp/transfers/submit` | `swaps:write` | Retransmitir la transacción firmada con su `submitToken` y esperar hasta 30 segundos el ledger |
+| `GET /v1/cctp/transfers/{hash}` | `swaps:read` | En qué estado está una transferencia, según la API de atestaciones de Circle y el ledger |
 
 ## Pagos privados (montos confidenciales en Stellar)
 
@@ -2956,6 +3014,11 @@ misma lista `PLUGINS_ENABLED` que los plugins aislados.
   del comprador son el único grupo de rutas de un plugin nativo que no lleva API key.
 
 ## Actualización — cambios incompatibles y notas de despliegue
+
+### Puente de USDC: un módulo nuevo, sin tabla
+
+- **Rutas nuevas** (`swaps:read` / `swaps:write`, admiten la clave pública compartida): `GET /v1/cctp/routes`, `POST /v1/cctp/quote`, `POST /v1/cctp/transfers`, `POST /v1/cctp/transfers/submit` y `GET /v1/cctp/transfers/{hash}`. Presupuestos nuevos: `cctp:quote` (60 por minuto), `cctp:create` y `cctp:submit` (20 por minuto), `cctp:status` (120 por minuto).
+- **Sin migración y sin nada que configurar:** `CCTP_IRIS_API_URL` y `CCTP_IRIS_TIMEOUT_MS` son opcionales, y la ruta del gateway que ya existe sirve `/v1/cctp/*`. La comisión del plan se paga a `STELLAR_SWAP_FEE_WALLET`, que debe confiar en USDC; si no, una transferencia con comisión responde `503 misconfigured`.
 
 ### Apps de wallet: un módulo nuevo, cuatro tablas, cuentas por realm y dos scopes nuevos
 
@@ -4163,6 +4226,8 @@ Cada variable leída de `process.env` en `src/` se valida en el arranque mediant
 | `STELLAR_HORIZON_URL_TESTNET` | no | `https://horizon-testnet.stellar.org` | URL base de Horizon para testnet |
 | `STELLAR_RPC_URL_MAINNET` | no | `https://soroban-rpc.mainnet.stellar.gateway.fm` | El RPC de Soroban de mainnet de Stellar, para las transferencias de USDT0 (su passphrase se comprueba antes de usarlo). El endpoint público tiene límites de tasa: en producción use el de un proveedor |
 | `USDT0_FEE_WRAPPER` | para comisiones del comercio en USDT0 | — | Un `contracts/soroban/usdt0-fee-wrapper` desplegado y ligado al OFT y al token de USDT0. Sin ella, una transferencia USDT0 con comisión del comercio responde `merchant_fee_unsupported`; un contrato que no ejecuta el wasm fijado, o ligado a otra cosa, responde `503 misconfigured`. También lleva la comisión del plan; sin ella las transferencias USDT0 no cobran ninguna. |
+| `CCTP_IRIS_API_URL` | no | `https://iris-api.circle.com` | La API de atestaciones de Circle (Iris), para las comisiones del puente de USDC y el estado de las transferencias. Pública, sin clave |
+| `CCTP_IRIS_TIMEOUT_MS` | no | `10000` | Tiempo de espera de cada solicitud a Iris, en milisegundos |
 | `SOLANA_RPC_URL_MAINNET` | no | `https://api.mainnet-beta.solana.com` | RPC de Solana para claves `prod` (mainnet-beta; el genesis hash se comprueba antes de usarlo). El endpoint público tiene límites de tasa: en producción use el de un proveedor |
 | `SOLANA_RPC_URL_DEVNET` | no | `https://api.devnet.solana.com` | RPC de Solana para claves `dev` (devnet) |
 | `SOLANA_RPC_TIMEOUT_MS` | no | `10000` | Presupuesto de una llamada RPC a Solana (ms) |

@@ -48,6 +48,14 @@ export class SorobanRpcClient {
     return this.call('getTransaction', (server) => server.getTransaction(hash));
   }
 
+  /** The sequence of the newest ledger the node has closed. */
+  async latestLedger(): Promise<number> {
+    const latest = await this.call('getLatestLedger', (server) =>
+      server.getLatestLedger(),
+    );
+    return latest.sequence;
+  }
+
   /** The wasm a deployed contract runs. */
   contractWasm(contractId: string): Promise<Uint8Array> {
     return this.call('getContractWasmByContractId', (server) =>

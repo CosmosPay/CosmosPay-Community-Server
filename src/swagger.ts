@@ -217,6 +217,7 @@ const TAG_DESCRIPTIONS: Record<string, string> = {
     'Swaps between Stellar, Solana and Monad, settled by the cross-chain route.',
   usdt0:
     'USDT0 from Stellar to EVM networks through the bridge (native USDT on Ethereum), mainnet only.',
+  cctp: 'USDC from Stellar to native USDC on other networks through the USDC bridge, mainnet only.',
   'liquidity-pools': 'Non-custodial AMM deposits and withdrawals.',
   aliases: 'Claimable payment handles, resolved to Stellar addresses.',
   customers: 'End users a payment intent can be attributed to.',
@@ -379,6 +380,10 @@ const UPSTREAM_FAILURES: Record<
   // SDK's client), wrapped like Horizon: a refusal, an outage and a timeout
   // all answer 503.
   'Soroban RPC': ['UpstreamUnavailable'],
+  // Reached through `requestUpstreamJson` (`IrisClient`): a 5xx, a refusal of
+  // a request this service composed or an answer in another shape is 502, its
+  // rate limit 503, a timeout 504.
+  'USDC bridge': ['UpstreamError', 'UpstreamUnavailable', 'UpstreamTimeout'],
   // Reached through `@defindex/sdk` (axios), which rejects with DeFindex's body
   // or axios' error and never says which: every failure is a 502
   // `provider_error`, and a deployment without its API key a 503.

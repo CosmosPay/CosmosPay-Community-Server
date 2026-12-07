@@ -100,6 +100,8 @@ src/
                                   a treasury, cUSD and treasury-setup script support
   usdt0/                          USDT0 from Stellar to EVM networks through LayerZero's OFT: routes, quote,
                                   build + relay the Soroban `send`, status from the ledger and LayerZero Scan
+  cctp/                           USDC from Stellar through Circle CCTP V2 + Forwarding Service: routes, quote,
+                                  build + relay the router `exec` (commission, approve, burn), status from Iris
   zk-payments/                    private payments: confidential transfers on Cosmos Pay's token, verified on-chain;
                                   the confidential token SDK is loaded only by confidential-sdk.ts
   liquidity-pools/                AMM deposit/withdraw, pool + position reads, cost basis + commission on gain
@@ -177,6 +179,7 @@ regenerated from the controllers and DTOs on every CI run
 | Swaps             | `/v1/swaps`              | Path-payment quote, build unsigned XDR, submit signed · Solana via Jupiter, Monad via Kuru Flow |
 | Cross-chain swaps | `/v1/cross-chain-swaps` | Across 35 networks through NEAR Intents (Stellar, Solana, Monad, EVM chains, Bitcoin and the UTXO coins, ...): quote, deposit address, status |
 | USDT0             | `/v1/usdt0`              | USDT0 from Stellar to 21 EVM networks through LayerZero (native USDT on Ethereum), mainnet only: quote, build, submit, status |
+| USDC bridge       | `/v1/cctp`               | USDC from Stellar to native USDC on 8 networks (EVM and Solana) through Circle CCTP V2, mainnet only: quote, build, submit, status |
 | Private payments  | `/v1/zk-payments`        | Confidential payments on Cosmos Pay's confidential token (amount hidden on-chain, 0.18% commission), testnet only for now |
 | Private checkout  | `/v1/zk-checkout`        | The payer's half of a private payment: read it, confirm it, the network setup (`@Public`) |
 | Liquidity pools   | `/v1/liquidity-pools`    | AMM deposit / withdraw, positions, commission on gain     |
@@ -448,6 +451,11 @@ Paths use the OpenAPI `{param}` form.
 | POST | `/v1/usdt0/transfers` | `swaps:write` | ✓ |
 | GET | `/v1/usdt0/transfers/{id}` | `swaps:read` | ✓ |
 | POST | `/v1/usdt0/transfers/{id}/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/routes` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/quote` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/transfers` | `swaps:write` | ✓ |
+| POST | `/v1/cctp/transfers/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/transfers/{hash}` | `swaps:read` | ✓ |
 | GET | `/v1/wallet-apps` | `wallet-apps:read` |  |
 | POST | `/v1/wallet-apps` | `wallet-apps:write` |  |
 | GET | `/v1/wallet-apps/jwks/{id}` | none, `@Public()`, budgeted per client address |  |
@@ -1337,6 +1345,9 @@ Reachable with the public key today:
 | `POST /v1/usdt0/transfers` | Builds an unsigned transaction the caller signs; a replayed `Idempotency-Key` is answered only when the request matches |
 | `POST /v1/usdt0/transfers/:id/submit` | Broadcasts a caller-signed transaction, after checking it is that transfer's and carries a signature; needs the transfer's `X-Record-Token`; rate limited |
 | `GET /v1/usdt0/transfers/:id` | One transfer by its id and its record token, as for a swap |
+| `GET /v1/cctp/routes` \| `POST /v1/cctp/quote` | The route catalogue and a quote from Circle's fee table; pure functions of the request |
+| `POST /v1/cctp/transfers` \| `POST /v1/cctp/transfers/submit` | Builds an unsigned transaction the caller signs; the submit relays only a transaction built for the same consumer (its `submitToken`); rate limited |
+| `GET /v1/cctp/transfers/{hash}` | Public ledger and attestation data, read by transaction hash |
 | `POST /v1/liquidity-pools/deposit` \| `withdraw` | Build unsigned envelopes |
 | `POST /v1/liquidity-pools/operations/:id/submit` | Broadcasts a caller-signed envelope, under the same checks as swap submit; rate limited |
 | `GET /v1/liquidity-pools` \| `/:poolId` \| `/positions` | Public on-chain data read from Horizon |
@@ -1869,6 +1880,53 @@ answered, sent as `X-Record-Token`.
 | `GET /v1/usdt0/transfers` | `swaps:read` | The consumer's transfers (not on the shared public key) |
 | `GET /v1/usdt0/transfers/{id}` | `swaps:read` | One transfer, refreshed from the ledger and LayerZero Scan |
 | `POST /v1/usdt0/transfers/{id}/submit` | `swaps:write` | Relay the signed transaction and wait for the ledger: `SUBMITTED`, with the guid |
+
+## USDC from Stellar (the USDC bridge, Circle CCTP)
+
+`/v1/cctp` sends USDC from Stellar to **native USDC** on Ethereum, Arbitrum, Avalanche,
+Base, Monad, Optimism, Polygon and Solana through Circle's Cross-Chain Transfer Protocol
+(CCTP V2) and its Forwarding Service: the USDC is burned on Stellar, Circle attests the
+burn, and Circle's relayer mints on the destination and takes its fee out of what it
+mints, so nothing is signed or paid there. The holder signs one Soroban transaction:
+Creit Tech's immutable router (`CBZV3HBP672BV7FF3ZILVT4CNPW3N5V2WTJ2LAGOAYW5R7L2D5SLUDFZ`)
+runs `exec` with the plan commission's `USDC.transfer`, an `approve` of exactly the burn
+to the TokenMessengerMinter (`CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL`)
+and `deposit_for_burn_with_hook`. The authorization the simulation records must be
+exactly that tree, or nothing is handed out. There is nothing to register with Circle
+and no key: the attestation API (Iris, `CCTP_IRIS_API_URL`) is public.
+
+```
+routes → quote → create (unsigned XDR + submitToken) → the holder signs
+       → POST /transfers/submit → GET /transfers/{hash}: attesting → forwarding → complete
+```
+
+**Mainnet only**, like USDT0: a `dev` key reads the routes as `available: false` and
+gets `400 network_unsupported` everywhere else. **Fees:** the plan commission in USDC
+(as on swaps, paid to `STELLAR_SWAP_FEE_WALLET`, which must trust USDC), Circle's
+`maxFee` out of the burn (its forwarding fee plus the protocol fee; Circle may charge
+all of it, so `amountReceived` is the worst case), and the Stellar network fee in XLM.
+Stellar's USDC has 7 decimals and CCTP carries 6, so a 7th decimal stays in the account
+as `dust`. A Solana recipient is a wallet address: the USDC is minted to its USDC token
+account, and when that account does not exist yet the hook asks the relayer to open it
+(`recipientSetup`, which costs more).
+
+**Stateless.** No table: a transfer is followed by its Stellar transaction hash, from
+Iris and the ledger. The submit relays only a transaction this service built for the
+same consumer: the create answers `submitToken`, an HMAC of the consumer and the hash
+under a key derived from `APISIX_GATEWAY_SECRET`, and the submit refuses any other.
+Rotating that secret invalidates the tokens of transactions not submitted yet. Iris
+blocks an address past 35 requests a second, so its answers are reused for a few
+seconds.
+
+### USDC bridge routes
+
+| Route | Scope | Purpose |
+| --- | --- | --- |
+| `GET /v1/cctp/routes` | `swaps:read` | The networks USDC reaches from Stellar, with their domains and tokens |
+| `POST /v1/cctp/quote` | `swaps:read` | The commission, the burn, Circle's fee ceiling and what arrives at worst; persists nothing |
+| `POST /v1/cctp/transfers` | `swaps:write` | The unsigned router transaction and its `submitToken`; `maxFee` refuses a fee that rose (`quote_expired`) |
+| `POST /v1/cctp/transfers/submit` | `swaps:write` | Relay the signed transaction with its `submitToken` and wait up to 30 seconds for the ledger |
+| `GET /v1/cctp/transfers/{hash}` | `swaps:read` | Where a transfer stands, from Circle's attestation API and the ledger |
 
 ## Private payments (confidential amounts on Stellar)
 
@@ -2842,6 +2900,11 @@ the service under `src/native-plugins/<slug>/`, switched on by the same
   are the one native plugin route group that takes no API key.
 
 ## Upgrading — breaking changes and deploy notes
+
+### USDC bridge: a new module, no table
+
+- **New routes** (`swaps:read` / `swaps:write`, the shared public key admitted): `GET /v1/cctp/routes`, `POST /v1/cctp/quote`, `POST /v1/cctp/transfers`, `POST /v1/cctp/transfers/submit` and `GET /v1/cctp/transfers/{hash}`. New budgets: `cctp:quote` (60 a minute), `cctp:create` and `cctp:submit` (20 a minute), `cctp:status` (120 a minute).
+- **No migration, nothing to configure:** `CCTP_IRIS_API_URL` and `CCTP_IRIS_TIMEOUT_MS` are optional, and the gateway's existing route already serves `/v1/cctp/*`. The plan commission is paid to `STELLAR_SWAP_FEE_WALLET`, which must trust USDC; otherwise a transfer with a commission answers `503 misconfigured`.
 
 ### Wallet apps: a new module, four tables, accounts per realm and two new scopes
 
@@ -4017,6 +4080,8 @@ at least `DATABASE_URL` and `APISIX_GATEWAY_SECRET`.
 | `STELLAR_HORIZON_URL_TESTNET` | no | `https://horizon-testnet.stellar.org` | Testnet Horizon base URL |
 | `STELLAR_RPC_URL_MAINNET` | no | `https://soroban-rpc.mainnet.stellar.gateway.fm` | Stellar mainnet's Soroban RPC, for USDT0 transfers (passphrase checked before use). The public endpoint is rate limited: use a provider's in production |
 | `USDT0_FEE_WRAPPER` | for merchant fees on USDT0 | — | A deployed `contracts/soroban/usdt0-fee-wrapper` bound to USDT0's OFT and token. Without it a USDT0 transfer with a merchant fee answers `merchant_fee_unsupported`; a contract that does not run the pinned wasm, or is bound to anything else, answers `503 misconfigured`. It also carries the plan commission; without it USDT0 transfers charge none. |
+| `CCTP_IRIS_API_URL` | no | `https://iris-api.circle.com` | Circle's attestation API (Iris), for the USDC bridge's fees and transfer status. Public, no key |
+| `CCTP_IRIS_TIMEOUT_MS` | no | `10000` | Timeout of each Iris request, in milliseconds |
 | `SOLANA_RPC_URL_MAINNET` | no | `https://api.mainnet-beta.solana.com` | Solana RPC for `prod` keys (mainnet-beta, genesis hash checked before use). The public endpoint is rate-limited: use a provider's in production |
 | `SOLANA_RPC_URL_DEVNET` | no | `https://api.devnet.solana.com` | Solana RPC for `dev` keys (devnet) |
 | `SOLANA_RPC_TIMEOUT_MS` | no | `10000` | Budget for one Solana RPC call (ms) |
