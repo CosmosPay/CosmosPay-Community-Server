@@ -110,6 +110,9 @@ src/
   public-key/                     GET /v1/public-key: the shared public key, keyless
   easy-recovery/                  moving a wallet between two devices: a five-minute mailbox for the wallet sealed
                                   to the new device's key, released once to the code on the old device's screen
+  wallet-apps/                    apps de wallet: las apps propias de una organización, que inician la sesión
+                                  de sus usuarios con el inicio de sesión del wallet (registro, orígenes, usuarios
+                                  por app, tokens de identidad y su conjunto de claves)
   mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
   gateway-keys/                   mints wallet accounts' keys in APISIX (admin client, consumer forwarder)
   analytics/                      summary, balances, API logs, webhook logs
@@ -138,6 +141,7 @@ prisma/schema.prisma              Consumer, PaymentIntent, Swap, ChainSwap, Cros
                                   AdminAuditLog, Alias, AliasAddress,
                                   AliasChallenge, AliasRecovery, ZkPayment, Usdt0Transfer,
                                   EasyRecoverySession
+                                  WalletApp, WalletAppUser
                                   PluginInstallation, PluginRecord
                                   ProtectedPayment, ProtectedPaymentTransaction
                                   OnrampP2pSession
@@ -186,6 +190,7 @@ se regenera a partir de los controllers y DTOs en cada ejecución de CI
 | Alias                 | `/v1/aliases`            | Identificadores de pago reclamables: reclamar, resolver, recuperar |
 | Inicio de sesión del wallet | `/v1/wallet` | Google / GitHub / código por email, y el respaldo cifrado de la semilla |
 | Recuperación fácil | `/v1/wallet/easy-recovery` | Mover un wallet entre dos dispositivos con un buzón de cinco minutos que este servicio no puede abrir |
+| Apps de wallet | `/v1/wallet-apps` | Tu propia app inicia la sesión de sus usuarios con el inicio de sesión del wallet (no custodial): registro, usuarios, claves de los tokens de identidad |
 | Activos               | `/v1/assets`             | Registro curado de activos por red                        |
 | Key pública           | `/v1/public-key`         | La API key pública compartida, servida sin key (`@Public`) |
 | Pagos protegidos      | `/v1/protected-payments` | Pagos retenidos en un contrato de Trustless Work hasta la entrega (USDC en Stellar, 1,95 %): crear, despachar, aprobar, liberar, disputar |
@@ -230,6 +235,9 @@ consola llega a ella. Las rutas usan la forma `{param}` de OpenAPI.
 | POST | `/v1/admin/receivers/{id}/tos` | consola de la plataforma |  |
 | GET | `/v1/admin/summary` | consola de la plataforma |  |
 | GET | `/v1/admin/swaps` | consola de la plataforma |  |
+| GET | `/v1/admin/wallet-apps` | consola de la plataforma |  |
+| POST | `/v1/admin/wallet-apps/{id}/approve` | consola de la plataforma |  |
+| POST | `/v1/admin/wallet-apps/{id}/reject` | consola de la plataforma |  |
 | GET | `/v1/aliases` | `payments:read` |  |
 | POST | `/v1/aliases` | `payments:write` |  |
 | GET | `/v1/aliases/availability/{name}` | `payments:read` | ✓ |
@@ -440,6 +448,18 @@ consola llega a ella. Las rutas usan la forma `{param}` de OpenAPI.
 | POST | `/v1/usdt0/transfers` | `swaps:write` | ✓ |
 | GET | `/v1/usdt0/transfers/{id}` | `swaps:read` | ✓ |
 | POST | `/v1/usdt0/transfers/{id}/submit` | `swaps:write` | ✓ |
+| GET | `/v1/wallet-apps` | `wallet-apps:read` |  |
+| POST | `/v1/wallet-apps` | `wallet-apps:write` |  |
+| GET | `/v1/wallet-apps/jwks/{id}` | ninguno, `@Public()`, presupuesto por dirección de cliente |  |
+| GET | `/v1/wallet-apps/{id}` | `wallet-apps:read` |  |
+| PATCH | `/v1/wallet-apps/{id}` | `wallet-apps:write` |  |
+| DELETE | `/v1/wallet-apps/{id}` | `wallet-apps:write` |  |
+| GET | `/v1/wallet-apps/{id}/users` | `wallet-apps:read` |  |
+| POST | `/v1/wallet-apps/{id}/review` | `wallet-apps:write` |  |
+| GET | `/v1/wallet-apps/{id}/keys` | `wallet-apps:read` |  |
+| POST | `/v1/wallet-apps/{id}/keys/rotate` | `wallet-apps:write` |  |
+| PUT | `/v1/wallet-apps/{id}/oauth/{method}` | `wallet-apps:write` |  |
+| DELETE | `/v1/wallet-apps/{id}/oauth/{method}` | `wallet-apps:write` |  |
 | GET | `/v1/wallet/auth/providers` | `payments:read` | ✓ |
 | POST | `/v1/wallet/auth/oauth/authorize` | `payments:write` | ✓ |
 | GET | `/v1/wallet/auth/oauth/callback/{provider}` | none — `@Public()`, a browser redirect |  |
@@ -448,6 +468,7 @@ consola llega a ella. Las rutas usan la forma `{param}` de OpenAPI.
 | POST | `/v1/wallet/auth/email/start` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/email/verify` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/finish` | `payments:write` | ✓ |
+| POST | `/v1/wallet/auth/token` | `payments:write` | ✓ |
 | PUT | `/v1/wallet/backup` | `payments:write` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions` | `payments:write` | ✓ |
 | GET | `/v1/wallet/easy-recovery/sessions/{id}` | `payments:read` | ✓ |
@@ -1202,6 +1223,130 @@ Por qué puede llamarla la API key pública compartida:
 
 Los presupuestos por ruta (por dirección de cliente) están en
 `src/easy-recovery/easy-recovery.constants.ts`.
+
+### Apps de wallet: inicio de sesión para tus propios usuarios
+
+Una app de wallet es un producto propio de una organización que inicia la sesión de
+sus usuarios con el inicio de sesión del wallet: Google, GitHub, X o Discord a través
+de las sources de Authentik propias de Cosmos Pay (Google y GitHub con el cliente
+OAuth propio de la app cuando trae uno), o un código por email, y termina en un
+wallet no custodial que solo tiene el dispositivo del usuario, con la misma semilla,
+los mismos respaldos y los mismos desafíos que el Cosmos Pay Wallet. La organización
+registra la app en `/v1/wallet-apps` (`wallet-apps:read` / `wallet-apps:write`,
+acotado por el `X-Consumer-Org` de la key; una key sin organización recibe
+`403 wallet_app_organization_required`, y una organización tiene como máximo 20
+apps). Las páginas de la app llaman a las mismas rutas `/v1/wallet/auth/*` con la
+API key pública compartida y `X-Cosmos-App: {appId}`.
+
+- **Dos modos, fijados al crearla.** `isolated`: la app es un realm propio, así que
+  una persona tiene una cuenta, un wallet y un juego de respaldos por app, y el
+  mismo email en dos apps son dos desconocidos. `shared`: la persona inicia sesión
+  con su propio Cosmos Pay Wallet. Por ahora solo inician sesión las apps
+  `isolated`: una app `shared` aprobada recibe `400 wallet_app_unavailable` en las
+  rutas de inicio de sesión hasta que salga la parte del wallet.
+- **Una app `shared` necesita primero la aprobación de Cosmos Pay.** Llega a los
+  wallets propios de las personas, así que no toda organización obtiene una: la
+  creación lleva `reviewRequest` (qué es la app y por qué necesita el wallet propio
+  de la persona, de 20 a 1000 caracteres) y la app empieza con
+  `review.status: pending`. Un operador la aprueba, o la rechaza con una nota que lee
+  el desarrollador, desde la consola de la plataforma
+  (`POST /v1/admin/wallet-apps/{id}/approve` y `/reject`, auditadas; no se aceptan
+  si la app cambió desde que el revisor la leyó). Hasta entonces las rutas de inicio
+  de sesión responden `403 wallet_app_not_approved`. Una app rechazada vuelve a
+  pedirla con `POST /v1/wallet-apps/{id}/review`, y una app aprobada a la que le
+  cambian el nombre, el logo o los orígenes vuelve a quedar pendiente: lo que se
+  aprobó es lo que ven las personas. Una app `isolated` no tiene revisión.
+- **Solo desde las páginas de la app.** Cada ruta que recibe `X-Cosmos-App` compara
+  el `Origin` del navegador con los `allowedOrigins` de la app, de forma exacta
+  (https, o http en localhost), y a cualquier otra página le responde
+  `403 wallet_app_origin_not_allowed`. Los `returnUrls` de la app reemplazan a
+  `WALLET_AUTH_RETURN_URLS` para sus callbacks de OAuth. `status: disabled` frena
+  todo inicio de sesión y toda renovación del token y conserva los usuarios.
+  `DELETE` borra la app para siempre, en una sola transacción con su realm: las
+  cuentas de una app `isolated`, sus respaldos y cualquier inicio de sesión abierto
+  (los wallets quedan en los dispositivos de los usuarios); los usuarios de una app
+  `shared` conservan su Cosmos Pay Wallet.
+- **Los métodos son los de la app y los del despliegue.** Con `X-Cosmos-App`,
+  `GET /v1/wallet/auth/providers` lista lo que la app habilitó (`methods`) y puede
+  ofrecer, y `oauth/authorize` y `email/start` rechazan cualquier otra cosa. La
+  página de login propia de Authentik nunca se ofrece a una app, porque lista todas
+  las puertas que tiene el operador, y ninguna app se envía nunca a un proveedor
+  OAuth directo: todo método OAuth pasa por una source de Authentik. `x` y
+  `discord` son las sources del despliegue (`WALLET_AUTH_OIDC_SOURCES`). El email
+  con el código nombra a la app y dice que Cosmos Pay provee el inicio de sesión.
+- **Google y GitHub son el inicio de sesión de Cosmos Pay salvo que la app
+  traiga su propio cliente.** Una app sin nada configurado inicia la sesión
+  de sus usuarios con las sources de Google y GitHub del despliegue, como con
+  X y Discord, así que funciona desde el momento en que se crea (igualmente
+  en su propio realm: sus cuentas, wallets y tokens de identidad son suyos).
+  `PUT /v1/wallet-apps/{id}/oauth/{method}` (`google` o `github`) recibe el
+  `clientId` y el `clientSecret` del desarrollador y crea, a través de la API de
+  Authentik, una source solo para esa app con su flow
+  `wallet-source-wa-<app>-<method>`; esa source encuentra solo a los usuarios que
+  ella misma inscribió, nunca una cuenta que casualmente tenga el mismo email. El
+  secreto va a Authentik y aquí nunca se guarda ni se responde.
+  `GET /v1/wallet-apps/{id}` responde el `clientId` de cada método y el
+  `redirectUri` que hay que registrar en la consola del proveedor (se conoce antes
+  de guardar el cliente), y `DELETE /v1/wallet-apps/{id}/oauth/{method}` borra la
+  source. Mientras hay un cliente guardado, el método lo usa; sin
+  uno, usa la source del despliegue con ese nombre, que se ofrece solo
+  donde `WALLET_AUTH_OIDC_SOURCES` la lista. Para guardarlo hace falta
+  `WALLET_AUTH_AUTHENTIK_API_TOKEN`; sin esa variable la ruta responde
+  `503 misconfigured`, y un error de Authentik es `502 provider_unavailable`
+  (guardar de nuevo repara un guardado a medias). Borrar la app borra primero sus
+  sources, y conserva la app cuando no se puede llegar a Authentik.
+- **Cada app elige las cadenas en las que sus usuarios tienen wallets.** `chains`
+  (`stellar`, `solana`, `monad`, `arc`, al menos una; Stellar cuando la creación no
+  nombra ninguna) se fija al crear la app y puede cambiar después.
+  `GET /v1/wallet/auth/providers` con `X-Cosmos-App` responde esa lista, así que la
+  página de la app crea esos wallets y vincula cada uno con `finish`. Un wallet nuevo
+  en cualquier otra cadena recibe `400 wallet_app_chain_not_allowed`; un wallet que
+  la cuenta ya tiene nunca se rechaza, así que quitar una cadena no deja a nadie sin
+  acceso. El token de identidad y la lista de usuarios nombran solo los wallets en
+  las cadenas de la app: los demás quedan en la cuenta, con sus respaldos, y vuelven
+  si vuelve la cadena.
+- **La línea de la app.** En una app, cada desafío que firma el dispositivo
+  (`finish`, `PUT /v1/wallet/backup`) lleva `app: {appId}` justo después de su
+  primera línea y antes de `chain:`, así que una firma para una app no abre otra app
+  ni el Cosmos Pay Wallet, cuyos desafíos no cambian ni un byte. Un token de sesión
+  lleva su realm, y `finish` rechaza uno iniciado en otro lado
+  (`401 wallet_session_invalid`).
+- **Qué recibe el backend de la app.** `finish` en una app no emite keys del
+  gateway: responde `userId` e `identityToken`, un JWT EdDSA (Ed25519) con
+  `iss` = `WALLET_AUTH_PUBLIC_BASE_URL`, `aud` = el id de la app, `sub` = el id del
+  usuario en esa app (uno distinto en cada app), `email`, `email_verified`, `name`,
+  `picture`, `auth_method` y `wallets`, válido por una hora. El backend lo verifica
+  contra el conjunto de claves propio de la app, `GET /v1/wallet-apps/jwks/{appId}`
+  (sin key, cacheable por diez minutos, y respondido como el `jwksUrl` de la app),
+  con cualquier librería JOSE. El dispositivo lo renueva con
+  `POST /v1/wallet/auth/token`, firmando `Cosmos Pay Wallet session` / `app:` /
+  `account:` / `at:` con la clave del wallet; una dirección sin cuenta en la app
+  recibe `404 wallet_account_mismatch`, que se responde solo después de verificar la
+  firma.
+- **Cada app firma con claves propias.** Cada app recibe una clave Ed25519
+  aleatoria al crearse, nunca derivada de un secreto del despliegue y nunca
+  compartida con otra app, así que una clave que se filtra firma solo para una app
+  y rotarla no toca ninguna otra. Su semilla se guarda sellada en reposo bajo
+  `WALLET_BACKUP_ENCRYPTION_KEY` (atada a la app y al id de la clave); el `kid` es
+  el thumbprint RFC 7638 de la clave. `GET /v1/wallet-apps/{id}/keys` lista las
+  claves de la app, y `POST /v1/wallet-apps/{id}/keys/rotate` crea una nueva: la
+  anterior sigue en el conjunto de claves durante la vida del token más la caché
+  (70 minutos), así que a nadie se le cierra la sesión, salvo que
+  `revokePrevious: true` la quite en el acto y todo token que firmó deje de
+  verificar. Sin `WALLET_BACKUP_ENCRYPTION_KEY`, el `finish`, la renovación del
+  token y el conjunto de claves de una app responden `503 misconfigured`.
+- **Usuarios.** `GET /v1/wallet-apps/{id}/users` pagina los usuarios de la app,
+  primero los vistos más recientemente, con su email, nombre, método de inicio de
+  sesión y direcciones de wallet, y `GET /v1/wallet-apps/{id}` los cuenta (todos, y
+  los de los últimos 30 días).
+- **No disponible en apps:** la configuración de recuperación patrocinada
+  (`POST /v1/wallet/recovery/setup` responde `409 wallet_recovery_setup_refused` a
+  la sesión de una app).
+- **Gateway.** Las páginas de la app llaman desde sus propios orígenes, que la lista
+  CORS de la ruta con key no nombra: sirve `/v1/wallet/*` con una política CORS que
+  admita cualquier origen sin credenciales y permita los headers `X-Cosmos-App` y
+  `X-Wallet-Session` (este servicio compara el origen con la lista de la app), y
+  agrega una ruta de prefijo sin key para `GET /v1/wallet-apps/jwks/*`.
 
 ## La API key pública compartida
 
@@ -2812,6 +2957,17 @@ misma lista `PLUGINS_ENABLED` que los plugins aislados.
 
 ## Actualización — cambios incompatibles y notas de despliegue
 
+### Apps de wallet: un módulo nuevo, cuatro tablas, cuentas por realm y dos scopes nuevos
+
+- **La migración `20261206200000_wallet_apps`** crea `wallet_app` y `wallet_app_user`, agrega `realm` (por defecto `cosmos`) a `wallet_account`, `wallet_auth_handshake` y `wallet_login_code`, y reemplaza el email único de `wallet_account` por un `(realm, email)` único. Cada fila existente queda en el realm del Cosmos Pay Wallet; no se reescribe nada más. **La migración `20261206230000_wallet_app_review_keys_oauth`** agrega las columnas de revisión a `wallet_app`, crea `wallet_app_key` (como máximo una clave activa por app, con un índice único parcial) y `wallet_app_oauth_client`, y deja cada app `shared` existente en `pending`. **La migración `20261207000000_wallet_app_chains`** agrega `chains` a `wallet_app` (por defecto `{stellar}`, así que cada app existente conserva los wallets de Stellar que tenía). Ejecuta `migrate deploy` antes de servir la nueva versión.
+- **Nada cambia para el Cosmos Pay Wallet:** sin `X-Cosmos-App`, cada ruta, desafío y respuesta es igual.
+- **Rutas nuevas:** `POST` y `GET /v1/wallet-apps`, `GET`, `PATCH` y `DELETE /v1/wallet-apps/{id}`, `GET /v1/wallet-apps/{id}/users`, `POST /v1/wallet-apps/{id}/review`, `GET /v1/wallet-apps/{id}/keys`, `POST /v1/wallet-apps/{id}/keys/rotate` y `PUT` y `DELETE /v1/wallet-apps/{id}/oauth/{method}` (`wallet-apps:*`), la ruta sin clave `GET /v1/wallet-apps/jwks/{id}` (presupuesto `wallet-app-jwks`, 120 por minuto por dirección de cliente) y `POST /v1/wallet/auth/token` (`payments:write`, API key pública compartida, presupuesto `wallet-app-token`, 30 cada diez minutos). Las rutas de inicio de sesión aceptan un header `X-Cosmos-App` opcional, y `finish` en una app responde `userId` e `identityToken` en lugar de keys. Códigos de error nuevos: `wallet_app_unavailable` y `wallet_app_chain_not_allowed` (400), `wallet_app_origin_not_allowed`, `wallet_app_organization_required` y `wallet_app_not_approved` (403), `wallet_app_limit` (409).
+- **Las apps compartidas esperan a un operador.** La consola de la plataforma las revisa en `GET /v1/admin/wallet-apps`, `POST /v1/admin/wallet-apps/{id}/approve` y `POST /v1/admin/wallet-apps/{id}/reject` (auditadas como `walletApps.approve` / `walletApps.reject`); hasta que se aprueban, las rutas de inicio de sesión responden `403 wallet_app_not_approved`.
+- **Los scopes `wallet-apps:read` y `wallet-apps:write` son nuevos.** Las keys existentes no los tienen y reciben `insufficient_scope`; concédelos desde la plataforma para desarrolladores. El registro también necesita `X-Consumer-Org`, que el gateway completa desde la metadata de una key de organización.
+- **Claves por app, selladas con `WALLET_BACKUP_ENCRYPTION_KEY`:** la clave de firma de cada app es aleatoria y se guarda sellada bajo ella, e `iss` es `WALLET_AUTH_PUBLIC_BASE_URL`; sin alguna de las dos, el conjunto de claves y el `finish` y la renovación del token de una app responden `503 misconfigured`. Después de rotar `WALLET_BACKUP_ENCRYPTION_KEY`, `npm run backups:reencrypt` vuelve a sellar las claves de las apps junto con los backups; quita la clave vieja de `WALLET_BACKUP_ENCRYPTION_PREVIOUS_KEYS` solo después de que no informe ningún fallo, o ninguna app podrá firmar un token de identidad.
+- **Variable nueva `WALLET_AUTH_AUTHENTIK_API_TOKEN`:** un token de la API de Authentik con permiso para administrar sources, flows y stages, necesario para el inicio de sesión con Google y GitHub propio de una app (necesita `WALLET_AUTH_OIDC_ISSUER`, y un servidor de recuperación la rechaza). Sin esa variable, guardar el cliente OAuth de una app responde `503 misconfigured` y las apps inician sesión con las sources de Google y GitHub del despliegue; todo lo demás funciona.
+- **Gateway:** agrega una ruta de prefijo sin clave para `GET /v1/wallet-apps/jwks/*`, y sirve `/v1/wallet/*` con una política CORS que admita los orígenes de las apps (cualquier origen, sin credenciales) y permita los headers `X-Cosmos-App` y `X-Wallet-Session` (ver *Apps de wallet: inicio de sesión para tus propios usuarios*).
+
 ### Correo: solo SMTP, la API de Resend ya no está
 
 - **`MAIL_RESEND_API_KEY` ya no se lee.** Todo correo que envía este servicio (códigos de inicio de sesión del wallet, códigos de recuperación, recuperación de alias, comprobantes de pago) sale por SMTP (`MAIL_SMTP_HOST`, `MAIL_SMTP_PORT`, `MAIL_SMTP_SECURE`, `MAIL_SMTP_USER`, `MAIL_SMTP_PASS`). En producción es el servidor de correo propio de Cosmos, solo de envío (Postfix con DKIM), en el mismo host, así que no hay cuota de envío de terceros; los límites propios de cada puerta siguen.
@@ -4000,7 +4156,7 @@ Cada variable leída de `process.env` en `src/` se valida en el arranque mediant
 | `MAIL_SMTP_PASS` | no | — | Contraseña SMTP |
 | `MAIL_TIMEOUT_MS` | no | `15000` | Presupuesto de un envío (ms) |
 | `RECOVERY_EMAIL_CODES` | no | `false` | En un servidor de recuperación: envía sus propios códigos con su `MAIL_*` |
-| `WALLET_BACKUP_ENCRYPTION_KEY` | con cualquier puerta de inicio de sesión | — | Cifra en reposo cada backup de wallet guardado (AES-256-GCM, 32 bytes en base64/hex). Vive solo en el entorno: una copia de la base contiene cifrado del cifrado del dispositivo. Perderla significa que los backups guardados no se pueden volver a entregar |
+| `WALLET_BACKUP_ENCRYPTION_KEY` | con cualquier puerta de inicio de sesión | — | Cifra en reposo cada backup de wallet guardado (AES-256-GCM, 32 bytes en base64/hex), y la clave de firma de cada app de wallet. Vive solo en el entorno: una copia de la base contiene cifrado del cifrado del dispositivo. Perderla significa que los backups guardados no se pueden volver a entregar y que ninguna app puede firmar un token de identidad |
 | `WALLET_BACKUP_ENCRYPTION_PREVIOUS_KEYS` | no | — | Claves retiradas separadas por comas, solo lectura, para una rotación; se quitan tras `npm run backups:reencrypt` |
 | `STELLAR_NETWORK` | no | `testnet` | Red de Stellar de fallback (`public` / `testnet`) |
 | `STELLAR_HORIZON_URL_PUBLIC` | no | `https://horizon.stellar.org` | URL base de Horizon para mainnet |
@@ -4132,6 +4288,7 @@ Cada variable leída de `process.env` en `src/` se valida en el arranque mediant
 | `PLUGINS_TRUSTED_KEYS` | no | — | Firmantes cuyos plugins corren aquí además de soporte de Cosmos Pay: `<keyId>:<clave pública Ed25519 en base64url>` separados por comas. Un plugin firmado por otro, o modificado después de firmarse, detiene el arranque |
 | `PLUGINS_ALLOW_UNSIGNED` | no | `false` | Ejecutar plugins sin `signature.json`, para escribir uno en local. Solo se acepta con `NODE_ENV` en `development` o `test` y `STELLAR_NETWORK` distinto de `public` |
 | `KYC_REDIRECT_URL_WHITELIST` | no | — | Lista de hosts permitidos por consumidor para las redirecciones de KYC |
+| `WALLET_AUTH_AUTHENTIK_API_TOKEN` | para el Google / GitHub propio de una app | — | Un token de la API de Authentik con permiso para administrar sources, flows y stages. Con él, el cliente OAuth guardado de una app de wallet pasa a ser una source de Authentik solo de esa app (`PUT /v1/wallet-apps/{id}/oauth/{method}`). Necesita `WALLET_AUTH_OIDC_ISSUER` (la API de Authentik está en su origen) y se rechaza en un servidor de recuperación. Sin definir: guardar un cliente es `503 misconfigured`, y las apps usan solo las sources de Google y GitHub del despliegue |
 | `WALLET_AUTH_RETURN_URLS` | no | — | URLs de la app, separadas por comas, a las que el callback del inicio de sesión de la wallet puede redirigir (`returnTo` en `POST /v1/wallet/auth/oauth/authorize`): un esquema propio, un universal/app link, o `http://127.0.0.1/…` (cualquier puerto). Coincidencia exacta; una entrada en http plano fuera de loopback, con query o con `javascript:`/`data:`/`file:` se rechaza al arrancar. Sin definir, todo callback muestra la página y un `returnTo` es `400 wallet_return_url_not_allowed` |
 | `WALLET_AUTH_SIGNERS_HORIZON_URL` | no | el Horizon de `STELLAR_NETWORK` | Lista quién puede firmar por una cuenta; se consulta cuando una wallet recuperada firma con la clave que reemplazó a su clave maestra. Debe ser el ledger donde viven las wallets: otro responde 404 y el inicio de sesión es `400 wallet_signature_invalid` |
 | `WALLET_RECOVERY_SPONSOR_NETWORK_PASSPHRASE` | no | la passphrase de `STELLAR_NETWORK` | Red para la que se arma el setup de recuperación patrocinado (`POST /v1/wallet/recovery/setup`) |

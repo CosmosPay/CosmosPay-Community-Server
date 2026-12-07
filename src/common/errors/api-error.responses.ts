@@ -490,6 +490,47 @@ export const API_ERROR_CASES: Readonly<Record<ApiErrorCode, ApiErrorCase>> = {
       'returnTo is not one of this deployment’s wallet return URLs (WALLET_AUTH_RETURN_URLS).',
     path: '/v1/wallet/auth/oauth/authorize',
   },
+  [ApiErrorCode.WalletAppUnavailable]: {
+    statuses: [400],
+    summary: 'No active isolated wallet app by that id',
+    message:
+      'No active isolated wallet app by that id. Check X-Cosmos-App, and that the app is not disabled or in shared mode.',
+    path: '/v1/wallet/auth/oauth/authorize',
+  },
+  [ApiErrorCode.WalletAppOriginNotAllowed]: {
+    statuses: [403],
+    summary: 'The page calling is not one of the app’s origins',
+    message:
+      'This page’s origin is not one of the app’s allowed origins. Add it to the app on the developer platform.',
+    path: '/v1/wallet/auth/oauth/authorize',
+  },
+  [ApiErrorCode.WalletAppNotApproved]: {
+    statuses: [403],
+    summary: 'A shared app Cosmos has not approved',
+    message:
+      'This shared app is waiting for Cosmos to approve it, or was not approved. Its status is on the developer platform.',
+    path: '/v1/wallet/auth/oauth/authorize',
+  },
+  [ApiErrorCode.WalletAppChainNotAllowed]: {
+    statuses: [400],
+    summary: 'A new wallet on a chain the app does not offer',
+    message:
+      'This app’s users hold wallets on stellar only. Make the wallet on one of those chains.',
+    path: '/v1/wallet/auth/finish',
+  },
+  [ApiErrorCode.WalletAppLimit]: {
+    statuses: [409],
+    summary: 'The organization already has as many wallet apps as it may',
+    message: 'This organization already has 20 wallet apps.',
+    path: '/v1/wallet-apps',
+  },
+  [ApiErrorCode.WalletAppOrganizationRequired]: {
+    statuses: [403],
+    summary: 'The API key belongs to no organization',
+    message:
+      'Wallet apps belong to an organization, and this key belongs to none. Use a key created in an organization.',
+    path: '/v1/wallet-apps',
+  },
 
   // --- easy recovery ---------------------------------------------------------
   [ApiErrorCode.EasyRecoveryNotFound]: {

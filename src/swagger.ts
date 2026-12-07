@@ -247,6 +247,8 @@ const TAG_DESCRIPTIONS: Record<string, string> = {
     'The shared public API key, served without a key to wallets that have no account yet.',
   'wallet-auth':
     'The wallet’s sign-in (a provider or an emailed code) and the sealed seed backup stored for an account.',
+  'wallet-apps':
+    'Apps that sign their own users in with Cosmos wallet sign-in: register them, list their users, and verify their identity tokens.',
   recovery:
     'SEP-1 discovery, SEP-10 web authentication and SEP-30 account recovery, served only by a recovery deployment.',
   plugins:

@@ -306,6 +306,12 @@ entries:
   # in WALLET_AUTH_OIDC_SOURCES (`google:Google,github:GitHub,email:Email`): a
   # source listed there without its flow here opens a page that does not exist.
   # `email` is not an Authentik source but a flow of its own (section 6).
+  #
+  # Wallet apps never use these two sources: an app's Google or GitHub is the
+  # developer's own OAuth client, and the community server creates its source,
+  # stage and `wallet-source-wa-<app>-<method>` flow, in this same shape, through
+  # Authentik's API (WALLET_AUTH_AUTHENTIK_API_TOKEN). They are not in this file:
+  # applying it again leaves them alone.
 
   - model: authentik_stages_identification.identificationstage
     id: source-google-stage

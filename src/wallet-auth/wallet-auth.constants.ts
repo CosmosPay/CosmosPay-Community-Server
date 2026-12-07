@@ -370,3 +370,10 @@ export const BACKUP_AT_REST_IV_BYTES = 12;
  * never decodes a megabyte of junk on a route the shared key reaches.
  */
 export const WALLET_SIGNATURE_MAX_CHARS = 200;
+
+/**
+ * The header a wallet app's pages send its app id in (`X-Cosmos-App`), on every
+ * sign-in route they call. Absent, a request is the Cosmos Pay Wallet's own. The
+ * gateway route these pages reach must list it in its CORS `allow_headers`.
+ */
+export const WALLET_APP_HEADER = 'x-cosmos-app';

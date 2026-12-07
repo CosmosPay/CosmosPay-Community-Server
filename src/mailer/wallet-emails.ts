@@ -55,7 +55,14 @@ export function renderLoginCodeEmail(v: {
   name: string;
   code: string;
   minutes: number;
+  /**
+   * The wallet app the person is signing in to, when it is one. The email then
+   * names the app and says the sign-in is run by Cosmos, so a person who never
+   * heard of Cosmos knows why the code came from it.
+   */
+  appName?: string | null;
 }): RenderedEmail {
+  if (v.appName) return renderAppLoginCodeEmail({ ...v, appName: v.appName });
   const subject = 'Your Cosmos Pay Wallet sign-in code';
   const html = emailLayout(
     {
@@ -92,6 +99,58 @@ export function renderLoginCodeEmail(v: {
     'ignore this email: nobody gets in without the code. Never share it.',
     '',
     'Cosmos Pay',
+  ].join('\n');
+  return { subject, html, text };
+}
+
+/**
+ * The sign-in code for a wallet app's user: the app's name up front, Cosmos Pay
+ * as who runs the sign-in. The app's name is whatever its developer typed, so it
+ * goes through `plain` like a person's name.
+ */
+function renderAppLoginCodeEmail(v: {
+  name: string;
+  code: string;
+  minutes: number;
+  appName: string;
+}): RenderedEmail {
+  const app = plain(v.appName);
+  const subject = `Your ${v.appName} sign-in code`;
+  const html = emailLayout(
+    {
+      lang: 'en',
+      title: subject,
+      preheader: `It expires in ${v.minutes} minutes. Never share it.`,
+      label: 'Sign-in',
+      footer: footer(
+        `You received this email because someone asked for a code to sign in to ${app} with this address. Sign-in for ${app} is provided by Cosmos Pay.`,
+      ),
+    },
+    eyebrow(v.appName) +
+      heading('Your sign-in code') +
+      paragraph(
+        `Hi ${plain(v.name)}, use this code to sign in to **${app}**.`,
+      ) +
+      codeBox(
+        v.code,
+        `It expires in ${v.minutes} minutes and can be used once.`,
+      ) +
+      notice(
+        "Didn't try to sign in?",
+        `Ignore this email: nobody gets in without the code. Never share it, not even with someone who says they are from ${app} or Cosmos Pay.`,
+      ),
+  );
+  const text = [
+    `Hi ${v.name},`,
+    '',
+    `Use this code to sign in to ${v.appName}:`,
+    '',
+    `    ${v.code}`,
+    '',
+    `This code expires in ${v.minutes} minutes and can be used once. If you didn't try to sign in,`,
+    `ignore this email: nobody gets in without the code. Never share it, not even with ${v.appName}.`,
+    '',
+    `Sign-in for ${v.appName} is provided by Cosmos Pay.`,
   ].join('\n');
   return { subject, html, text };
 }

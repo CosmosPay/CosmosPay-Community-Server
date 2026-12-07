@@ -52,6 +52,11 @@ process.env.WALLET_AUTH_RETURN_URLS = 'cosmoswallet://auth/done';
 process.env.WALLET_AUTH_OIDC_ISSUER = '';
 process.env.WALLET_AUTH_OIDC_CLIENT_ID = '';
 process.env.WALLET_AUTH_OIDC_CLIENT_SECRET = '';
+// No Authentik API token either: env validation refuses one without the issuer,
+// and a developer's .env carries one to manage the wallet apps' own sources.
+process.env.WALLET_AUTH_AUTHENTIK_API_TOKEN = '';
+// Nor its sources: env validation refuses sources without the issuer.
+process.env.WALLET_AUTH_OIDC_SOURCES = '';
 // The key that seals a sign-in session token. Without it every route that seals or
 // opens one answers 503 `misconfigured`, so a suite asserting how a bad token is
 // refused would only ever see the missing configuration.

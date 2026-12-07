@@ -29,6 +29,37 @@ describe('wallet emails', () => {
     expect(msg.html).toContain('&lt;script&gt;');
   });
 
+  it('names a wallet app and Cosmos Pay as who runs its sign-in', () => {
+    const msg = renderLoginCodeEmail({
+      name: 'Ada',
+      code: '123456',
+      minutes: 10,
+      appName: 'Acme Rewards',
+    });
+    expect(msg.subject).toBe('Your Acme Rewards sign-in code');
+    expect(msg.subject).not.toContain('123456');
+    expect(msg.html).toContain('123456');
+    expect(msg.html).toContain('Acme Rewards');
+    expect(msg.html).toContain('provided by Cosmos Pay');
+    expect(msg.html).not.toContain('Cosmos Pay Wallet');
+    expect(msg.text).toContain('Use this code to sign in to Acme Rewards:');
+    expect(msg.text).toContain(
+      'Sign-in for Acme Rewards is provided by Cosmos Pay.',
+    );
+  });
+
+  it("escapes a wallet app's name and never lets it toggle bold", () => {
+    const msg = renderLoginCodeEmail({
+      name: 'Ada',
+      code: '123456',
+      minutes: 10,
+      appName: '<img src=x onerror=alert(1)>**Free**',
+    });
+    expect(msg.html).not.toContain('<img src=x');
+    expect(msg.html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(msg.html).not.toMatch(/<strong[^>]*>Free<\/strong>/);
+  });
+
   it('names which recovery server a code came from', () => {
     const a = renderRecoveryCodeEmail({
       role: 'a',
