@@ -16,7 +16,7 @@ Conventions for this repo. They are enforced by `npm run lint`, which CI gates o
 | `npm run readme:check` | the seven READMEs exist, share a skeleton, and index every route |
 | `npx tsc --noEmit -p tsconfig.json` | the only typecheck that covers the spec files; CI does not run it (see the gate in **Tests ship with the change**) |
 | `npm run db:migrate` | `prisma migrate dev`. A schema change ships its migration: CI applies every migration to a real Postgres and runs `prisma migrate diff --exit-code` against `schema.prisma` |
-| `npm run backups:reencrypt` | re-seals stored wallet backups under the current `WALLET_BACKUP_ENCRYPTION_KEY` — run it after turning the seal on and after every rotation, then drop the old key from `WALLET_BACKUP_ENCRYPTION_PREVIOUS_KEYS` (`-- --dry-run` only counts) |
+| `npm run backups:reencrypt` | re-seals stored wallet backups AND every wallet app's signing key under the current `WALLET_BACKUP_ENCRYPTION_KEY` — run it after turning the seal on and after every rotation, then drop the old key from `WALLET_BACKUP_ENCRYPTION_PREVIOUS_KEYS` (`-- --dry-run` only counts). Dropping it before the app keys are resealed leaves every app unable to sign |
 | `npm run plugins -- <cmd>` | third-party plugin folders: `new`, `check`, `sign`, `verify`, `keygen`, `publish`, `install` (`scripts/plugins.ts`) |
 | `npm run zk:deploy-testnet` | deploys the private payments token, auditor registry and fee account on TESTNET (Friendbot, no real funds). `-- --env-file .env --secrets-file .zk-secrets/testnet.json` writes the values instead of printing secrets; run again it only verifies; `-- --redeploy` strands every payment on the old token |
 | `npm run zk:e2e-testnet` | the real-chain check of private payments on testnet: registers, proves, transfers and confirms through the module's own services. Slow (UltraHonk proofs in Node), needs the deployed set in `.env` |
@@ -754,6 +754,64 @@ that breaks two boundaries.
   contract**, pinned as literals in `src/wallet-auth/wallet-auth-core.spec.ts` and
   in the wallet's `tests/unit/signIn.test.ts` / `tests/unit/recovery.test.ts`.
   Change one side and no sign-in or setup can finish.
+- **Wallet apps are realms** (`src/wallet-apps/`). `wallet_account`,
+  `wallet_auth_handshake` and `wallet_login_code` carry `realm`: `cosmos` for the
+  Cosmos Pay Wallet, the app id for an `isolated` app. Accounts are unique on
+  `(realm, email)`, so every lookup by email names the realm (`realm_email`), and a
+  handshake, code or session token from one realm is refused in another (the token
+  carries `app`). An app's challenges add `app: {appId}` right after the first
+  line, before `chain:`; with no app they stay byte for byte what they were, which
+  is the contract above. App routes resolve the app from `X-Cosmos-App` AND the
+  browser `Origin` (exact match on `allowedOrigins`): never trust one without the
+  other. In an app, `finish` mints no gateway keys: it answers an identity token
+  (Ed25519 JWT) whose `sub` is the pairwise `wallet_app_user.id`, never the account
+  id.
+- **Every app has signing keys of its own** (product owner, 2026-12-06: "keys
+  separated per app, as in Authentik"): random Ed25519 keys in `wallet_app_key`,
+  never derived from a deployment secret, so one leaked key signs for one app only.
+  The seed is sealed with `sealAtRest` under `WALLET_BACKUP_ENCRYPTION_KEY`, its
+  associated data `WALLET_APP_KEY_SEAL_CONTEXT` + `appKeySealAddress(appId, kid)`
+  (one helper, read by the service and `backups:reencrypt`). At most one `ACTIVE`
+  key per app is a partial unique index in the migration (Prisma cannot express
+  it), and `activeKey` re-reads on P2002 when two first sign-ins race. A rotation
+  keeps the retired key published for `WALLET_APP_KEY_RETIRED_GRACE_S` (token TTL +
+  key set cache) unless `revokePrevious`; the key set is
+  `/v1/wallet-apps/jwks/{appId}`, one per app.
+- **A `shared` app reaches people's own Cosmos Pay Wallet, so Cosmos approves it
+  first** (product owner, 2026-12-06). It is created `review: PENDING` with a
+  `reviewRequest`; only the platform console decides (`/v1/admin/wallet-apps`,
+  `WalletAppsAdminService`: a conditional `updateMany` on id, review and
+  `updatedAt`, audited in the same transaction). Sign-in answers
+  `403 wallet_app_not_approved` before any other check for an active shared app that
+  is not `APPROVED`, and a PATCH that changes an approved app's name, logo or origins
+  sends it back to `PENDING`: what was approved is what people see.
+- **An app picks the chains its users hold wallets on** (`wallet_app.chains`,
+  product owner, 2026-12-06: "not only Stellar"). `finish` in an app refuses a NEW
+  wallet on any other chain (`400 wallet_app_chain_not_allowed`) but never one the
+  account already has, so removing a chain locks nobody out; `walletsOf` filters the
+  identity token and the users list to the app's chains. `providers` answers
+  `chains` with `X-Cosmos-App`. A create that names none gets Stellar
+  (`DEFAULT_CHAIN`), as every request that names no chain does.
+- **An app signs in with Cosmos's own sources unless it brings its own Google or
+  GitHub client** (product owner, 2026-12-06: "simplemente usa la de cosmos", and no
+  pool of secondary clients). With nothing saved, Google, GitHub, X and Discord are
+  the deployment's sources of that name, so an app works with nothing to set up; its
+  realm still keeps its accounts and tokens apart. A saved client replaces Cosmos's
+  for that method: `WalletAppSourcesService` creates, through Authentik's API
+  (`WALLET_AUTH_AUTHENTIK_API_TOKEN`), an OAuth source per app and method
+  (`wa-<app hex>-<method>`, identifier matching: it never links to an existing
+  account by email), its identification stage and its `wallet-source-<slug>` flow,
+  the same shape `deploy/authentik/wallet-sign-in.yaml` gives the deployment's
+  sources. The client secret goes to Authentik only: `wallet_app_oauth_client` keeps
+  the client id. An app is never sent to a direct OAuth provider (`startOauth`
+  refuses it): Google and GitHub are the app's own source when it has one, else the
+  deployment's, and X and Discord always the deployment's. Deleting an app removes its sources first and
+  keeps the app if Authentik fails, so no developer secret is left behind with
+  nothing pointing at it. The sponsored recovery setup and
+  Authentik's own login page are refused in apps. Deleting an app
+  (`WalletAppsService.remove`) deletes its realm in the same transaction (login
+  codes, handshakes, accounts, which cascade to backups and app users): a new table
+  keyed by `realm` joins that transaction, or a deleted app leaves rows behind.
 - **Easy recovery (`/v1/wallet/easy-recovery`, `src/easy-recovery/`) is a mailbox
   this service cannot open.** It stores the wallet sealed on the old device to the
   new device's X25519 key (a low-order key is refused, `isReceiverKey`) and SHA-256

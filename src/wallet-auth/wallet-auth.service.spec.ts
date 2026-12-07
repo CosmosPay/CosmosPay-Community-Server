@@ -19,14 +19,17 @@ import { WalletKeysService } from '@/gateway-keys/wallet-keys.service';
 import { MailerService } from '@/mailer/mailer.service';
 import { BackupCipher } from '@/wallet-auth/backup-cipher';
 import { WalletAuthService } from '@/wallet-auth/wallet-auth.service';
+import { WalletAppsService } from '@/wallet-apps/wallet-apps.service';
 import {
   LOGIN_CODE_MAX_ATTEMPTS,
   WALLET_MAX_BACKUPS,
 } from '@/wallet-auth/wallet-auth.constants';
 import {
+  appSessionMessage,
   backupMessage,
   finishMessage,
   issueSessionToken,
+  readSessionToken,
   sha256Hex,
 } from '@/wallet-auth/wallet-auth-core';
 
@@ -56,7 +59,12 @@ const SETTINGS = {
   sessionSecret: SESSION_SECRET,
   google: { clientId: 'gid', clientSecret: 'gsecret' },
   github: { clientId: '', clientSecret: '' },
-  oidc: { issuer: '', clientId: '', clientSecret: '' },
+  oidc: {
+    issuer: '',
+    clientId: '',
+    clientSecret: '',
+    sources: [] as { slug: string; name: string }[],
+  },
   returnUrls: [] as string[],
   signersHorizonUrls: {
     testnet: 'https://horizon.example.com',
@@ -92,11 +100,13 @@ function makePrisma() {
       updateMany: jest.fn(),
     } as Mocked,
     walletAccount: {
+      findFirst: jest.fn(),
       findUnique: jest.fn(),
       upsert: jest.fn(),
     } as Mocked,
     walletBackup: {
       findFirst: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
       update: jest.fn(),
       upsert: jest.fn(),
     } as Mocked,
@@ -130,6 +140,15 @@ function makeService(
       (box: string, _chain: string, _address: string): string | null => box,
     ),
   };
+  // The Cosmos Pay Wallet's own realm unless a test names an app.
+  const walletApps = {
+    resolveForSignIn: jest.fn().mockResolvedValue(null),
+    returnUrlsOf: jest.fn().mockResolvedValue(null),
+    recordUser: jest.fn().mockResolvedValue({ id: 'appuser_1' }),
+    issueIdentityToken: jest
+      .fn()
+      .mockResolvedValue({ identityToken: 'jwt', expiresInSeconds: 3600 }),
+  };
   const service = new WalletAuthService(
     prisma as unknown as PrismaService,
     config,
@@ -137,8 +156,17 @@ function makeService(
     mailer as unknown as MailerService,
     walletKeys as unknown as WalletKeysService,
     backupCipher as unknown as BackupCipher,
+    walletApps as unknown as WalletAppsService,
   );
-  return { service, prisma, oidc, mailer, walletKeys, backupCipher };
+  return {
+    service,
+    prisma,
+    oidc,
+    mailer,
+    walletKeys,
+    backupCipher,
+    walletApps,
+  };
 }
 
 /** Outbound HTTP always answers, unless a test says otherwise. */
@@ -164,9 +192,9 @@ describe('WalletAuthService', () => {
   });
 
   describe('providers', () => {
-    it('reports only the providers this deployment has credentials for', () => {
+    it('reports only the providers this deployment has credentials for', async () => {
       const { service } = makeService();
-      expect(service.providers()).toEqual({
+      expect(await service.providers()).toEqual({
         providers: ['google'],
         sources: [],
         email: true,
@@ -174,9 +202,9 @@ describe('WalletAuthService', () => {
       });
     });
 
-    it('reports no email door when nothing can deliver the code', () => {
+    it('reports no email door when nothing can deliver the code', async () => {
       const { service } = makeService({}, { mailConfigured: false });
-      expect(service.providers().email).toBe(false);
+      expect((await service.providers()).email).toBe(false);
     });
   });
 
@@ -277,6 +305,7 @@ describe('WalletAuthService', () => {
   describe('handleCallback with a returnTo', () => {
     const pending = (returnTo: string | null) => ({
       state: 'st',
+      realm: 'cosmos',
       provider: WalletAuthProvider.GOOGLE,
       status: WalletAuthHandshakeStatus.PENDING,
       expiresAt: new Date(NOW + 60_000),
@@ -401,6 +430,7 @@ describe('WalletAuthService', () => {
     function authorizedHandshake() {
       return {
         state: 'st',
+        realm: 'cosmos',
         provider: WalletAuthProvider.GOOGLE,
         codeChallenge: challenge,
         status: WalletAuthHandshakeStatus.AUTHORIZED,
@@ -629,6 +659,7 @@ describe('WalletAuthService', () => {
     function pendingCode(attempts = 0) {
       return {
         id: 'code_1',
+        realm: 'cosmos',
         email: EMAIL,
         name: 'Ada',
         avatar: null,
@@ -1095,7 +1126,11 @@ describe('WalletAuthService', () => {
       await service.replaceBackupBox(body());
 
       expect(prisma.walletBackup.findFirst).toHaveBeenCalledWith({
-        where: { chain: 'stellar', address: ADDRESS },
+        where: {
+          chain: 'stellar',
+          address: ADDRESS,
+          walletAccount: { realm: 'cosmos' },
+        },
         select: { id: true },
       });
     });
@@ -1111,6 +1146,595 @@ describe('WalletAuthService', () => {
       expect(backupMessage(ADDRESS, BOX, SIGNED_AT)).not.toBe(
         finishMessage(EMAIL, ADDRESS, SIGNED_AT),
       );
+    });
+  });
+  /* A developer's app signing its own users in: the same doors, in the app's
+     realm, from the app's origin, ending in an identity token. */
+  describe('wallet apps', () => {
+    const APP_ID = 'app_0123456789abcdef01234567';
+    const APP_GOOGLE = 'wa-0123456789abcdef01234567-google';
+    const APP = {
+      id: APP_ID,
+      name: 'Acme',
+      methods: ['google', 'email', 'x'],
+      // Its users hold Stellar wallets only.
+      chains: ['stellar'],
+      returnUrls: ['https://acme.example/auth/done'],
+      // The app's own Google client; no GitHub one.
+      oauthSources: { google: APP_GOOGLE },
+    };
+    // Apps sign in through Authentik only: its sources, never a direct provider.
+    const OIDC = {
+      issuer: 'https://auth.example.com/application/o/wallet/',
+      clientId: 'wallet-client',
+      clientSecret: 'wallet-client-secret',
+      sources: [
+        { slug: 'google', name: 'Google' },
+        { slug: 'x', name: 'X' },
+      ],
+    };
+    const DISCOVERY = {
+      issuer: OIDC.issuer,
+      authorizationEndpoint:
+        'https://auth.example.com/application/o/authorize/',
+      tokenEndpoint: 'https://auth.example.com/application/o/token/',
+      jwksUri: 'https://auth.example.com/application/o/wallet/jwks/',
+    };
+    const FROM_APP = { appId: APP_ID, origin: 'https://acme.example' };
+    const kp = Keypair.random();
+    const sign = (message: string) =>
+      Buffer.from(kp.sign(Buffer.from(message, 'utf8'))).toString('base64');
+    const VERIFIER = 'v'.repeat(43);
+    const CHALLENGE = createHash('sha256').update(VERIFIER).digest('base64url');
+    const START = {
+      provider: 'authentik',
+      source: 'google',
+      codeChallenge: 'c'.repeat(43),
+      codeChallengeMethod: 'S256',
+    };
+
+    function inApp(settings: Partial<typeof SETTINGS> = {}) {
+      const ctx = makeService({ oidc: OIDC, ...settings });
+      ctx.walletApps.resolveForSignIn.mockResolvedValue(APP);
+      ctx.oidc.discover.mockResolvedValue(DISCOVERY);
+      return ctx;
+    }
+
+    const appSession = () =>
+      issueSessionToken(
+        {
+          email: EMAIL,
+          name: 'Ada',
+          avatar: null,
+          method: WalletAuthMethod.GOOGLE,
+          app: APP_ID,
+        },
+        SESSION_SECRET,
+      );
+
+    const cosmosSession = () =>
+      issueSessionToken(
+        {
+          email: EMAIL,
+          name: 'Ada',
+          avatar: null,
+          method: WalletAuthMethod.GOOGLE,
+        },
+        SESSION_SECRET,
+      );
+
+    it('passes the app headers to the registry to resolve', async () => {
+      const { service, walletApps } = inApp();
+      await service.providers(FROM_APP);
+      expect(walletApps.resolveForSignIn).toHaveBeenCalledWith(
+        APP_ID,
+        'https://acme.example',
+      );
+    });
+
+    it('offers an app its own Google, Cosmos’s sources for the rest, and no direct provider', async () => {
+      const { service } = inApp({
+        github: { clientId: 'h', clientSecret: 's' },
+      });
+      expect(await service.providers(FROM_APP)).toEqual({
+        // Cosmos's own Google and GitHub credentials sign in no app's users.
+        providers: [],
+        // Google under the method's name (the app's own source behind it), X
+        // from the deployment; GitHub neither enabled nor with a client.
+        sources: [
+          { id: 'google', name: 'Google' },
+          { id: 'x', name: 'X' },
+        ],
+        email: true,
+        mfaSettingsUrl: null,
+        // The wallets to make: the app's chains.
+        chains: ['stellar'],
+      });
+    });
+
+    it('offers Cosmos’s Google to an app with no client of its own', async () => {
+      const { service, walletApps } = inApp();
+      walletApps.resolveForSignIn.mockResolvedValue({
+        ...APP,
+        oauthSources: {},
+      });
+      expect((await service.providers(FROM_APP)).sources).toEqual([
+        { id: 'google', name: 'Google' },
+        { id: 'x', name: 'X' },
+      ]);
+    });
+
+    it('offers no Google when neither the app nor the deployment has one', async () => {
+      const { service, walletApps } = inApp({
+        oidc: { ...OIDC, sources: [{ slug: 'x', name: 'X' }] },
+      });
+      walletApps.resolveForSignIn.mockResolvedValue({
+        ...APP,
+        oauthSources: {},
+      });
+      expect((await service.providers(FROM_APP)).sources).toEqual([
+        { id: 'x', name: 'X' },
+      ]);
+      await expect(service.startOauth(START, FROM_APP)).rejects.toMatchObject({
+        code: ApiErrorCode.WalletProviderUnavailable,
+      });
+    });
+
+    it('offers an app no source without Authentik', async () => {
+      const { service } = inApp({ oidc: SETTINGS.oidc });
+      expect(await service.providers(FROM_APP)).toEqual({
+        providers: [],
+        sources: [],
+        email: true,
+        mfaSettingsUrl: null,
+        chains: ['stellar'],
+      });
+    });
+
+    it('opens the handshake in the app’s realm, at the app’s own source', async () => {
+      const { service, prisma } = inApp();
+      prisma.walletAuthHandshake.create.mockResolvedValue({});
+      const { authorizationUrl } = await service.startOauth(
+        { ...START, returnTo: 'https://acme.example/auth/done' },
+        FROM_APP,
+      );
+      expect(
+        prisma.walletAuthHandshake.create.mock.calls[0][0].data,
+      ).toMatchObject({
+        realm: APP_ID,
+        returnTo: 'https://acme.example/auth/done',
+      });
+      expect(new URL(authorizationUrl).pathname).toBe(
+        `/if/flow/wallet-source-${APP_GOOGLE}/`,
+      );
+    });
+
+    it('starts a method without a client of its own at the deployment’s source', async () => {
+      const { service, prisma } = inApp();
+      prisma.walletAuthHandshake.create.mockResolvedValue({});
+      const { authorizationUrl } = await service.startOauth(
+        { ...START, source: 'x' },
+        FROM_APP,
+      );
+      expect(new URL(authorizationUrl).pathname).toBe(
+        '/if/flow/wallet-source-x/',
+      );
+    });
+
+    it('starts an app with no client of its own at Cosmos’s Google source, never at a direct provider', async () => {
+      const { service, walletApps, prisma } = inApp();
+      walletApps.resolveForSignIn.mockResolvedValue({
+        ...APP,
+        oauthSources: {},
+      });
+      prisma.walletAuthHandshake.create.mockResolvedValue({});
+      // The deployment's `google` source, in the app's realm.
+      const { authorizationUrl } = await service.startOauth(START, FROM_APP);
+      expect(new URL(authorizationUrl).pathname).toBe(
+        '/if/flow/wallet-source-google/',
+      );
+      expect(
+        prisma.walletAuthHandshake.create.mock.calls[0][0].data,
+      ).toMatchObject({ realm: APP_ID });
+      prisma.walletAuthHandshake.create.mockClear();
+      // A direct provider is outside Authentik and its realm checks: refused.
+      await expect(
+        service.startOauth(
+          { ...START, provider: 'google', source: undefined },
+          FROM_APP,
+        ),
+      ).rejects.toMatchObject({ code: ApiErrorCode.WalletProviderUnavailable });
+      expect(prisma.walletAuthHandshake.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses a method the app did not enable', async () => {
+      const { service } = inApp();
+      await expect(
+        service.startOauth({ ...START, source: 'github' }, FROM_APP),
+      ).rejects.toMatchObject({ code: ApiErrorCode.WalletProviderUnavailable });
+    });
+
+    it('checks returnTo against the app’s list, never the deployment’s', async () => {
+      const { service } = inApp({ returnUrls: ['cosmoswallet://auth/done'] });
+      await expect(
+        service.startOauth(
+          { ...START, returnTo: 'cosmoswallet://auth/done' },
+          FROM_APP,
+        ),
+      ).rejects.toMatchObject({ code: ApiErrorCode.WalletReturnUrlNotAllowed });
+    });
+
+    it('redirects an app’s handshake only to the app’s own return URLs', async () => {
+      const { service, prisma, walletApps } = inApp();
+      const row = {
+        state: 'st',
+        realm: APP_ID,
+        provider: WalletAuthProvider.GOOGLE,
+        status: WalletAuthHandshakeStatus.PENDING,
+        expiresAt: new Date(NOW + 60_000),
+        returnTo: 'https://acme.example/auth/done',
+      };
+      prisma.walletAuthHandshake.findUnique.mockResolvedValue(row);
+      prisma.walletAuthHandshake.updateMany.mockResolvedValue({ count: 1 });
+      walletApps.returnUrlsOf.mockResolvedValue([
+        'https://acme.example/auth/done',
+      ]);
+
+      const sent = await service.handleCallback('google', {
+        state: 'st',
+        error: 'access_denied',
+      });
+      expect(walletApps.returnUrlsOf).toHaveBeenCalledWith(APP_ID);
+      expect(sent.redirectTo).toBe(
+        'https://acme.example/auth/done?state=st&error=denied',
+      );
+
+      // Disabled since: the page, not the app's URL.
+      walletApps.returnUrlsOf.mockResolvedValue([]);
+      const page = await service.handleCallback('google', {
+        state: 'st',
+        error: 'access_denied',
+      });
+      expect(page.redirectTo).toBeNull();
+    });
+
+    it('never redeems a handshake opened in another realm', async () => {
+      const { service, prisma } = inApp();
+      prisma.walletAuthHandshake.findUnique.mockResolvedValue({
+        state: 'st',
+        realm: 'cosmos',
+        provider: WalletAuthProvider.GOOGLE,
+        codeChallenge: CHALLENGE,
+        status: WalletAuthHandshakeStatus.AUTHORIZED,
+        email: EMAIL,
+        emailVerified: true,
+        expiresAt: new Date(NOW + 60_000),
+      });
+      await expect(
+        service.claimOauth({ state: 'st', codeVerifier: VERIFIER }, FROM_APP),
+      ).resolves.toEqual({ status: 'expired' });
+      expect(prisma.walletAuthHandshake.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('looks the account up in the app’s realm and seals the app into the session', async () => {
+      const { service, prisma } = inApp();
+      prisma.walletAuthHandshake.findUnique.mockResolvedValue({
+        state: 'st',
+        realm: APP_ID,
+        provider: WalletAuthProvider.GOOGLE,
+        codeChallenge: CHALLENGE,
+        status: WalletAuthHandshakeStatus.AUTHORIZED,
+        email: EMAIL,
+        name: 'Ada',
+        avatar: null,
+        emailVerified: true,
+        idToken: null,
+        bindingHash: null,
+        expiresAt: new Date(NOW + 60_000),
+      });
+      prisma.walletAuthHandshake.updateMany.mockResolvedValue({ count: 1 });
+      prisma.walletAccount.findUnique.mockResolvedValue(null);
+
+      const ready = await service.claimOauth(
+        { state: 'st', codeVerifier: VERIFIER },
+        FROM_APP,
+      );
+
+      expect(prisma.walletAccount.findUnique.mock.calls[0][0].where).toEqual({
+        realm_email: { realm: APP_ID, email: EMAIL },
+      });
+      expect(ready.status).toBe('ready');
+      const token = (ready as { sessionToken: string }).sessionToken;
+      expect(readSessionToken(token, SESSION_SECRET)?.app).toBe(APP_ID);
+    });
+
+    it('never answers a code sent in another realm, and counts no guess', async () => {
+      const { service, prisma } = inApp();
+      prisma.walletLoginCode.findUnique.mockResolvedValue({
+        id: 'code_1',
+        realm: 'cosmos',
+        email: EMAIL,
+        codeHash: sha256Hex('048213'),
+        attempts: 0,
+        status: WalletLoginCodeStatus.PENDING,
+        expiresAt: new Date(NOW + 60_000),
+      });
+      await expect(
+        service.verifyEmail({ claimToken: 't', code: '000000' }, FROM_APP),
+      ).resolves.toEqual({ status: 'expired' });
+      expect(prisma.walletLoginCode.update).not.toHaveBeenCalled();
+    });
+
+    it('sends the app’s code in its realm, under its name', async () => {
+      const { service, prisma, mailer } = inApp();
+      prisma.walletLoginCode.findFirst.mockResolvedValue(null);
+      prisma.walletAccount.findUnique.mockResolvedValue(null);
+
+      await service.startEmail({ email: EMAIL }, FROM_APP);
+
+      expect(prisma.walletLoginCode.create.mock.calls[0][0].data.realm).toBe(
+        APP_ID,
+      );
+      expect(prisma.walletAccount.findUnique.mock.calls[0][0].where).toEqual({
+        realm_email: { realm: APP_ID, email: EMAIL },
+      });
+      expect(mailer.send.mock.calls[0][0].subject).toBe(
+        'Your Acme sign-in code',
+      );
+    });
+
+    it('refuses the email door to an app that did not enable it', async () => {
+      const { service, walletApps } = inApp();
+      walletApps.resolveForSignIn.mockResolvedValue({
+        ...APP,
+        methods: ['google'],
+      });
+      await expect(
+        service.startEmail({ email: EMAIL }, FROM_APP),
+      ).rejects.toMatchObject({ code: ApiErrorCode.WalletProviderUnavailable });
+    });
+
+    describe('finish', () => {
+      const appBody = () => ({
+        address: kp.publicKey(),
+        signedAt: SIGNED_AT,
+        signature: sign(
+          finishMessage(EMAIL, kp.publicKey(), SIGNED_AT, 'stellar', APP_ID),
+        ),
+      });
+
+      it('refuses a Cosmos Pay Wallet session inside an app', async () => {
+        const { service, prisma } = inApp();
+        await expect(
+          service.finish(cosmosSession(), appBody(), FROM_APP),
+        ).rejects.toMatchObject({ code: ApiErrorCode.WalletSessionInvalid });
+        expect(prisma.walletAccount.upsert).not.toHaveBeenCalled();
+      });
+
+      it('refuses an app’s session in the Cosmos Pay Wallet', async () => {
+        const { service, prisma } = makeService();
+        await expect(
+          service.finish(appSession(), appBody()),
+        ).rejects.toMatchObject({ code: ApiErrorCode.WalletSessionInvalid });
+        expect(prisma.walletAccount.upsert).not.toHaveBeenCalled();
+      });
+
+      it('refuses a signature made without the app line', async () => {
+        const { service, prisma } = inApp();
+        stubFetch({ signers: [] });
+        await expect(
+          service.finish(
+            appSession(),
+            {
+              ...appBody(),
+              signature: sign(finishMessage(EMAIL, kp.publicKey(), SIGNED_AT)),
+            },
+            FROM_APP,
+          ),
+        ).rejects.toMatchObject({ code: ApiErrorCode.WalletSignatureInvalid });
+        expect(prisma.walletAccount.upsert).not.toHaveBeenCalled();
+      });
+
+      it('creates the account in the app’s realm and answers a token, never gateway keys', async () => {
+        const { service, prisma, walletKeys, walletApps } = inApp();
+        prisma.walletAccount.findUnique.mockResolvedValue(null);
+        prisma.walletAccount.upsert.mockResolvedValue({
+          id: 'acc_1',
+          email: EMAIL,
+          name: 'Ada',
+          avatar: null,
+          method: WalletAuthMethod.GOOGLE,
+          chain: 'stellar',
+          address: kp.publicKey(),
+        });
+
+        const done = await service.finish(appSession(), appBody(), FROM_APP);
+
+        expect(prisma.walletAccount.upsert.mock.calls[0][0]).toMatchObject({
+          where: { realm_email: { realm: APP_ID, email: EMAIL } },
+          create: { realm: APP_ID },
+        });
+        expect(walletKeys.provision).not.toHaveBeenCalled();
+        expect(walletApps.recordUser).toHaveBeenCalledWith(APP_ID, 'acc_1');
+        expect(done).toEqual({
+          status: 'ready',
+          account: 'created',
+          userId: 'appuser_1',
+          identityToken: 'jwt',
+          expiresInSeconds: 3600,
+        });
+        // The token is issued for the app, with its chains.
+        expect(walletApps.issueIdentityToken.mock.calls[0][0]).toMatchObject({
+          id: APP_ID,
+          chains: ['stellar'],
+        });
+      });
+
+      const solanaBody = () => {
+        const address = encodeBase58(kp.rawPublicKey());
+        return {
+          chain: 'solana' as const,
+          address,
+          signedAt: SIGNED_AT,
+          signature: encodeBase58(
+            kp.sign(
+              Buffer.from(
+                finishMessage(EMAIL, address, SIGNED_AT, 'solana', APP_ID),
+              ),
+            ),
+          ),
+        };
+      };
+
+      it('refuses a new wallet on a chain the app does not offer', async () => {
+        const { service, prisma } = inApp();
+        prisma.walletAccount.findUnique.mockResolvedValue(null);
+        await expect(
+          service.finish(appSession(), solanaBody(), FROM_APP),
+        ).rejects.toMatchObject({
+          code: ApiErrorCode.WalletAppChainNotAllowed,
+        });
+        expect(prisma.walletAccount.upsert).not.toHaveBeenCalled();
+      });
+
+      it('still attaches a wallet the account already has, whatever its chain', async () => {
+        const { service, prisma } = inApp();
+        const address = encodeBase58(kp.rawPublicKey());
+        // The app offered Solana once; its user's Solana wallet is kept.
+        prisma.walletAccount.findUnique.mockResolvedValue({
+          id: 'acc_1',
+          chain: 'stellar',
+          address: kp.publicKey(),
+          backups: [{ chain: 'solana', address }],
+        });
+        prisma.walletAccount.upsert.mockResolvedValue({
+          id: 'acc_1',
+          email: EMAIL,
+          name: 'Ada',
+          avatar: null,
+          method: WalletAuthMethod.GOOGLE,
+          chain: 'stellar',
+          address: kp.publicKey(),
+        });
+        await expect(
+          service.finish(appSession(), solanaBody(), FROM_APP),
+        ).resolves.toMatchObject({ status: 'ready', account: 'linked' });
+      });
+    });
+
+    it('replaces only the app’s own box for the address', async () => {
+      const { service, prisma } = inApp();
+      prisma.walletBackup.findFirst.mockResolvedValue({ id: 'b_1' });
+      prisma.walletBackup.update.mockResolvedValue({
+        chain: 'stellar',
+        address: kp.publicKey(),
+        updatedAt: new Date(NOW),
+      });
+      await service.replaceBackupBox(
+        {
+          address: kp.publicKey(),
+          box: BOX,
+          signedAt: SIGNED_AT,
+          signature: sign(
+            backupMessage(kp.publicKey(), BOX, SIGNED_AT, 'stellar', APP_ID),
+          ),
+        },
+        FROM_APP,
+      );
+      expect(prisma.walletBackup.findFirst).toHaveBeenCalledWith({
+        where: {
+          chain: 'stellar',
+          address: kp.publicKey(),
+          walletAccount: { realm: APP_ID },
+        },
+        select: { id: true },
+      });
+    });
+
+    describe('renewAppToken', () => {
+      const renewBody = (message?: string) => ({
+        address: kp.publicKey(),
+        signedAt: SIGNED_AT,
+        signature: sign(
+          message ?? appSessionMessage(APP_ID, kp.publicKey(), SIGNED_AT),
+        ),
+      });
+
+      it('is for wallet apps only', async () => {
+        const { service } = makeService();
+        await expect(service.renewAppToken(renewBody())).rejects.toMatchObject({
+          code: ApiErrorCode.WalletAppUnavailable,
+        });
+      });
+
+      it('renews with a signature by a wallet the account holds in the app', async () => {
+        const { service, prisma, walletApps } = inApp();
+        prisma.walletAccount.findFirst.mockResolvedValue({
+          id: 'acc_1',
+          email: EMAIL,
+          name: 'Ada',
+          avatar: null,
+          method: WalletAuthMethod.EMAIL,
+          chain: 'stellar',
+          address: kp.publicKey(),
+          backups: [],
+        });
+
+        await expect(
+          service.renewAppToken(renewBody(), FROM_APP),
+        ).resolves.toEqual({
+          status: 'ok',
+          userId: 'appuser_1',
+          identityToken: 'jwt',
+          expiresInSeconds: 3600,
+        });
+        expect(prisma.walletAccount.findFirst.mock.calls[0][0].where).toEqual({
+          realm: APP_ID,
+          OR: [
+            { chain: 'stellar', address: kp.publicKey() },
+            {
+              backups: { some: { chain: 'stellar', address: kp.publicKey() } },
+            },
+          ],
+        });
+        expect(walletApps.recordUser).toHaveBeenCalledWith(APP_ID, 'acc_1');
+      });
+
+      it('checks the signature before it looks anything up', async () => {
+        const { service, prisma } = inApp();
+        stubFetch({ signers: [] });
+        await expect(
+          service.renewAppToken(
+            renewBody(finishMessage(EMAIL, kp.publicKey(), SIGNED_AT)),
+            FROM_APP,
+          ),
+        ).rejects.toMatchObject({ code: ApiErrorCode.WalletSignatureInvalid });
+        expect(prisma.walletAccount.findFirst).not.toHaveBeenCalled();
+      });
+
+      it('answers 404 for a wallet with no account in the app', async () => {
+        const { service, prisma } = inApp();
+        prisma.walletAccount.findFirst.mockResolvedValue(null);
+        await expect(
+          service.renewAppToken(renewBody(), FROM_APP),
+        ).rejects.toMatchObject({ code: ApiErrorCode.WalletAccountMismatch });
+      });
+    });
+
+    it('never sponsors a recovery setup for an app’s session', async () => {
+      const { service } = makeService({
+        sponsor: { ...SETTINGS.sponsor, secret: Keypair.random().secret() },
+      });
+      await expect(
+        service.sponsorRecoverySetup(appSession(), {
+          stellarAddress: ADDRESS,
+          signers: [OTHER_ADDRESS, Keypair.random().publicKey()],
+          signedAt: SIGNED_AT,
+          signature: 'x',
+        }),
+      ).rejects.toMatchObject({
+        code: ApiErrorCode.WalletRecoverySetupRefused,
+      });
     });
   });
 });

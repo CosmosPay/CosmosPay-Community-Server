@@ -190,6 +190,26 @@ describe('assertIdentityConfigConsistent', () => {
     ).toThrow(/APISIX_ADMIN_KEY must not be set on a recovery server/);
   });
 
+  /* Nor the token that writes Authentik's sources and flows. */
+  it('refuses the Authentik API token on a recovery server', () => {
+    expect(() =>
+      assertIdentityConfigConsistent(
+        recoveryServer({ WALLET_AUTH_AUTHENTIK_API_TOKEN: secret('ak') }),
+      ),
+    ).toThrow(
+      /WALLET_AUTH_AUTHENTIK_API_TOKEN must not be set on a recovery server/,
+    );
+  });
+
+  it('needs the issuer for the Authentik API token: the API is on its origin', () => {
+    expect(() =>
+      assertIdentityConfigConsistent({
+        APISIX_GATEWAY_SECRET: secret('g'),
+        WALLET_AUTH_AUTHENTIK_API_TOKEN: secret('ak'),
+      }),
+    ).toThrow(/WALLET_AUTH_AUTHENTIK_API_TOKEN needs WALLET_AUTH_OIDC_ISSUER/);
+  });
+
   it('needs a sender for a recovery server that emails its own codes', () => {
     const emailOnly = {
       RECOVERY_OIDC_ISSUER: '',

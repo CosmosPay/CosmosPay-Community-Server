@@ -146,6 +146,7 @@ describe('Wallet sign-in guards (e2e)', () => {
     it('never puts an identity or a token in the page', async () => {
       prismaMock.walletAuthHandshake.findUnique.mockResolvedValueOnce({
         state: 'st',
+        realm: 'cosmos',
         provider: 'GOOGLE',
         codeChallenge: 'c',
         status: 'AUTHORIZED',
@@ -179,6 +180,7 @@ describe('Wallet sign-in guards (e2e)', () => {
     it('sends the browser back to an allowlisted returnTo with only the state', async () => {
       prismaMock.walletAuthHandshake.findUnique.mockResolvedValueOnce({
         state: 'st',
+        realm: 'cosmos',
         provider: 'GOOGLE',
         codeChallenge: 'c',
         status: 'PENDING',
@@ -199,6 +201,7 @@ describe('Wallet sign-in guards (e2e)', () => {
     it('renders the page for a returnTo the deployment does not list', async () => {
       prismaMock.walletAuthHandshake.findUnique.mockResolvedValueOnce({
         state: 'st',
+        realm: 'cosmos',
         provider: 'GOOGLE',
         codeChallenge: 'c',
         status: 'PENDING',

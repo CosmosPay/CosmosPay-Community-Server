@@ -440,6 +440,13 @@ export interface WalletAuthIdentity {
   name: string | null;
   avatar: string | null;
   method: WalletAuthMethod;
+  /**
+   * The wallet app the email was proven for, or null for the Cosmos Pay Wallet.
+   * A session is good only in the realm it was minted for: `finish` refuses a
+   * token from another, so proving an inbox to one app never opens an account in
+   * another, nor in the Cosmos Pay Wallet.
+   */
+  app?: string | null;
 }
 
 interface SessionPayload extends WalletAuthIdentity {
@@ -485,6 +492,8 @@ export function readSessionToken(
     name: p.name ?? null,
     avatar: p.avatar ?? null,
     method: p.method,
+    // A token minted before apps existed carries none: the Cosmos Pay Wallet's.
+    app: typeof p.app === 'string' && p.app ? p.app : null,
   };
 }
 
@@ -506,9 +515,11 @@ export function finishMessage(
   address: string,
   signedAt: string,
   chain: Chain = 'stellar',
+  app: string | null = null,
 ): string {
   return (
     `Cosmos Pay Wallet sign-in\n` +
+    appLine(app) +
     chainLine(chain) +
     `email: ${normalizeEmail(email)}\n` +
     `account: ${address}\n` +
@@ -529,6 +540,19 @@ function chainLine(chain: Chain): string {
 }
 
 /**
+ * The `app:` line of a challenge signed inside a wallet app, right after the
+ * first line and before `chain:`.
+ *
+ * Absent for the Cosmos Pay Wallet, so its challenges stay byte for byte what it
+ * already signs. Present in an app because one key can hold an account in two
+ * realms (a phrase imported into two apps): the line binds a signature to the app
+ * it was made in, so a signature captured in one is worth nothing in another.
+ */
+function appLine(app: string | null): string {
+  return app ? `app: ${app}\n` : '';
+}
+
+/**
  * The challenge for replacing a backup's box — what `changePassword` on the
  * device sends.
  *
@@ -540,12 +564,37 @@ export function backupMessage(
   box: string,
   signedAt: string,
   chain: Chain = 'stellar',
+  app: string | null = null,
 ): string {
   return (
     `Cosmos Pay Wallet backup\n` +
+    appLine(app) +
     chainLine(chain) +
     `account: ${address}\n` +
     `box: ${sha256Hex(box)}\n` +
+    `at: ${signedAt}`
+  );
+}
+
+/**
+ * The challenge a wallet app's device signs to renew the user's identity token
+ * (`POST /v1/wallet/auth/token`), with no email: the key that `finish` attached
+ * to the account is the credential.
+ *
+ * Its own first line, so neither a sign-in nor a backup signature can be spent
+ * on it, and always an `app:` line: there is no session to renew outside an app.
+ */
+export function appSessionMessage(
+  app: string,
+  address: string,
+  signedAt: string,
+  chain: Chain = 'stellar',
+): string {
+  return (
+    `Cosmos Pay Wallet session\n` +
+    appLine(app) +
+    chainLine(chain) +
+    `account: ${address}\n` +
     `at: ${signedAt}`
   );
 }

@@ -700,6 +700,13 @@ export interface AppConfig {
       sources: OidcSource[];
     };
     /**
+     * An Authentik API token allowed to manage sources, flows and stages: wallet
+     * apps' own Google and GitHub clients become Authentik sources of their own
+     * (`WalletAppSourcesService`). Empty: apps use the deployment's sources only.
+     * Never on a recovery server (`identity-env.ts`).
+     */
+    authentikApiToken: string;
+    /**
      * The app URLs a provider callback may send the browser back to, for a
      * native wallet whose auth session (`ASWebAuthenticationSession`, a Custom
      * Tab, a desktop app's deep link or loopback listener) only closes when the
@@ -1482,6 +1489,8 @@ export default (): AppConfig => ({
       // Each entry was checked at boot by `identity-env.ts`.
       sources: parseOidcSources(process.env.WALLET_AUTH_OIDC_SOURCES),
     },
+    authentikApiToken:
+      process.env.WALLET_AUTH_AUTHENTIK_API_TOKEN?.trim() ?? '',
     // Each entry was checked at boot by `identity-env.ts`.
     returnUrls: parseReturnUrls(process.env.WALLET_AUTH_RETURN_URLS),
     // One Horizon per ledger, and the request picks which ledger — never a URL.

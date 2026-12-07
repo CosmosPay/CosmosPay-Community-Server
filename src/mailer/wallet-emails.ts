@@ -76,7 +76,14 @@ export function renderLoginCodeEmail(v: {
   name: string;
   code: string;
   minutes: number;
+  /**
+   * The wallet app the person is signing in to, when it is one. The email then
+   * names the app and says the sign-in is run by Cosmos, so a person who never
+   * heard of Cosmos knows why the code came from it.
+   */
+  appName?: string | null;
 }): RenderedEmail {
+  if (v.appName) return renderAppLoginCodeEmail({ ...v, appName: v.appName });
   const name = escapeHtml(v.name);
   const html =
     CARD_OPEN +
@@ -105,6 +112,44 @@ export function renderLoginCodeEmail(v: {
     'CosmosPay',
   ].join('\n');
   return { subject: 'Your CosmosPay wallet sign-in code', html, text };
+}
+
+/** The sign-in code for a wallet app's user: the app's name, Cosmos as the sender. */
+function renderAppLoginCodeEmail(v: {
+  name: string;
+  code: string;
+  minutes: number;
+  appName: string;
+}): RenderedEmail {
+  const name = escapeHtml(v.name);
+  const app = escapeHtml(v.appName);
+  const html =
+    CARD_OPEN +
+    eyebrow(app) +
+    heading('Your sign-in code') +
+    lead(
+      `Hi ${name}, use the code below to sign in to <b>${app}</b>. ` +
+        "If you didn't try to sign in, you can safely ignore this email: nobody gets in without the code.",
+    ) +
+    codeBox(v.code) +
+    footnote(
+      `This code expires in ${v.minutes}&nbsp;minutes and can be used once. Never share it, ` +
+        `not even with ${app}. Sign-in for ${app} is provided by Cosmos&nbsp;Pay.`,
+    ) +
+    CARD_CLOSE;
+  const text = [
+    `Hi ${v.name},`,
+    '',
+    `Use this code to sign in to ${v.appName}:`,
+    '',
+    `    ${v.code}`,
+    '',
+    `This code expires in ${v.minutes} minutes and can be used once. Never share it, not even with ${v.appName}.`,
+    "If you didn't try to sign in, ignore this email: nobody gets in without the code.",
+    '',
+    `Sign-in for ${v.appName} is provided by Cosmos Pay.`,
+  ].join('\n');
+  return { subject: `Your ${v.appName} sign-in code`, html, text };
 }
 
 /**

@@ -15,6 +15,7 @@ import { MailerService } from '@/mailer/mailer.service';
 import { BackupCipher } from '@/wallet-auth/backup-cipher';
 import { PrismaService } from '@/prisma/prisma.service';
 import { WalletAuthService } from '@/wallet-auth/wallet-auth.service';
+import { WalletAppsService } from '@/wallet-apps/wallet-apps.service';
 import {
   finishMessage,
   issueSessionToken,
@@ -122,6 +123,15 @@ function makeService(settings: Partial<typeof SETTINGS> = {}) {
       (box: string, _chain: string, _address: string): string | null => box,
     ),
   };
+  // The Cosmos Pay Wallet's own realm unless a test names an app.
+  const walletApps = {
+    resolveForSignIn: jest.fn().mockResolvedValue(null),
+    returnUrlsOf: jest.fn().mockResolvedValue(null),
+    recordUser: jest.fn().mockResolvedValue({ id: 'appuser_1' }),
+    issueIdentityToken: jest
+      .fn()
+      .mockResolvedValue({ identityToken: 'jwt', expiresInSeconds: 3600 }),
+  };
   const service = new WalletAuthService(
     prisma as unknown as PrismaService,
     config,
@@ -129,8 +139,9 @@ function makeService(settings: Partial<typeof SETTINGS> = {}) {
     mailer as unknown as MailerService,
     walletKeys as unknown as WalletKeysService,
     backupCipher as unknown as BackupCipher,
+    walletApps as unknown as WalletAppsService,
   );
-  return { service, prisma, oidc };
+  return { service, prisma, oidc, walletApps };
 }
 
 function answer(body: unknown) {
@@ -168,6 +179,7 @@ describe('WalletAuthService — Authentik and the recovery identity', () => {
   ) {
     return {
       state: 'st',
+      realm: 'cosmos',
       provider: WalletAuthProvider.AUTHENTIK,
       codeChallenge: challenge,
       status: WalletAuthHandshakeStatus.AUTHORIZED,
@@ -182,20 +194,20 @@ describe('WalletAuthService — Authentik and the recovery identity', () => {
     };
   }
 
-  it('offers Authentik first when it is configured', () => {
+  it('offers Authentik first when it is configured', async () => {
     const { service } = makeService();
-    expect(service.providers().providers[0]).toBe('authentik');
+    expect((await service.providers()).providers[0]).toBe('authentik');
   });
 
   /* A second factor is optional: offered from the wallet's settings, never forced. */
-  it('points at the MFA settings page on the issuer origin', () => {
+  it('points at the MFA settings page on the issuer origin', async () => {
     const { service } = makeService();
-    expect(service.providers().mfaSettingsUrl).toBe(
+    expect((await service.providers()).mfaSettingsUrl).toBe(
       `${new URL(OIDC.issuer).origin}/if/user/#/settings;{"page":"page-credentials"}`,
     );
   });
 
-  it('does not offer Authentik without an issuer', () => {
+  it('does not offer Authentik without an issuer', async () => {
     const { service } = makeService({
       oidc: {
         issuer: '',
@@ -204,15 +216,15 @@ describe('WalletAuthService — Authentik and the recovery identity', () => {
         sources: OIDC.sources,
       },
     });
-    expect(service.providers().providers).not.toContain('authentik');
-    expect(service.providers().mfaSettingsUrl).toBeNull();
+    expect((await service.providers()).providers).not.toContain('authentik');
+    expect((await service.providers()).mfaSettingsUrl).toBeNull();
     // Its sources are reached through it: none without it.
-    expect(service.providers().sources).toEqual([]);
+    expect((await service.providers()).sources).toEqual([]);
   });
 
-  it('lists the Authentik sources as buttons of their own', () => {
+  it('lists the Authentik sources as buttons of their own', async () => {
     const { service } = makeService();
-    expect(service.providers().sources).toEqual([
+    expect((await service.providers()).sources).toEqual([
       { id: 'google', name: 'Google' },
       { id: 'github', name: 'GitHub' },
     ]);
@@ -290,6 +302,7 @@ describe('WalletAuthService — Authentik and the recovery identity', () => {
     oidc.discover.mockResolvedValue(DISCOVERY);
     prisma.walletAuthHandshake.findUnique.mockResolvedValue({
       state: 'st',
+      realm: 'cosmos',
       provider: WalletAuthProvider.AUTHENTIK,
       status: WalletAuthHandshakeStatus.PENDING,
       providerVerifier: 'pv',
@@ -359,6 +372,7 @@ describe('WalletAuthService — Authentik and the recovery identity', () => {
     oidc.discover.mockResolvedValue(DISCOVERY);
     prisma.walletAuthHandshake.findUnique.mockResolvedValue({
       state: 'st',
+      realm: 'cosmos',
       provider: WalletAuthProvider.AUTHENTIK,
       status: WalletAuthHandshakeStatus.PENDING,
       providerVerifier: 'pv',
@@ -419,6 +433,7 @@ describe('WalletAuthService — Authentik and the recovery identity', () => {
       oidc.discover.mockResolvedValue(DISCOVERY);
       prisma.walletAuthHandshake.findUnique.mockResolvedValue({
         state: 'st',
+        realm: 'cosmos',
         provider: WalletAuthProvider.AUTHENTIK,
         status: WalletAuthHandshakeStatus.PENDING,
         providerVerifier: 'pv',
@@ -491,6 +506,7 @@ describe('WalletAuthService — Authentik and the recovery identity', () => {
     oidc.discover.mockResolvedValue(DISCOVERY);
     prisma.walletAuthHandshake.findUnique.mockResolvedValue({
       state: 'st',
+      realm: 'cosmos',
       provider: WalletAuthProvider.AUTHENTIK,
       status: WalletAuthHandshakeStatus.PENDING,
       providerVerifier: 'pv',
@@ -577,6 +593,7 @@ describe('WalletAuthService — Authentik and the recovery identity', () => {
     oidc.discover.mockResolvedValue(DISCOVERY);
     prisma.walletAuthHandshake.findUnique.mockResolvedValue({
       state: 'st',
+      realm: 'cosmos',
       provider: WalletAuthProvider.AUTHENTIK,
       status: WalletAuthHandshakeStatus.PENDING,
       providerVerifier: 'pv',
@@ -808,6 +825,7 @@ describe('WalletAuthService — Authentik and the recovery identity', () => {
     const { service, prisma } = makeService();
     prisma.walletLoginCode.findUnique.mockResolvedValue({
       id: 'code_1',
+      realm: 'cosmos',
       email: EMAIL,
       name: 'Ada',
       avatar: null,

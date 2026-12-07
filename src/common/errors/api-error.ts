@@ -232,6 +232,34 @@ export enum ApiErrorCode {
    */
   WalletRecoverySetupRefused = 'wallet_recovery_setup_refused',
 
+  // --- wallet apps (a developer's app signing its users in) -----------------
+  /**
+   * No active isolated app by the `X-Cosmos-App` id: unknown, disabled, or a
+   * shared app, whose users sign in inside the Cosmos Pay Wallet itself.
+   */
+  WalletAppUnavailable = 'wallet_app_unavailable',
+  /** The request's `Origin` is not one of the app's `allowedOrigins`. */
+  WalletAppOriginNotAllowed = 'wallet_app_origin_not_allowed',
+  /**
+   * A shared app Cosmos has not approved: its review is pending, or Cosmos
+   * rejected it. A shared app reaches people's own Cosmos Pay Wallet, so it signs
+   * nobody in before the approval.
+   */
+  WalletAppNotApproved = 'wallet_app_not_approved',
+  /**
+   * A sign-in tried to attach a new wallet on a chain the app does not offer.
+   * The app's own chains are in `GET /v1/wallet/auth/providers` with its header;
+   * a wallet the account already has is never refused, whatever its chain.
+   */
+  WalletAppChainNotAllowed = 'wallet_app_chain_not_allowed',
+  /** The organization already has as many wallet apps as it may. */
+  WalletAppLimit = 'wallet_app_limit',
+  /**
+   * The API key belongs to no organization, and wallet apps are an
+   * organization's: there is nothing to list or create them under.
+   */
+  WalletAppOrganizationRequired = 'wallet_app_organization_required',
+
   // --- easy recovery (moving a wallet between two devices) ------------------
   /**
    * No session by that id, or one that expired, was claimed, or was burned by

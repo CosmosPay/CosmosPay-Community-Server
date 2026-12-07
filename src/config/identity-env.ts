@@ -241,6 +241,18 @@ export function assertIdentityConfigConsistent(env: Env): void {
     );
   }
 
+  // Wallet apps' own Google and GitHub sources are created through Authentik's API,
+  // which answers on the issuer's origin.
+  if (
+    read(env, 'WALLET_AUTH_AUTHENTIK_API_TOKEN') &&
+    !read(env, 'WALLET_AUTH_OIDC_ISSUER') &&
+    !read(env, 'RECOVERY_ROLE')
+  ) {
+    throw new Error(
+      'WALLET_AUTH_AUTHENTIK_API_TOKEN needs WALLET_AUTH_OIDC_ISSUER: Authentik’s API is reached on the issuer’s origin.',
+    );
+  }
+
   requireNetworkList(env, 'WALLET_RECOVERY_SPONSOR_NETWORKS');
   requireNetworkList(env, 'RECOVERY_NETWORKS');
 
@@ -275,6 +287,14 @@ export function assertIdentityConfigConsistent(env: Env): void {
       throw new Error(
         'APISIX_ADMIN_KEY must not be set on a recovery server (RECOVERY_ROLE). ' +
           'Only the main deployment mints wallet keys.',
+      );
+    }
+    // Nor the token that writes Authentik's sources and flows: it could add a
+    // door to any account there.
+    if (read(env, 'WALLET_AUTH_AUTHENTIK_API_TOKEN')) {
+      throw new Error(
+        'WALLET_AUTH_AUTHENTIK_API_TOKEN must not be set on a recovery server (RECOVERY_ROLE). ' +
+          'Only the main deployment manages wallet apps’ sign-in sources.',
       );
     }
 
