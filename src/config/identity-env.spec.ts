@@ -167,7 +167,7 @@ describe('assertIdentityConfigConsistent', () => {
       assertIdentityConfigConsistent(
         recoveryServer({
           WALLET_RECOVERY_SPONSOR_SECRET: Keypair.random().secret(),
-          MAIL_RESEND_API_KEY: 're_test',
+          MAIL_SMTP_HOST: '127.0.0.1',
           MAIL_FROM: 'wallet@example.com',
           APISIX_ADMIN_URL: 'http://apisix:9180/apisix/admin',
           APISIX_ADMIN_KEY: secret('k'),
@@ -190,6 +190,26 @@ describe('assertIdentityConfigConsistent', () => {
     ).toThrow(/APISIX_ADMIN_KEY must not be set on a recovery server/);
   });
 
+  /* Nor the token that writes Authentik's sources and flows. */
+  it('refuses the Authentik API token on a recovery server', () => {
+    expect(() =>
+      assertIdentityConfigConsistent(
+        recoveryServer({ WALLET_AUTH_AUTHENTIK_API_TOKEN: secret('ak') }),
+      ),
+    ).toThrow(
+      /WALLET_AUTH_AUTHENTIK_API_TOKEN must not be set on a recovery server/,
+    );
+  });
+
+  it('needs the issuer for the Authentik API token: the API is on its origin', () => {
+    expect(() =>
+      assertIdentityConfigConsistent({
+        APISIX_GATEWAY_SECRET: secret('g'),
+        WALLET_AUTH_AUTHENTIK_API_TOKEN: secret('ak'),
+      }),
+    ).toThrow(/WALLET_AUTH_AUTHENTIK_API_TOKEN needs WALLET_AUTH_OIDC_ISSUER/);
+  });
+
   it('needs a sender for a recovery server that emails its own codes', () => {
     const emailOnly = {
       RECOVERY_OIDC_ISSUER: '',
@@ -203,10 +223,30 @@ describe('assertIdentityConfigConsistent', () => {
       assertIdentityConfigConsistent(
         recoveryServer({
           ...emailOnly,
-          MAIL_RESEND_API_KEY: 're_test',
+          MAIL_SMTP_HOST: '127.0.0.1',
           MAIL_FROM: 'recovery-a@example.com',
         }),
       ),
+    ).not.toThrow();
+  });
+
+  /* An environment written for the old Resend transport must not boot with its doors silently shut. */
+  it('names MAIL_RESEND_API_KEY when it is the only transport left', () => {
+    const base = { APISIX_GATEWAY_SECRET: secret('g') };
+    expect(() =>
+      assertIdentityConfigConsistent({
+        ...base,
+        MAIL_RESEND_API_KEY: 're_test',
+        MAIL_FROM: 'a@example.com',
+      }),
+    ).toThrow(/MAIL_RESEND_API_KEY is no longer read/);
+    expect(() =>
+      assertIdentityConfigConsistent({
+        ...base,
+        MAIL_RESEND_API_KEY: 're_test',
+        MAIL_SMTP_HOST: '127.0.0.1',
+        MAIL_FROM: 'a@example.com',
+      }),
     ).not.toThrow();
   });
 
@@ -240,7 +280,7 @@ describe('assertIdentityConfigConsistent', () => {
   it('opens the email door, and requires its session secret, only with both halves', () => {
     const base = {
       APISIX_GATEWAY_SECRET: secret('g'),
-      MAIL_RESEND_API_KEY: 're_test',
+      MAIL_SMTP_HOST: '127.0.0.1',
       MAIL_FROM: 'wallet@example.com',
       WALLET_BACKUP_ENCRYPTION_KEY: BACKUP_KEY,
     };

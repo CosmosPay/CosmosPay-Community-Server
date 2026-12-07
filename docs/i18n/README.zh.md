@@ -83,7 +83,9 @@ src/
   public-key/                     GET /v1/public-key: the shared public key, keyless
   easy-recovery/                  moving a wallet between two devices: a five-minute mailbox for the wallet sealed
                                   to the new device's key, released once to the code on the old device's screen
-  mailer/                         this service's own sender (Resend): sign-in and recovery codes
+  wallet-apps/                    钱包应用：组织自己的应用用钱包登录让其用户登录
+                                  （注册表、来源、每个应用的用户、身份 token 及其密钥集）
+  mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
   gateway-keys/                   mints wallet accounts' keys in APISIX (admin client, consumer forwarder)
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
@@ -111,6 +113,7 @@ prisma/schema.prisma              Consumer, PaymentIntent, Swap, ChainSwap, Cros
                                   AdminAuditLog, Alias, AliasAddress,
                                   AliasChallenge, AliasRecovery, ZkPayment, Usdt0Transfer,
                                   EasyRecoverySession
+                                  WalletApp, WalletAppUser
                                   PluginInstallation, PluginRecord
                                   ProtectedPayment, ProtectedPaymentTransaction
                                   OnrampP2pSession
@@ -156,6 +159,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | 别名 | `/v1/aliases` | 可认领的支付标识：认领、解析、恢复 |
 | 钱包登录 | `/v1/wallet` | Google / GitHub / 邮件验证码，以及加密的助记词备份 |
 | 轻松恢复 | `/v1/wallet/easy-recovery` | 通过一个本服务无法打开、只存在五分钟的信箱，在两台设备之间迁移钱包 |
+| 钱包应用 | `/v1/wallet-apps` | 你自己的应用用钱包登录（非托管）让其用户登录：注册表、用户、身份 token 的密钥 |
 | 资产 | `/v1/assets` | 按网络划分的精选资产注册表 |
 | 公共 key | `/v1/public-key` | 共享的公共 API key，无需 key 即可获取（`@Public`） |
 | 受保护付款 | `/v1/protected-payments` | 在交付之前由 Trustless Work 合约持有的付款（Stellar 上的 USDC，1.95%）：创建、发货、批准、放款、争议 |
@@ -194,6 +198,9 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | POST | `/v1/admin/receivers/{id}/tos` | 平台控制台 |  |
 | GET | `/v1/admin/summary` | 平台控制台 |  |
 | GET | `/v1/admin/swaps` | 平台控制台 |  |
+| GET | `/v1/admin/wallet-apps` | 平台控制台 |  |
+| POST | `/v1/admin/wallet-apps/{id}/approve` | 平台控制台 |  |
+| POST | `/v1/admin/wallet-apps/{id}/reject` | 平台控制台 |  |
 | GET | `/v1/aliases` | `payments:read` |  |
 | POST | `/v1/aliases` | `payments:write` |  |
 | GET | `/v1/aliases/availability/{name}` | `payments:read` | ✓ |
@@ -404,6 +411,18 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | POST | `/v1/usdt0/transfers` | `swaps:write` | ✓ |
 | GET | `/v1/usdt0/transfers/{id}` | `swaps:read` | ✓ |
 | POST | `/v1/usdt0/transfers/{id}/submit` | `swaps:write` | ✓ |
+| GET | `/v1/wallet-apps` | `wallet-apps:read` |  |
+| POST | `/v1/wallet-apps` | `wallet-apps:write` |  |
+| GET | `/v1/wallet-apps/jwks/{id}` | 无，`@Public()`，按客户端地址计预算 |  |
+| GET | `/v1/wallet-apps/{id}` | `wallet-apps:read` |  |
+| PATCH | `/v1/wallet-apps/{id}` | `wallet-apps:write` |  |
+| DELETE | `/v1/wallet-apps/{id}` | `wallet-apps:write` |  |
+| GET | `/v1/wallet-apps/{id}/users` | `wallet-apps:read` |  |
+| POST | `/v1/wallet-apps/{id}/review` | `wallet-apps:write` |  |
+| GET | `/v1/wallet-apps/{id}/keys` | `wallet-apps:read` |  |
+| POST | `/v1/wallet-apps/{id}/keys/rotate` | `wallet-apps:write` |  |
+| PUT | `/v1/wallet-apps/{id}/oauth/{method}` | `wallet-apps:write` |  |
+| DELETE | `/v1/wallet-apps/{id}/oauth/{method}` | `wallet-apps:write` |  |
 | GET | `/v1/wallet/auth/providers` | `payments:read` | ✓ |
 | POST | `/v1/wallet/auth/oauth/authorize` | `payments:write` | ✓ |
 | GET | `/v1/wallet/auth/oauth/callback/{provider}` | none — `@Public()`, a browser redirect |  |
@@ -412,6 +431,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | POST | `/v1/wallet/auth/email/start` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/email/verify` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/finish` | `payments:write` | ✓ |
+| POST | `/v1/wallet/auth/token` | `payments:write` | ✓ |
 | PUT | `/v1/wallet/backup` | `payments:write` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions` | `payments:write` | ✓ |
 | GET | `/v1/wallet/easy-recovery/sessions/{id}` | `payments:read` | ✓ |
@@ -862,6 +882,23 @@ Arc 账户的登录方式与 Monad 账户相同：一行 `chain: arc`、EIP-191 
 
 每个路由的预算（按客户端地址）见 `src/easy-recovery/easy-recovery.constants.ts`。
 
+### 钱包应用：为你自己的用户提供登录
+
+钱包应用是一个组织自己的产品，用钱包登录让它的用户登录：经由 Cosmos Pay 自己的 Authentik sources 的 Google、GitHub、X 或 Discord（应用自带 OAuth 客户端时，Google 和 GitHub 使用应用自己的客户端），或邮件验证码，最终得到一个只由用户设备持有的非托管钱包，助记词、备份和挑战都与 Cosmos Pay Wallet 相同。组织在 `/v1/wallet-apps` 下注册应用（`wallet-apps:read` / `wallet-apps:write`，按 key 的 `X-Consumer-Org` 限定范围；没有组织的 key 会得到 `403 wallet_app_organization_required`，一个组织最多 20 个应用）。应用的页面用共享公共 key 和 `X-Cosmos-App: {appId}` 调用同样的 `/v1/wallet/auth/*` 路由。
+
+- **两种模式，创建时确定。** `isolated`：应用是一个独立的 realm，因此一个人在每个应用里各有一个账户、一个钱包和一套备份，两个应用里的同一个邮箱是两个互不相识的人。`shared`：用户用自己的 Cosmos Pay Wallet 登录。目前只有 `isolated` 应用可以登录：在钱包那一侧上线之前，已获批准的 `shared` 应用在登录路由上会得到 `400 wallet_app_unavailable`。
+- **`shared` 应用需要先获得 Cosmos Pay 的批准。** 它会触及用户自己的钱包，因此并非每个组织都能拥有：创建时须附上 `reviewRequest`（说明应用是什么、为什么需要用户自己的钱包，20 到 1000 个字符），应用以 `review.status: pending` 开始。运营方在平台控制台中批准它，或附上一条开发者能读到的说明将其拒绝（`POST /v1/admin/wallet-apps/{id}/approve` 和 `/reject`，有审计记录；如果应用在审核人读取之后发生了变化，该操作会被拒绝）。在此之前，登录路由返回 `403 wallet_app_not_approved`。被拒绝的应用可以用 `POST /v1/wallet-apps/{id}/review` 再次申请；已批准的应用一旦更改名称、logo 或来源，就会回到 pending：用户看到的就是被批准的内容。`isolated` 应用无需审核。
+- **只接受来自应用页面的请求。** 每个接受 `X-Cosmos-App` 的路由都会把浏览器的 `Origin` 与应用的 `allowedOrigins` 精确比对（https，或 localhost 上的 http），对其他任何页面都返回 `403 wallet_app_origin_not_allowed`。应用的 `returnUrls` 在其 OAuth 回调中取代 `WALLET_AUTH_RETURN_URLS`。`status: disabled` 会停止所有登录和 token 续期，但保留用户。`DELETE` 会永久删除应用，并在同一个事务中删除它的 realm：`isolated` 应用的账户、这些账户的备份以及任何未完成的登录（钱包仍留在用户的设备上）；`shared` 应用的用户保留他们的 Cosmos Pay Wallet。
+- **登录方式取决于应用和本部署。** 带上 `X-Cosmos-App` 时，`GET /v1/wallet/auth/providers` 列出应用启用的（`methods`）且能够提供的方式，`oauth/authorize` 和 `email/start` 拒绝其他任何方式。Authentik 自己的登录页永远不会提供给应用，因为它列出运营方拥有的每一扇门；也永远不会把应用直接送往某个 OAuth 提供方：每种 OAuth 方式都经过一个 Authentik source。`x` 和 `discord` 是本部署的 sources（`WALLET_AUTH_OIDC_SOURCES`）。验证码邮件会写出应用的名称，并说明登录由 Cosmos Pay 提供。
+- **除非应用自带客户端，否则 Google 和 GitHub 使用 Cosmos Pay 的登录。** 没有任何设置的应用会通过本部署的 Google 和 GitHub sources 让用户登录，与 X 和 Discord 一样，因此创建后即可使用（但仍在它自己的 realm 中：它的账户、钱包和身份 token 都是它自己的）。`PUT /v1/wallet-apps/{id}/oauth/{method}`（`google` 或 `github`）接收开发者的 `clientId` 和 `clientSecret`，并通过 Authentik 的 API 创建一个只属于该应用的 source，其 flow 为 `wallet-source-wa-<app>-<method>`；它只会找到通过它自己注册进来的用户，绝不会找到恰好持有相同邮箱的账户。secret 交给 Authentik，本服务从不存储，也从不在响应中返回它。`GET /v1/wallet-apps/{id}` 返回每种方式的 `clientId`，以及要在提供方控制台中登记的 `redirectUri`（在保存客户端之前就已确定），`DELETE /v1/wallet-apps/{id}/oauth/{method}` 删除该 source。保存了客户端时，该方式使用它；没有客户端时，使用本部署同名的 source，且只在 `WALLET_AUTH_OIDC_SOURCES` 列出它时提供。保存需要 `WALLET_AUTH_AUTHENTIK_API_TOKEN`；没有它时该路由返回 `503 misconfigured`，Authentik 出错时返回 `502 provider_unavailable`（再次保存可以修复只完成了一半的保存）。删除应用时会先删除它的 sources，Authentik 无法访问时则保留该应用。
+- **每个应用选择其用户持有钱包的链。** `chains`（`stellar`、`solana`、`monad`、`arc`，至少一个；创建时未指定则为 Stellar）在创建时设定，之后可以更改。带上 `X-Cosmos-App` 时，`GET /v1/wallet/auth/providers` 会返回它，因此应用的页面会创建这些钱包，并用 `finish` 逐一关联。在其他任何链上的新钱包会得到 `400 wallet_app_chain_not_allowed`；账户已有的钱包永远不会被拒绝，因此移除一条链不会让任何人失去访问。身份 token 和用户列表只列出应用所选链上的钱包：其他钱包连同其备份仍留在账户中，该链恢复后它们也会回来。
+- **应用行。** 在应用中，设备签名的每个挑战（`finish`、`PUT /v1/wallet/backup`）都在第一行之后、`chain:` 之前带有 `app: {appId}`，因此为一个应用所做的签名既打不开另一个应用，也打不开 Cosmos Pay Wallet，而后者的挑战逐字节保持不变。会话 token 携带它的 realm，`finish` 会拒绝在别处开始的会话 token（`401 wallet_session_invalid`）。
+- **应用后端拿到什么。** 应用中的 `finish` 不签发网关 key：它返回 `userId` 和 `identityToken`，后者是一个 EdDSA（Ed25519）JWT，其中 `iss` = `WALLET_AUTH_PUBLIC_BASE_URL`，`aud` = 应用 id，`sub` = 用户在该应用中的 id（每个应用各不相同），以及 `email`、`email_verified`、`name`、`picture`、`auth_method` 和 `wallets`，有效期一小时。后端可用任何 JOSE 库根据应用自己的密钥集 `GET /v1/wallet-apps/jwks/{appId}`（无需 key，可缓存十分钟，作为应用的 `jwksUrl` 返回）验证它。设备用 `POST /v1/wallet/auth/token` 续期，用钱包密钥签名 `Cosmos Pay Wallet session` / `app:` / `account:` / `at:`；在该应用中没有账户的地址会得到 `404 wallet_account_mismatch`，且只在签名验证通过后才这样回答。
+- **每个应用都用自己的密钥签名。** 每个应用在创建时获得一个随机的 Ed25519 密钥，它从不由部署的秘密派生，也从不与其他应用共享，因此泄露的密钥只能为一个应用签名，轮换它也不会影响任何其他应用。它的种子用 `WALLET_BACKUP_ENCRYPTION_KEY` 封存后静态保存（绑定到该应用和密钥 id）；`kid` 是该密钥的 RFC 7638 指纹（thumbprint）。`GET /v1/wallet-apps/{id}/keys` 列出应用的密钥，`POST /v1/wallet-apps/{id}/keys/rotate` 生成一个新密钥：上一个密钥会在密钥集中保留 token 有效期加上缓存时间（70 分钟），因此没有人会被登出，除非 `revokePrevious: true` 立即将其移除，此时它签发的每个 token 都将无法再通过验证。没有 `WALLET_BACKUP_ENCRYPTION_KEY` 时，应用的 `finish`、token 续期和密钥集都返回 `503 misconfigured`。
+- **用户。** `GET /v1/wallet-apps/{id}/users` 分页列出应用的用户，最近出现的排在前面，附带邮箱、姓名、登录方式和钱包地址；`GET /v1/wallet-apps/{id}` 统计用户数（全部，以及最近 30 天）。
+- **应用中不提供：** 赞助的恢复设置（`POST /v1/wallet/recovery/setup` 对应用的会话返回 `409 wallet_recovery_setup_refused`）。
+- **网关。** 应用的页面从它们自己的来源发起调用，而带 key 路由的 CORS 列表并未列出这些来源：请用一个允许任意来源（不带凭据）并允许 `X-Cosmos-App` 和 `X-Wallet-Session` 请求头的 CORS 策略来提供 `/v1/wallet/*`（本服务会把来源与应用的列表比对），并为 `GET /v1/wallet-apps/jwks/*` 添加一条无需 key 的前缀路由。
+
 ## 共享公共 API key
 
 开源钱包内置了一个所有人共用的 API key，因此任何人无需注册即可进行 swap、添加流动性或创建支付链接。这些调用需要支付 `community` 套餐的佣金（65 bps，最高的费率，与 Starter 相同）；付费套餐可以获得更低的费率。网关注入费率的方式与私有 key 完全相同（见 `resolvePlanCommissionBps`）。
@@ -923,7 +960,7 @@ guard 通过**以下任一**信号识别公共消费者：转发的角色（`X-C
 
 | 以前经过平台 | 现在 |
 | --- | --- |
-| 发送钱包的登录验证码 | 由本服务发送（`MAIL_FROM` + `MAIL_RESEND_API_KEY` / `MAIL_SMTP_*`） |
+| 发送钱包的登录验证码 | 由本服务发送（`MAIL_FROM` + `MAIL_SMTP_*`） |
 | 在登录结束时为钱包账户签发 API key | 由本服务在 APISIX 中签发（`APISIX_ADMIN_URL`、`APISIX_ADMIN_KEY`） |
 | 恢复服务器通过邮件发送的验证码 | 每台恢复服务器自己发送（`RECOVERY_EMAIL_CODES=true` + 各自的 `MAIL_*`） |
 | 共享公共 key（`/api/public-key`） | `GET /v1/public-key` |
@@ -1878,6 +1915,23 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 
 ## 升级 — 破坏性变更与部署说明
 
+### 钱包应用：一个新模块、四张表、按 realm 划分的账户和两个新 scope
+
+- **迁移 `20261206200000_wallet_apps`** 创建 `wallet_app` 和 `wallet_app_user`，为 `wallet_account`、`wallet_auth_handshake` 和 `wallet_login_code` 添加 `realm`（默认 `cosmos`），并把 `wallet_account` 的唯一邮箱替换为唯一的 `(realm, email)`。所有现有行都归入 Cosmos Pay Wallet 的 realm；其他数据不做改写。**迁移 `20261206230000_wallet_app_review_keys_oauth`** 为 `wallet_app` 添加审核相关的列，创建 `wallet_app_key`（每个应用最多一个有效密钥，由部分唯一索引保证）和 `wallet_app_oauth_client`，并把所有现有的 `shared` 应用置为 `pending`。**迁移 `20261207000000_wallet_app_chains`** 为 `wallet_app` 添加 `chains`（默认 `{stellar}`，因此每个现有应用都保留它原有的 Stellar 钱包）。新版本上线前请运行 `migrate deploy`。
+- **Cosmos Pay Wallet 没有任何变化：** 不带 `X-Cosmos-App` 时，每个路由、挑战和响应都与以前相同。
+- **新路由：** `POST` 和 `GET /v1/wallet-apps`，`GET`、`PATCH` 和 `DELETE /v1/wallet-apps/{id}`，`GET /v1/wallet-apps/{id}/users`，`POST /v1/wallet-apps/{id}/review`，`GET /v1/wallet-apps/{id}/keys`，`POST /v1/wallet-apps/{id}/keys/rotate`，以及 `PUT` 和 `DELETE /v1/wallet-apps/{id}/oauth/{method}`（`wallet-apps:*`），无需密钥的 `GET /v1/wallet-apps/jwks/{id}`（预算 `wallet-app-jwks`，每个客户端地址每分钟 120 次），以及 `POST /v1/wallet/auth/token`（`payments:write`，共享公共 key，预算 `wallet-app-token`，每十分钟 30 次）。登录路由接受可选的 `X-Cosmos-App` 请求头，应用中的 `finish` 返回 `userId` 和 `identityToken` 而不是 key。新错误码：`wallet_app_unavailable` 和 `wallet_app_chain_not_allowed`（400），`wallet_app_origin_not_allowed`、`wallet_app_organization_required` 和 `wallet_app_not_approved`（403），`wallet_app_limit`（409）。
+- **共享应用需等待运营方处理。** 平台控制台通过 `GET /v1/admin/wallet-apps`、`POST /v1/admin/wallet-apps/{id}/approve` 和 `POST /v1/admin/wallet-apps/{id}/reject` 审核它们（审计记录为 `walletApps.approve` / `walletApps.reject`）；在获得批准之前，登录路由返回 `403 wallet_app_not_approved`。
+- **scope `wallet-apps:read` 和 `wallet-apps:write` 是新增的。** 现有 key 没有它们，会收到 `insufficient_scope`；请在开发者平台上授予。注册表还需要 `X-Consumer-Org`，由网关根据组织 key 的元数据设置。
+- **每个应用各有密钥，用 `WALLET_BACKUP_ENCRYPTION_KEY` 封存：** 每个应用的签名密钥随机生成，并用它封存后存储，`iss` 是 `WALLET_AUTH_PUBLIC_BASE_URL`；缺少其中任何一个，密钥集以及应用的 `finish` 和 token 续期都会返回 `503 misconfigured`。轮换 `WALLET_BACKUP_ENCRYPTION_KEY` 之后，`npm run backups:reencrypt` 会连同备份一起重新封存应用密钥；只有在它报告没有任何失败之后，才能把旧密钥从 `WALLET_BACKUP_ENCRYPTION_PREVIOUS_KEYS` 中移除，否则任何应用都无法签发身份 token。
+- **新变量 `WALLET_AUTH_AUTHENTIK_API_TOKEN`：** 一个有权管理 sources、flows 和 stages 的 Authentik API token，应用自己的 Google 和 GitHub 登录需要它（它需要 `WALLET_AUTH_OIDC_ISSUER`，且恢复服务器会拒绝它）。没有它时，保存应用的 OAuth 客户端会返回 `503 misconfigured`，应用通过本部署的 Google 和 GitHub sources 登录；其他一切照常工作。
+- **网关：** 为 `GET /v1/wallet-apps/jwks/*` 添加一条无需密钥的前缀路由，并用一个接纳各应用来源（任意来源、不带凭据）且允许 `X-Cosmos-App` 和 `X-Wallet-Session` 请求头的 CORS 策略来提供 `/v1/wallet/*`（见*钱包应用：为你自己的用户提供登录*）。
+
+### 邮件：仅 SMTP，Resend API 已移除
+
+- **不再读取 `MAIL_RESEND_API_KEY`。** 本服务发送的所有邮件（钱包登录验证码、恢复验证码、别名恢复、付款收据）都通过 SMTP 发出（`MAIL_SMTP_HOST`、`MAIL_SMTP_PORT`、`MAIL_SMTP_SECURE`、`MAIL_SMTP_USER`、`MAIL_SMTP_PASS`）。生产环境中是同一台主机上 Cosmos 自己的仅发送邮件服务器（带 DKIM 的 Postfix），因此没有第三方的发送配额；各入口自身的限制保持不变。
+- **部署前先切换环境变量。** 当前运行的版本在未设置 `MAIL_RESEND_API_KEY` 时已经通过 SMTP 发送：设置 `MAIL_SMTP_*` 和新的 `MAIL_FROM`，在主部署和两台恢复服务器上删除 `MAIL_RESEND_API_KEY`，重启它们，然后再部署本版本。仍然只有 `MAIL_FROM` 加 `MAIL_RESEND_API_KEY` 的部署会拒绝启动，并指出该变量。
+- **发送失败只记录为 `smtp failed: <code> <reply code>`**：SMTP 服务器的文本可能包含收件人地址。
+
 ### Checkout sessions：一个新模块、一张表和两个 webhook 事件
 
 - **迁移 `20261203230000_checkout_sessions`** 创建 `checkout_session`，并向 `WebhookEventType` 追加 `CHECKOUT_SESSION_COMPLETED` 和 `CHECKOUT_SESSION_EXPIRED`。
@@ -2629,16 +2683,15 @@ curl -H "X-Gateway-Secret: $APISIX_GATEWAY_SECRET" -H "X-Consumer-Username: ops"
 | `APISIX_ADMIN_KEY` | 钱包登录需要 | — | APISIX admin key。作用于整个网关——见[没有任何请求依赖开发者平台](#没有任何请求依赖开发者平台)。在恢复服务器上会被拒绝 |
 | `APISIX_ADMIN_TIMEOUT_MS` | 否 | `10000` | 一次 Admin API 调用的时间预算（ms） |
 | `WALLET_KEY_SWAP_FEE_BPS` | 否 | `65` | 写入钱包账户 key 的兑换佣金（`community` 套餐的费率） |
-| `MAIL_RESEND_API_KEY` | 邮件入口需要 | — | 本服务发送登录与恢复验证码所用的 Resend API key |
-| `MAIL_FROM` | 与 Resend / SMTP key 一起 | — | 已验证的发件人，如 `Cosmos Pay <no-reply@example.com>` |
-| `MAIL_SMTP_HOST` | 否 | — | SMTP 服务器，在未设置 `MAIL_RESEND_API_KEY` 时使用 |
+| `MAIL_FROM` | 与 `MAIL_SMTP_HOST` 一起 | — | 邮件服务器签名（DKIM）域名下的发件人，如 `Cosmos Pay <no-reply@mailing.example.com>` |
+| `MAIL_SMTP_HOST` | 邮件入口需要 | — | 本服务发送登录、恢复与收据邮件所用的 SMTP 服务器（生产环境为 `127.0.0.1` 上自托管的 Postfix） |
 | `MAIL_SMTP_PORT` | 否 | `587` | SMTP 端口 |
 | `MAIL_SMTP_SECURE` | 否 | `false` | 隐式 TLS（465）用 `true`，STARTTLS（587）用 `false` |
 | `MAIL_SMTP_USER` | 否 | — | SMTP 用户名 |
 | `MAIL_SMTP_PASS` | 否 | — | SMTP 密码 |
 | `MAIL_TIMEOUT_MS` | 否 | `15000` | 一次发送的时间预算（ms） |
 | `RECOVERY_EMAIL_CODES` | 否 | `false` | 在恢复服务器上：通过自己的 `MAIL_*` 发送自己的验证码 |
-| `WALLET_BACKUP_ENCRYPTION_KEY` | 配置任一登录入口时 | — | 对每个已存储的钱包备份进行静态加密（AES-256-GCM，32 字节 base64/hex）。只存在于环境变量中：数据库副本里只有设备密文的密文。丢失它意味着已存储的备份无法再被提供 |
+| `WALLET_BACKUP_ENCRYPTION_KEY` | 配置任一登录入口时 | — | 对每个已存储的钱包备份进行静态加密（AES-256-GCM，32 字节 base64/hex），每个钱包应用的签名密钥也用它封存。只存在于环境变量中：数据库副本里只有设备密文的密文。丢失它意味着已存储的备份无法再被提供，任何应用也都无法签发身份 token |
 | `WALLET_BACKUP_ENCRYPTION_PREVIOUS_KEYS` | 否 | — | 以逗号分隔的已停用密钥，只读，用于轮换；运行 `npm run backups:reencrypt` 后移除 |
 | `STELLAR_NETWORK` | 否 | `testnet` | 回退使用的 Stellar 网络（`public` / `testnet`） |
 | `STELLAR_HORIZON_URL_PUBLIC` | 否 | `https://horizon.stellar.org` | 主网 Horizon 基础 URL |
@@ -2770,6 +2823,7 @@ curl -H "X-Gateway-Secret: $APISIX_GATEWAY_SECRET" -H "X-Consumer-Username: ops"
 | `PLUGINS_TRUSTED_KEYS` | 否 | — | 除 Cosmos Pay 支持团队之外，其插件可在此运行的签名者：逗号分隔的 `<keyId>:<base64url Ed25519 公钥>`。由其他人签名、或签名后被修改的插件会使启动失败 |
 | `PLUGINS_ALLOW_UNSIGNED` | 否 | `false` | 运行没有 `signature.json` 的插件，用于在本地编写插件。仅在 `NODE_ENV` 设为 `development` 或 `test` 且 `STELLAR_NETWORK` 不是 `public` 时接受 |
 | `KYC_REDIRECT_URL_WHITELIST` | 否 | — | 按消费者划分的 KYC 重定向主机白名单 |
+| `WALLET_AUTH_AUTHENTIK_API_TOKEN` | 应用使用自己的 Google / GitHub 时 | — | 一个有权管理 sources、flows 和 stages 的 Authentik API token。有了它，钱包应用保存的 OAuth 客户端会成为只属于该应用的 Authentik source（`PUT /v1/wallet-apps/{id}/oauth/{method}`）。需要 `WALLET_AUTH_OIDC_ISSUER`（Authentik 的 API 位于它的 origin 上），在恢复服务器上会被拒绝。未设置时，保存客户端返回 `503 misconfigured`，应用只使用本部署的 Google 和 GitHub sources |
 | `WALLET_AUTH_RETURN_URLS` | 否 | — | 以逗号分隔的应用 URL，钱包登录回调可以重定向到这些地址（`POST /v1/wallet/auth/oauth/authorize` 的 `returnTo`）：自定义 scheme、universal/app link，或 `http://127.0.0.1/…`（任意端口）。精确匹配；回环地址之外的纯 http、带 query 或使用 `javascript:`/`data:`/`file:` 的条目在启动时被拒绝。未设置时，每个回调都渲染页面，`returnTo` 返回 `400 wallet_return_url_not_allowed` |
 | `WALLET_AUTH_SIGNERS_HORIZON_URL` | 否 | `STELLAR_NETWORK` 的 Horizon | 列出谁可以为账户签名；当已恢复的钱包用替换其主密钥的密钥签名时读取。必须是钱包所在的账本：其他账本返回 404，登录结果为 `400 wallet_signature_invalid` |
 | `WALLET_RECOVERY_SPONSOR_NETWORK_PASSPHRASE` | 否 | `STELLAR_NETWORK` 的 passphrase | 赞助的恢复设置（`POST /v1/wallet/recovery/setup`）所针对的网络 |

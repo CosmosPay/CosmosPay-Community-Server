@@ -52,6 +52,11 @@ process.env.WALLET_AUTH_RETURN_URLS = 'cosmoswallet://auth/done';
 process.env.WALLET_AUTH_OIDC_ISSUER = '';
 process.env.WALLET_AUTH_OIDC_CLIENT_ID = '';
 process.env.WALLET_AUTH_OIDC_CLIENT_SECRET = '';
+// No Authentik API token either: env validation refuses one without the issuer,
+// and a developer's .env carries one to manage the wallet apps' own sources.
+process.env.WALLET_AUTH_AUTHENTIK_API_TOKEN = '';
+// Nor its sources: env validation refuses sources without the issuer.
+process.env.WALLET_AUTH_OIDC_SOURCES = '';
 // The key that seals a sign-in session token. Without it every route that seals or
 // opens one answers 503 `misconfigured`, so a suite asserting how a bad token is
 // refused would only ever see the missing configuration.
@@ -96,7 +101,6 @@ process.env.PUBLIC_API_KEY_PROD = '';
 // No sender and no APISIX admin: a developer's .env may point at real ones, and a
 // suite must never send mail or write the gateway. Empty rather than deleted, for
 // the same dotenv reason as above; in pairs, because identity-env refuses half.
-process.env.MAIL_RESEND_API_KEY = '';
 process.env.MAIL_SMTP_HOST = '';
 process.env.MAIL_FROM = '';
 process.env.APISIX_ADMIN_URL = '';

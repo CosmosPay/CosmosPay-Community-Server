@@ -305,11 +305,11 @@ export interface AppConfig {
     requiredOnLegacy: boolean;
   };
   /**
-   * This service's own sender: Resend when `resendApiKey` is set, otherwise SMTP.
-   * No `from`, or neither transport, disables every email door.
+   * This service's own sender, over SMTP (on the production server, the
+   * self-hosted Postfix on loopback). No `from`, or no SMTP host, disables every
+   * email door.
    */
   mail: {
-    resendApiKey: string;
     smtp: {
       host: string;
       port: number;
@@ -700,6 +700,13 @@ export interface AppConfig {
       sources: OidcSource[];
     };
     /**
+     * An Authentik API token allowed to manage sources, flows and stages: wallet
+     * apps' own Google and GitHub clients become Authentik sources of their own
+     * (`WalletAppSourcesService`). Empty: apps use the deployment's sources only.
+     * Never on a recovery server (`identity-env.ts`).
+     */
+    authentikApiToken: string;
+    /**
      * The app URLs a provider callback may send the browser back to, for a
      * native wallet whose auth session (`ASWebAuthenticationSession`, a Custom
      * Tab, a desktop app's deep link or loopback listener) only closes when the
@@ -1059,7 +1066,6 @@ export default (): AppConfig => ({
       ).toLowerCase() === 'true',
   },
   mail: {
-    resendApiKey: process.env.MAIL_RESEND_API_KEY?.trim() ?? '',
     smtp: {
       host: process.env.MAIL_SMTP_HOST?.trim() ?? '',
       port: parseInt(
@@ -1482,6 +1488,8 @@ export default (): AppConfig => ({
       // Each entry was checked at boot by `identity-env.ts`.
       sources: parseOidcSources(process.env.WALLET_AUTH_OIDC_SOURCES),
     },
+    authentikApiToken:
+      process.env.WALLET_AUTH_AUTHENTIK_API_TOKEN?.trim() ?? '',
     // Each entry was checked at boot by `identity-env.ts`.
     returnUrls: parseReturnUrls(process.env.WALLET_AUTH_RETURN_URLS),
     // One Horizon per ledger, and the request picks which ledger — never a URL.

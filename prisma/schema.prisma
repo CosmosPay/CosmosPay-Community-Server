@@ -1825,9 +1825,15 @@ model AliasRecovery {
 model WalletAccount {
   id String @id @default(cuid())
 
-  /// Normalized (lowercased, trimmed): the identity an account is looked up by,
-  /// so the same mailbox cannot register twice in two shapes.
-  email String @unique
+  /// Whose account this is: `cosmos` for the Cosmos Pay Wallet, or the id of the
+  /// isolated wallet app (`wallet_app`) it was created in. Accounts are unique per
+  /// realm and email, so one mailbox holds a separate account, with separate
+  /// backups, in each isolated app, and no app ever reads another's.
+  realm String @default("cosmos")
+
+  /// Normalized (lowercased, trimmed): the identity an account is looked up by
+  /// within its realm, so the same mailbox cannot register twice in two shapes.
+  email String
 
   /// Display only. Never matched on.
   name   String
@@ -1855,9 +1861,14 @@ model WalletAccount {
   /// a new device can bring back. Unique per (chain, address) within the account.
   backups WalletBackup[]
 
+  /// The apps this account signed in to: one row per app, whose id is the user
+  /// id that app sees (`sub` in its identity tokens).
+  appUsers WalletAppUser[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@unique([realm, email])
   @@index([address])
   @@index([consumerId])
   @@map("wallet_account")
@@ -1903,6 +1914,10 @@ model WalletAuthHandshake {
 
   /// Random, unique, and public by construction: it is in a URL bar.
   state String @unique
+
+  /// `cosmos`, or the wallet app the sign-in was opened for. Only a claim for the
+  /// same realm redeems it, and the account it ends in is looked up in it.
+  realm String @default("cosmos")
 
   provider WalletAuthProvider
 
@@ -1972,6 +1987,11 @@ model WalletAuthHandshake {
 model WalletLoginCode {
   id String @id @default(cuid())
 
+  /// `cosmos`, or the wallet app the code was sent for. Only a verify for the same
+  /// realm answers it. The resend cooldown is per email across every realm: the
+  /// inbox it protects is one inbox.
+  realm String @default("cosmos")
+
   email  String
   name   String?
   avatar String?
@@ -2005,6 +2025,169 @@ model WalletLoginCode {
   @@index([email])
   @@index([status, expiresAt])
   @@map("wallet_login_code")
+}
+
+/// A developer's app that signs its own users in with this service's wallet
+/// sign-in (`src/wallet-apps/`), registered by an organization on the developer
+/// platform.
+///
+/// Disabling keeps everything: in an isolated app the accounts and their sealed
+/// backups live under the app's id. Deleting takes that realm along (accounts,
+/// backups, open sign-ins) in one transaction (`WalletAppsService.remove`).
+model WalletApp {
+  /// `app_` and 24 hex characters. Public: it is in the developer's front end,
+  /// and the `aud` of every identity token issued for the app.
+  id String @id
+
+  /// The developer platform organization that owns it (`X-Consumer-Org`). Every
+  /// read and write of the registry filters by it.
+  organizationId String
+
+  /// Shown to the app's users: in the subject and body of sign-in emails.
+  name    String
+  /// Shown by the developer platform only. Never put into an email.
+  logoUrl String?
+
+  mode WalletAppMode
+
+  /// Exact `Origin` values the app's sign-in may be called from.
+  allowedOrigins String[]
+  /// Where the provider callback may send the browser back to (`returnTo`).
+  returnUrls     String[]
+  /// Sign-in methods offered: `google`, `github`, `email`, `x`, `discord`.
+  methods        String[]
+  /// Chains its users hold wallets on (`stellar`, `solana`, `monad`, `arc`), at
+  /// least one, chosen by the developer (product owner, 2026-12-06: not only
+  /// Stellar). A sign-in attaches a NEW wallet only on these, and the identity
+  /// token lists only the wallets on these; a chain removed later keeps its
+  /// users' wallets and backups, and only hides them from the app.
+  chains         String[] @default(["stellar"])
+
+  status WalletAppStatus @default(ACTIVE)
+
+  /// Shared apps only, null for isolated ones: Cosmos's review of the request.
+  /// A shared app reaches people's own Cosmos Pay Wallet, so Cosmos approves
+  /// each one before it can sign anyone in (product owner, 2026-12-06).
+  review        WalletAppReview?
+  /// What the developer told Cosmos the app needs the shared wallet for.
+  reviewRequest String?
+  /// Cosmos's reason, when it rejected the request. Shown to the developer.
+  reviewNote    String?
+  reviewedAt    DateTime?
+  /// The console account that decided (the admin audit trail has the rest).
+  reviewedBy    String?
+
+  users        WalletAppUser[]
+  keys         WalletAppKey[]
+  oauthClients WalletAppOAuthClient[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId])
+  @@index([review])
+  @@map("wallet_app")
+}
+
+/// One signing key of one app: identity tokens for the app are signed with its
+/// ACTIVE key and verify against the app's own key set, never against a key
+/// shared with another app or derived from a deployment secret. A rotation
+/// retires the active key, which stays published until every token it signed
+/// has expired. The migration adds a partial unique index: at most one ACTIVE
+/// key per app.
+model WalletAppKey {
+  /// The RFC 7638 thumbprint of the public key: the `kid` of the tokens it signs.
+  kid String @id
+
+  appId String
+  app   WalletApp @relation(fields: [appId], references: [id], onDelete: Cascade)
+
+  /// The Ed25519 public key, base64url (the JWK's `x`).
+  publicKey  String
+  /// The Ed25519 seed, sealed at rest under the wallet keyring
+  /// (`WALLET_BACKUP_ENCRYPTION_KEY`), bound to this app and kid.
+  sealedSeed String
+
+  status WalletAppKeyStatus @default(ACTIVE)
+
+  createdAt DateTime  @default(now())
+  retiredAt DateTime?
+
+  @@index([appId, status])
+  @@map("wallet_app_key")
+}
+
+/// An app's own OAuth client for one sign-in method (`google`, `github`): the
+/// developer's credentials, so Cosmos's own are never used for another
+/// company's users. The client secret is never stored here: it lives only in
+/// the app's own Authentik source (`sourceSlug`), which signs the app's users
+/// in through the flow `wallet-source-<sourceSlug>`.
+model WalletAppOAuthClient {
+  id String @id @default(cuid())
+
+  appId String
+  app   WalletApp @relation(fields: [appId], references: [id], onDelete: Cascade)
+
+  method     String
+  /// The Authentik source's slug, derived from the app id and the method.
+  sourceSlug String @unique
+  /// The OAuth client id: public, the developer's.
+  clientId   String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([appId, method])
+  @@map("wallet_app_oauth_client")
+}
+
+/// One person in one app: the link between a wallet account and an app it signed
+/// in to. Its id is the user id the app sees, so the same person has a different
+/// id in each app and no two apps can join their users on it.
+model WalletAppUser {
+  id String @id @default(cuid())
+
+  appId String
+  app   WalletApp @relation(fields: [appId], references: [id], onDelete: Cascade)
+
+  walletAccountId String
+  walletAccount   WalletAccount @relation(fields: [walletAccountId], references: [id], onDelete: Cascade)
+
+  createdAt  DateTime @default(now())
+  /// The last sign-in or token renewal, for the app's active-user count.
+  lastSeenAt DateTime @default(now())
+
+  @@unique([appId, walletAccountId])
+  @@index([appId, lastSeenAt])
+  @@index([walletAccountId])
+  @@map("wallet_app_user")
+}
+
+/// How an app's users hold their wallet.
+enum WalletAppMode {
+  /// The person's own Cosmos Pay Wallet, the same in every app. Sign-in and keys
+  /// stay on Cosmos' own origin.
+  SHARED
+  /// A wallet per app, created in the app's own page and invisible to every other.
+  ISOLATED
+}
+
+enum WalletAppStatus {
+  ACTIVE
+  /// No sign-in, no token renewal. Accounts and backups are kept.
+  DISABLED
+}
+
+/// Cosmos's decision on a shared app's request.
+enum WalletAppReview {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum WalletAppKeyStatus {
+  ACTIVE
+  RETIRED
 }
 
 /// How a person proved who they are.

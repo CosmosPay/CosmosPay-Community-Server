@@ -386,6 +386,55 @@ export class ReplaceWalletBackupDto {
 }
 
 /**
+ * `POST /v1/wallet/auth/token` — a wallet app's device renews its user's identity
+ * token with a signature by the wallet's key. No session, no email.
+ */
+@ApiSchema({
+  description:
+    "Renews a wallet app user's identity token, signed by the wallet the account is attached to.",
+})
+export class RenewWalletAppTokenDto {
+  @ApiPropertyOptional({
+    enum: CHAINS,
+    default: 'stellar',
+    description:
+      'Chain of the wallet that signs. Omit for Stellar. Solana signs the challenge ' +
+      'with ed25519 over its UTF-8 bytes; Monad and Arc with EIP-191 `personal_sign`.',
+  })
+  @IsOptional()
+  @IsIn(CHAINS)
+  chain?: Chain;
+
+  @ApiProperty({
+    description:
+      'The wallet on `chain`: the account’s own address or one it backed up in this app.',
+    example: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+  })
+  @IsChainAddress('chain')
+  address!: string;
+
+  @ApiProperty({
+    example: '2026-01-02T03:04:05Z',
+    description:
+      "When the challenge was signed: an ISO 8601 instant in UTC (`Z`), at most millisecond precision; it must be close to the server's clock.",
+  })
+  @IsString()
+  @Matches(ISO_INSTANT, { message: 'signedAt must be an ISO instant in UTC' })
+  signedAt!: string;
+
+  @ApiProperty({
+    description:
+      'Signature over the session challenge documented on the operation, encoded as for sign-in.',
+  })
+  @IsString()
+  @MaxLength(WALLET_SIGNATURE_MAX_CHARS)
+  signature!: string;
+
+  @LedgerField()
+  network?: StellarNetwork;
+}
+
+/**
  * `POST /v1/wallet/recovery/setup` — the operator pays the reserve of an
  * account's two recovery signers. The session token rides in `Authorization`.
  */

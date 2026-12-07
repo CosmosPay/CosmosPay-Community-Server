@@ -35,6 +35,7 @@ import { PrismaClient, WalletAuthMethod } from '@generated/prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import { isAccountId } from '@/stellar/account-signers';
+import { COSMOS_REALM } from '@/wallet-apps/wallet-apps.constants';
 import {
   fallbackName,
   isBackupBox,
@@ -84,8 +85,9 @@ async function main() {
       console.log(`skip backup ${email || '(no email)'}: malformed`);
       continue;
     }
+    // The platform only ever held Cosmos Pay Wallet accounts, never an app's.
     const existing = await prisma.walletAccount.findUnique({
-      where: { email },
+      where: { realm_email: { realm: COSMOS_REALM, email } },
       select: { id: true },
     });
     if (existing) {

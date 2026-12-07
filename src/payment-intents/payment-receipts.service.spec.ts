@@ -188,10 +188,16 @@ describe('PaymentReceiptsService', () => {
       expect(part).not.toContain('evil.example');
       expect(part).not.toContain('locked');
     }
-    const hrefs = [...message.html.matchAll(/href="([^"]*)"/g)].map(
-      (m: RegExpMatchArray) => new URL(m[1]).host,
-    );
-    expect(hrefs).toEqual(['payments.cosmospay.lat', 'basescan.org']);
+    // Besides the design's own cosmospay.lat links (logo, footer), only the
+    // two links this service built.
+    const hosts = [
+      ...new Set(
+        [...message.html.matchAll(/href="([^"]*)"/g)].map(
+          (m: RegExpMatchArray) => new URL(m[1]).host,
+        ),
+      ),
+    ].filter((host) => host !== 'cosmospay.lat');
+    expect(hosts.sort()).toEqual(['basescan.org', 'payments.cosmospay.lat']);
   });
 
   it('holds a receipt once its recipient had its day of receipts, and books one under the limit', async () => {
