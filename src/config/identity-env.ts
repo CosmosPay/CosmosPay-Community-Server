@@ -88,18 +88,20 @@ function requireStellarSecret(env: Env, name: string): string {
 }
 
 /**
- * A sender is `MAIL_FROM` plus a transport — `MAIL_RESEND_API_KEY` or
- * `MAIL_SMTP_HOST`. Either half alone is refused: a from-address with nothing to
- * send it, or a transport that would send from nobody.
+ * A sender is `MAIL_FROM` plus an SMTP server (`MAIL_SMTP_HOST`). Either half
+ * alone is refused: a from-address with nothing to send it, or a server that
+ * would send from nobody. `MAIL_RESEND_API_KEY` is no longer read; an
+ * environment that still relies on it is told so instead of booting with mail
+ * silently off.
  */
 function mailConfigured(env: Env): boolean {
   const from = Boolean(read(env, 'MAIL_FROM'));
-  const transport = Boolean(
-    read(env, 'MAIL_RESEND_API_KEY') || read(env, 'MAIL_SMTP_HOST'),
-  );
+  const transport = Boolean(read(env, 'MAIL_SMTP_HOST'));
   if (from !== transport) {
     throw new Error(
-      'MAIL_FROM is set together with a transport (MAIL_RESEND_API_KEY or MAIL_SMTP_HOST), or not at all.',
+      read(env, 'MAIL_RESEND_API_KEY') && !transport
+        ? 'MAIL_RESEND_API_KEY is no longer read: mail goes out over SMTP only. Set MAIL_SMTP_HOST (and MAIL_SMTP_PORT, MAIL_SMTP_USER, MAIL_SMTP_PASS) and remove MAIL_RESEND_API_KEY.'
+        : 'MAIL_FROM is set together with an SMTP server (MAIL_SMTP_HOST), or not at all.',
     );
   }
   return from;
@@ -336,7 +338,7 @@ export function assertIdentityConfigConsistent(env: Env): void {
       read(env, 'RECOVERY_EMAIL_CODES').toLowerCase() === 'true';
     if (emailCodes && !mail) {
       throw new Error(
-        'RECOVERY_EMAIL_CODES=true needs MAIL_FROM and a transport (MAIL_RESEND_API_KEY or MAIL_SMTP_HOST): this server sends its own codes.',
+        'RECOVERY_EMAIL_CODES=true needs MAIL_FROM and an SMTP server (MAIL_SMTP_HOST): this server sends its own codes.',
       );
     }
     if (!oidc && !emailCodes) {

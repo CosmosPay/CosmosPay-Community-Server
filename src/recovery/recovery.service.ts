@@ -99,7 +99,8 @@ type AccountRow = {
  *  - **Its own emailed code** (`startEmail` / `verifyEmail`), for a deployment
  *    with no provider. The code is minted and checked here; the other server
  *    sends its own. Only as independent as the two mail paths are — give each
- *    server its own `MAIL_*` sender (its own Resend account) for that.
+ *    server its own `MAIL_*` sender (its own SMTP account and, for real
+ *    independence, its own mail host) for that.
  *
  * What replaced both was an identity token minted in exchange for a SIGN-IN
  * session, verified with an HMAC secret that the sign-in server and both

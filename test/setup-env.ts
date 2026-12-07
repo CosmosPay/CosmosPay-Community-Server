@@ -101,7 +101,6 @@ process.env.PUBLIC_API_KEY_PROD = '';
 // No sender and no APISIX admin: a developer's .env may point at real ones, and a
 // suite must never send mail or write the gateway. Empty rather than deleted, for
 // the same dotenv reason as above; in pairs, because identity-env refuses half.
-process.env.MAIL_RESEND_API_KEY = '';
 process.env.MAIL_SMTP_HOST = '';
 process.env.MAIL_FROM = '';
 process.env.APISIX_ADMIN_URL = '';

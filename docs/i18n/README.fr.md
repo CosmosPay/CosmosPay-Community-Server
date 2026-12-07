@@ -112,7 +112,7 @@ src/
   wallet-apps/                    applications de portefeuille : les applications propres à une organisation, qui
                                   connectent leurs utilisateurs avec la connexion du portefeuille (registre, origines,
                                   utilisateurs par application, jetons d’identité et leur jeu de clés)
-  mailer/                         this service's own sender (Resend): sign-in and recovery codes
+  mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
   gateway-keys/                   mints wallet accounts' keys in APISIX (admin client, consumer forwarder)
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
@@ -1455,7 +1455,7 @@ plateforme — la pièce qui tombe le plus — emportait chaque connexion avec e
 
 | Passait avant par la plateforme | Désormais |
 | --- | --- |
-| Envoyer le code de connexion du wallet | Ce service l'envoie (`MAIL_FROM` + `MAIL_RESEND_API_KEY` / `MAIL_SMTP_*`) |
+| Envoyer le code de connexion du wallet | Ce service l'envoie (`MAIL_FROM` + `MAIL_SMTP_*`) |
 | Émettre les clés API d'un compte wallet à la fin d'une connexion | Ce service les émet dans APISIX (`APISIX_ADMIN_URL`, `APISIX_ADMIN_KEY`) |
 | Le code envoyé par email d'un serveur de récupération | Chaque serveur de récupération envoie le sien (`RECOVERY_EMAIL_CODES=true` + son propre `MAIL_*`) |
 | La clé publique partagée (`/api/public-key`) | `GET /v1/public-key` |
@@ -2974,6 +2974,12 @@ plugins isolés.
 - **Nouvelle variable `WALLET_AUTH_AUTHENTIK_API_TOKEN` :** un jeton d'API Authentik autorisé à gérer les sources, les flows et les étapes, nécessaire pour la connexion Google et GitHub propre à une application (il a besoin de `WALLET_AUTH_OIDC_ISSUER`, et un serveur de récupération le refuse). Sans lui, enregistrer le client OAuth d'une application répond `503 misconfigured` et les applications connectent leurs utilisateurs via les sources Google et GitHub du déploiement ; tout le reste fonctionne.
 - **Passerelle :** ajoutez une route de préfixe sans clé pour `GET /v1/wallet-apps/jwks/*`, et servez `/v1/wallet/*` avec une politique CORS qui admet les origines des applications (toute origine, sans identifiants) et autorise les en-têtes `X-Cosmos-App` et `X-Wallet-Session` (voir *Applications de portefeuille : la connexion pour vos propres utilisateurs*).
 
+### Mail : SMTP uniquement, l'API Resend disparaît
+
+- **`MAIL_RESEND_API_KEY` n'est plus lue.** Tout e-mail envoyé par ce service (codes de connexion du wallet, codes de récupération, récupération d'alias, reçus de paiement) part en SMTP (`MAIL_SMTP_HOST`, `MAIL_SMTP_PORT`, `MAIL_SMTP_SECURE`, `MAIL_SMTP_USER`, `MAIL_SMTP_PASS`). En production, c'est le serveur de mail de Cosmos, en envoi seul (Postfix avec DKIM), sur le même hôte : pas de quota d'envoi d'un tiers ; les limites propres à chaque porte restent.
+- **Changez l'environnement avant de déployer.** La version en service aujourd'hui envoie déjà en SMTP quand `MAIL_RESEND_API_KEY` n'est pas définie : définissez `MAIL_SMTP_*` et le nouveau `MAIL_FROM`, retirez `MAIL_RESEND_API_KEY` sur le déploiement principal et sur les deux serveurs de récupération, redémarrez-les, puis seulement déployez celle-ci. Un déploiement qui a encore `MAIL_FROM` avec seulement `MAIL_RESEND_API_KEY` refuse de démarrer et nomme la variable.
+- **Les envois en échec ne sont journalisés que sous la forme `smtp failed: <code> <reply code>`** : le texte du serveur SMTP peut contenir l'adresse du destinataire.
+
 ### Checkout sessions : un nouveau module, une table et deux événements de webhook
 
 - **La migration `20261203230000_checkout_sessions`** crée `checkout_session` et ajoute `CHECKOUT_SESSION_COMPLETED` et `CHECKOUT_SESSION_EXPIRED` à `WebhookEventType`.
@@ -4172,9 +4178,8 @@ Chaque variable lue depuis `process.env` dans `src/` est validée au démarrage 
 | `APISIX_ADMIN_KEY` | pour la connexion du wallet | — | Clé admin d'APISIX. Vaut pour toute la passerelle — voir [Aucune requête ne dépend de la plateforme développeur](#aucune-requête-ne-dépend-de-la-plateforme-développeur). Refusée sur un serveur de récupération |
 | `APISIX_ADMIN_TIMEOUT_MS` | non | `10000` | Budget d'un appel à l'Admin API (ms) |
 | `WALLET_KEY_SWAP_FEE_BPS` | non | `65` | Commission de swap intégrée aux clés des comptes wallet (le taux du plan `community`) |
-| `MAIL_RESEND_API_KEY` | pour la porte email | — | Clé API Resend avec laquelle ce service envoie les codes de connexion et de récupération |
-| `MAIL_FROM` | avec la clé Resend / SMTP | — | Expéditeur vérifié, p. ex. `Cosmos Pay <no-reply@example.com>` |
-| `MAIL_SMTP_HOST` | non | — | Serveur SMTP, utilisé quand `MAIL_RESEND_API_KEY` n'est pas définie |
+| `MAIL_FROM` | avec `MAIL_SMTP_HOST` | — | Expéditeur sur le domaine que le serveur de mail signe (DKIM), p. ex. `Cosmos Pay <no-reply@mailing.example.com>` |
+| `MAIL_SMTP_HOST` | pour la porte email | — | Serveur SMTP par lequel ce service envoie les e-mails de connexion, de récupération et les reçus (en production, le Postfix auto-hébergé sur `127.0.0.1`) |
 | `MAIL_SMTP_PORT` | non | `587` | Port SMTP |
 | `MAIL_SMTP_SECURE` | non | `false` | `true` pour le TLS implicite (465), `false` pour STARTTLS (587) |
 | `MAIL_SMTP_USER` | non | — | Utilisateur SMTP |

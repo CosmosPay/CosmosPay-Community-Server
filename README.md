@@ -114,7 +114,7 @@ src/
                                   to the new device's key, released once to the code on the old device's screen
   wallet-apps/                    wallet apps: an organization's own apps signing their users in with the wallet
                                   sign-in (registry, origins, users per app, identity tokens and their key set)
-  mailer/                         this service's own sender (Resend): sign-in and recovery codes
+  mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
   gateway-keys/                   mints wallet accounts' keys in APISIX (admin client, consumer forwarder)
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
@@ -1398,7 +1398,7 @@ piece that goes down most — took every sign-in with it:
 
 | Used to go through the platform | Now |
 | --- | --- |
-| Sending the wallet's sign-in code | This service sends it (`MAIL_FROM` + `MAIL_RESEND_API_KEY` / `MAIL_SMTP_*`) |
+| Sending the wallet's sign-in code | This service sends it (`MAIL_FROM` + `MAIL_SMTP_*`) |
 | Minting a wallet account's API keys at the end of a sign-in | This service mints them in APISIX (`APISIX_ADMIN_URL`, `APISIX_ADMIN_KEY`) |
 | A recovery server's emailed code | Each recovery server sends its own (`RECOVERY_EMAIL_CODES=true` + its own `MAIL_*`) |
 | The shared public key (`/api/public-key`) | `GET /v1/public-key` |
@@ -2854,6 +2854,12 @@ the service under `src/native-plugins/<slug>/`, switched on by the same
 - **New variable `WALLET_AUTH_AUTHENTIK_API_TOKEN`:** an Authentik API token allowed to manage sources, flows and stages, needed for an app's own Google and GitHub sign-in (it needs `WALLET_AUTH_OIDC_ISSUER`, and a recovery server refuses it). Without it, saving an app's OAuth client answers `503 misconfigured` and apps sign in with the deployment's Google and GitHub sources; everything else works.
 - **Gateway:** add a keyless prefix route for `GET /v1/wallet-apps/jwks/*`, and serve `/v1/wallet/*` with a CORS policy that admits the apps' origins (any origin, no credentials) and allows the `X-Cosmos-App` and `X-Wallet-Session` headers (see *Wallet apps: sign-in for your own users*).
 
+### Mail: SMTP only, the Resend API is gone
+
+- **`MAIL_RESEND_API_KEY` is no longer read.** Every email this service sends (wallet sign-in codes, recovery codes, alias recovery, payment receipts) goes out over SMTP (`MAIL_SMTP_HOST`, `MAIL_SMTP_PORT`, `MAIL_SMTP_SECURE`, `MAIL_SMTP_USER`, `MAIL_SMTP_PASS`). In production that is Cosmos's own send-only mail server (Postfix with DKIM) on the same host, so there is no third-party sending quota; this service's own per-door limits stay.
+- **Switch the environment before deploying.** The release that runs today already sends over SMTP when `MAIL_RESEND_API_KEY` is unset: set `MAIL_SMTP_*` and the new `MAIL_FROM`, remove `MAIL_RESEND_API_KEY` on the main deployment and on both recovery servers, restart them, and only then deploy this one. A deployment that still has `MAIL_FROM` with only `MAIL_RESEND_API_KEY` refuses to boot and names the variable.
+- **Failed sends are logged as `smtp failed: <code> <reply code>` only**: the SMTP server's text can carry the recipient's address.
+
 ### Checkout sessions: a new module, one table and two webhook events
 
 - **Migration `20261203230000_checkout_sessions`** creates `checkout_session` and appends `CHECKOUT_SESSION_COMPLETED` and `CHECKOUT_SESSION_EXPIRED` to `WebhookEventType`.
@@ -3996,9 +4002,8 @@ at least `DATABASE_URL` and `APISIX_GATEWAY_SECRET`.
 | `APISIX_ADMIN_KEY` | for the wallet sign-in | — | APISIX admin key. Gateway-wide — see [No request depends on the developer platform](#no-request-depends-on-the-developer-platform). Refused on a recovery server |
 | `APISIX_ADMIN_TIMEOUT_MS` | no | `10000` | Budget for one Admin API call (ms) |
 | `WALLET_KEY_SWAP_FEE_BPS` | no | `65` | Swap commission baked into wallet accounts' keys (the `community` plan's rate) |
-| `MAIL_RESEND_API_KEY` | for the email door | — | Resend API key this service sends sign-in and recovery codes with |
-| `MAIL_FROM` | with the Resend / SMTP key | — | Verified sender, e.g. `Cosmos Pay <no-reply@example.com>` |
-| `MAIL_SMTP_HOST` | no | — | SMTP server, used when `MAIL_RESEND_API_KEY` is unset |
+| `MAIL_FROM` | with `MAIL_SMTP_HOST` | — | Sender on the domain the mail server signs (DKIM), e.g. `Cosmos Pay <no-reply@mailing.example.com>` |
+| `MAIL_SMTP_HOST` | for the email door | — | SMTP server this service sends sign-in, recovery and receipt mail through (in production the self-hosted Postfix on `127.0.0.1`) |
 | `MAIL_SMTP_PORT` | no | `587` | SMTP port |
 | `MAIL_SMTP_SECURE` | no | `false` | `true` for implicit TLS (465), `false` for STARTTLS (587) |
 | `MAIL_SMTP_USER` | no | — | SMTP user |

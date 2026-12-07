@@ -110,7 +110,7 @@ src/
                                   to the new device's key, released once to the code on the old device's screen
   wallet-apps/                    wallet apps: किसी organization के अपने apps, जो अपने users को wallet sign-in से
                                   sign in कराते हैं (registry, origins, हर app के users, identity tokens और उनका key set)
-  mailer/                         this service's own sender (Resend): sign-in and recovery codes
+  mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
   gateway-keys/                   mints wallet accounts' keys in APISIX (admin client, consumer forwarder)
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
@@ -1404,7 +1404,7 @@ Developer platform developers के लिए API keys बनाता है �
 
 | पहले platform से होकर जाता था | अब |
 | --- | --- |
-| Wallet का sign-in code भेजना | यह सर्विस भेजती है (`MAIL_FROM` + `MAIL_RESEND_API_KEY` / `MAIL_SMTP_*`) |
+| Wallet का sign-in code भेजना | यह सर्विस भेजती है (`MAIL_FROM` + `MAIL_SMTP_*`) |
 | Sign-in के अंत में wallet खाते की API keys जारी करना | यह सर्विस उन्हें APISIX में जारी करती है (`APISIX_ADMIN_URL`, `APISIX_ADMIN_KEY`) |
 | किसी recovery server का email से भेजा code | हर recovery server अपना code खुद भेजता है (`RECOVERY_EMAIL_CODES=true` + अपना `MAIL_*`) |
 | साझा public key (`/api/public-key`) | `GET /v1/public-key` |
@@ -2851,6 +2851,12 @@ seal होती हैं और कभी लौटाई नहीं जा
 - **नया variable `WALLET_AUTH_AUTHENTIK_API_TOKEN`:** एक Authentik API token जिसे sources, flows और stages manage करने की अनुमति हो, जो किसी app के अपने Google और GitHub sign-in के लिए ज़रूरी है (इसे `WALLET_AUTH_OIDC_ISSUER` चाहिए, और recovery server इसे refuse करता है)। इसके बिना, किसी app का OAuth client save करने पर `503 misconfigured` मिलता है और apps deployment के Google और GitHub sources से sign in कराते हैं; बाकी सब काम करता है।
 - **Gateway:** `GET /v1/wallet-apps/jwks/*` के लिए एक keyless prefix route जोड़ें, और `/v1/wallet/*` को ऐसी CORS policy के साथ serve करें जो apps के origins को admit करे (कोई भी origin, बिना credentials) और `X-Cosmos-App` और `X-Wallet-Session` headers की अनुमति दे (देखें *Wallet apps: आपके अपने users के लिए sign-in*)।
 
+### Mail: अब सिर्फ SMTP, Resend API हटा दी गई
+
+- **`MAIL_RESEND_API_KEY` अब पढ़ी नहीं जाती।** यह सर्विस जो भी email भेजती है (wallet sign-in codes, recovery codes, alias recovery, payment receipts) वह SMTP से जाता है (`MAIL_SMTP_HOST`, `MAIL_SMTP_PORT`, `MAIL_SMTP_SECURE`, `MAIL_SMTP_USER`, `MAIL_SMTP_PASS`)। Production में यह उसी host पर Cosmos का अपना send-only mail server (DKIM के साथ Postfix) है, इसलिए किसी third party का sending quota नहीं है; हर door की अपनी limits बनी रहती हैं।
+- **Deploy से पहले environment बदलें।** आज चल रही release `MAIL_RESEND_API_KEY` सेट न होने पर पहले से SMTP से भेजती है: `MAIL_SMTP_*` और नया `MAIL_FROM` सेट करें, main deployment और दोनों recovery servers से `MAIL_RESEND_API_KEY` हटाएँ, उन्हें restart करें, और उसके बाद ही यह release deploy करें। जिस deployment में अभी भी `MAIL_FROM` के साथ सिर्फ `MAIL_RESEND_API_KEY` है, वह boot होने से मना करता है और variable का नाम बताता है।
+- **Failed sends सिर्फ `smtp failed: <code> <reply code>` के रूप में log होते हैं**: SMTP server के text में recipient का address हो सकता है।
+
 ### Checkout sessions: एक नया module, एक table और दो webhook events
 
 - **Migration `20261203230000_checkout_sessions`** `checkout_session` बनाता है और `WebhookEventType` में `CHECKOUT_SESSION_COMPLETED` और `CHECKOUT_SESSION_EXPIRED` जोड़ता है।
@@ -3980,9 +3986,8 @@ type दोबारा बनाए बिना enum value drop नहीं �
 | `APISIX_ADMIN_KEY` | wallet sign-in के लिए | — | APISIX admin key। पूरे gateway पर लागू — देखें [कोई भी request developer platform पर निर्भर नहीं है](#कोई-भी-request-developer-platform-पर-निर्भर-नहीं-है)। Recovery server पर अस्वीकार |
 | `APISIX_ADMIN_TIMEOUT_MS` | नहीं | `10000` | एक Admin API कॉल का बजट (ms) |
 | `WALLET_KEY_SWAP_FEE_BPS` | नहीं | `65` | Wallet खातों की keys में शामिल swap commission (`community` plan की दर) |
-| `MAIL_RESEND_API_KEY` | email door के लिए | — | Resend API key जिससे यह सर्विस sign-in और recovery codes भेजती है |
-| `MAIL_FROM` | Resend / SMTP key के साथ | — | Verified sender, जैसे `Cosmos Pay <no-reply@example.com>` |
-| `MAIL_SMTP_HOST` | नहीं | — | SMTP server, जब `MAIL_RESEND_API_KEY` सेट न हो तब उपयोग होता है |
+| `MAIL_FROM` | `MAIL_SMTP_HOST` के साथ | — | उस domain पर sender जिसे mail server sign करता है (DKIM), जैसे `Cosmos Pay <no-reply@mailing.example.com>` |
+| `MAIL_SMTP_HOST` | email door के लिए | — | SMTP server जिससे यह सर्विस sign-in, recovery और receipt mail भेजती है (production में `127.0.0.1` पर self-hosted Postfix) |
 | `MAIL_SMTP_PORT` | नहीं | `587` | SMTP port |
 | `MAIL_SMTP_SECURE` | नहीं | `false` | implicit TLS (465) के लिए `true`, STARTTLS (587) के लिए `false` |
 | `MAIL_SMTP_USER` | नहीं | — | SMTP user |

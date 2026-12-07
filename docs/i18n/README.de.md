@@ -113,7 +113,7 @@ src/
   wallet-apps/                    Wallet-Apps: die eigenen Apps einer Organisation, die ihre Nutzer mit der
                                   Wallet-Anmeldung anmelden (Register, Origins, Nutzer pro App, Identitäts-Tokens
                                   und ihr Schlüsselsatz)
-  mailer/                         this service's own sender (Resend): sign-in and recovery codes
+  mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
   gateway-keys/                   mints wallet accounts' keys in APISIX (admin client, consumer forwarder)
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
@@ -1476,7 +1476,7 @@ Teil, das am häufigsten ausfällt — riss jede Anmeldung mit:
 
 | Lief früher über die Plattform | Jetzt |
 | --- | --- |
-| Den Anmeldecode der Wallet senden | Dieser Dienst sendet ihn (`MAIL_FROM` + `MAIL_RESEND_API_KEY` / `MAIL_SMTP_*`) |
+| Den Anmeldecode der Wallet senden | Dieser Dienst sendet ihn (`MAIL_FROM` + `MAIL_SMTP_*`) |
 | Die API-Keys eines Wallet-Kontos am Ende einer Anmeldung ausstellen | Dieser Dienst stellt sie in APISIX aus (`APISIX_ADMIN_URL`, `APISIX_ADMIN_KEY`) |
 | Der per E-Mail versandte Code eines Wiederherstellungsservers | Jeder Wiederherstellungsserver sendet seinen eigenen (`RECOVERY_EMAIL_CODES=true` + eigenes `MAIL_*`) |
 | Der gemeinsame öffentliche Key (`/api/public-key`) | `GET /v1/public-key` |
@@ -3025,6 +3025,12 @@ eingeschaltet werden.
 - **Neue Variable `WALLET_AUTH_AUTHENTIK_API_TOKEN`:** ein Authentik-API-Token, das Sources, Flows und Stages verwalten darf, nötig für die eigene Google- und GitHub-Anmeldung einer App (es braucht `WALLET_AUTH_OIDC_ISSUER`, und ein Wiederherstellungsserver lehnt es ab). Ohne dieses Token antwortet das Speichern des OAuth-Clients einer App mit `503 misconfigured`, und Apps melden ihre Nutzer über die Google- und GitHub-Sources des Deployments an; alles andere funktioniert.
 - **Gateway:** Legen Sie eine schlüssellose Präfix-Route für `GET /v1/wallet-apps/jwks/*` an, und liefern Sie `/v1/wallet/*` mit einer CORS-Richtlinie aus, die die Origins der Apps zulässt (jeder Origin, ohne Credentials) und die Header `X-Cosmos-App` und `X-Wallet-Session` erlaubt (siehe *Wallet-Apps: Anmeldung für Ihre eigenen Nutzer*).
 
+### Mail: nur noch SMTP, die Resend-API entfällt
+
+- **`MAIL_RESEND_API_KEY` wird nicht mehr gelesen.** Jede E-Mail dieses Dienstes (Anmeldecodes der Wallet, Wiederherstellungscodes, Alias-Wiederherstellung, Zahlungsbelege) geht über SMTP raus (`MAIL_SMTP_HOST`, `MAIL_SMTP_PORT`, `MAIL_SMTP_SECURE`, `MAIL_SMTP_USER`, `MAIL_SMTP_PASS`). In Produktion ist das der eigene reine Versand-Mailserver von Cosmos (Postfix mit DKIM) auf demselben Host, also ohne Versandkontingent eines Dritten; die eigenen Limits jeder Tür bleiben.
+- **Stellen Sie die Umgebung vor dem Deploy um.** Die heute laufende Version sendet bereits über SMTP, wenn `MAIL_RESEND_API_KEY` nicht gesetzt ist: Setzen Sie `MAIL_SMTP_*` und das neue `MAIL_FROM`, entfernen Sie `MAIL_RESEND_API_KEY` im Haupt-Deployment und auf beiden Wiederherstellungsservern, starten Sie sie neu und deployen Sie erst dann diese Version. Ein Deployment, das noch `MAIL_FROM` mit nur `MAIL_RESEND_API_KEY` hat, startet nicht und nennt die Variable.
+- **Fehlgeschlagene Sendungen werden nur als `smtp failed: <code> <reply code>` protokolliert**: Der Text des SMTP-Servers kann die Adresse des Empfängers enthalten.
+
 ### Checkout-Sessions: ein neues Modul, eine Tabelle und zwei Webhook-Ereignisse
 
 - **Die Migration `20261203230000_checkout_sessions`** legt `checkout_session` an und hängt `CHECKOUT_SESSION_COMPLETED` und `CHECKOUT_SESSION_EXPIRED` an `WebhookEventType` an.
@@ -4227,9 +4233,8 @@ passen Sie mindestens `DATABASE_URL` und `APISIX_GATEWAY_SECRET` an.
 | `APISIX_ADMIN_KEY` | für die Wallet-Anmeldung | — | APISIX-Admin-Key. Gilt für das ganze Gateway — siehe [Keine Anfrage hängt von der Entwicklerplattform ab](#keine-anfrage-hängt-von-der-entwicklerplattform-ab). Auf einem Wiederherstellungsserver abgelehnt |
 | `APISIX_ADMIN_TIMEOUT_MS` | nein | `10000` | Budget für einen Admin-API-Aufruf (ms) |
 | `WALLET_KEY_SWAP_FEE_BPS` | nein | `65` | Swap-Provision in den Keys von Wallet-Konten (der Satz des Plans `community`) |
-| `MAIL_RESEND_API_KEY` | für die E-Mail-Tür | — | Resend-API-Key, mit dem dieser Dienst Anmelde- und Wiederherstellungscodes sendet |
-| `MAIL_FROM` | mit dem Resend / SMTP-Key | — | Verifizierter Absender, z. B. `Cosmos Pay <no-reply@example.com>` |
-| `MAIL_SMTP_HOST` | nein | — | SMTP-Server, genutzt wenn `MAIL_RESEND_API_KEY` nicht gesetzt ist |
+| `MAIL_FROM` | mit `MAIL_SMTP_HOST` | — | Absender auf der Domain, die der Mailserver signiert (DKIM), z. B. `Cosmos Pay <no-reply@mailing.example.com>` |
+| `MAIL_SMTP_HOST` | für die E-Mail-Tür | — | SMTP-Server, über den dieser Dienst Anmelde-, Wiederherstellungs- und Beleg-Mails sendet (in Produktion das selbst gehostete Postfix auf `127.0.0.1`) |
 | `MAIL_SMTP_PORT` | nein | `587` | SMTP-Port |
 | `MAIL_SMTP_SECURE` | nein | `false` | `true` für implizites TLS (465), `false` für STARTTLS (587) |
 | `MAIL_SMTP_USER` | nein | — | SMTP-Benutzer |

@@ -85,7 +85,7 @@ src/
                                   to the new device's key, released once to the code on the old device's screen
   wallet-apps/                    钱包应用：组织自己的应用用钱包登录让其用户登录
                                   （注册表、来源、每个应用的用户、身份 token 及其密钥集）
-  mailer/                         this service's own sender (Resend): sign-in and recovery codes
+  mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
   gateway-keys/                   mints wallet accounts' keys in APISIX (admin client, consumer forwarder)
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
@@ -960,7 +960,7 @@ guard 通过**以下任一**信号识别公共消费者：转发的角色（`X-C
 
 | 以前经过平台 | 现在 |
 | --- | --- |
-| 发送钱包的登录验证码 | 由本服务发送（`MAIL_FROM` + `MAIL_RESEND_API_KEY` / `MAIL_SMTP_*`） |
+| 发送钱包的登录验证码 | 由本服务发送（`MAIL_FROM` + `MAIL_SMTP_*`） |
 | 在登录结束时为钱包账户签发 API key | 由本服务在 APISIX 中签发（`APISIX_ADMIN_URL`、`APISIX_ADMIN_KEY`） |
 | 恢复服务器通过邮件发送的验证码 | 每台恢复服务器自己发送（`RECOVERY_EMAIL_CODES=true` + 各自的 `MAIL_*`） |
 | 共享公共 key（`/api/public-key`） | `GET /v1/public-key` |
@@ -1926,6 +1926,12 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 - **新变量 `WALLET_AUTH_AUTHENTIK_API_TOKEN`：** 一个有权管理 sources、flows 和 stages 的 Authentik API token，应用自己的 Google 和 GitHub 登录需要它（它需要 `WALLET_AUTH_OIDC_ISSUER`，且恢复服务器会拒绝它）。没有它时，保存应用的 OAuth 客户端会返回 `503 misconfigured`，应用通过本部署的 Google 和 GitHub sources 登录；其他一切照常工作。
 - **网关：** 为 `GET /v1/wallet-apps/jwks/*` 添加一条无需密钥的前缀路由，并用一个接纳各应用来源（任意来源、不带凭据）且允许 `X-Cosmos-App` 和 `X-Wallet-Session` 请求头的 CORS 策略来提供 `/v1/wallet/*`（见*钱包应用：为你自己的用户提供登录*）。
 
+### 邮件：仅 SMTP，Resend API 已移除
+
+- **不再读取 `MAIL_RESEND_API_KEY`。** 本服务发送的所有邮件（钱包登录验证码、恢复验证码、别名恢复、付款收据）都通过 SMTP 发出（`MAIL_SMTP_HOST`、`MAIL_SMTP_PORT`、`MAIL_SMTP_SECURE`、`MAIL_SMTP_USER`、`MAIL_SMTP_PASS`）。生产环境中是同一台主机上 Cosmos 自己的仅发送邮件服务器（带 DKIM 的 Postfix），因此没有第三方的发送配额；各入口自身的限制保持不变。
+- **部署前先切换环境变量。** 当前运行的版本在未设置 `MAIL_RESEND_API_KEY` 时已经通过 SMTP 发送：设置 `MAIL_SMTP_*` 和新的 `MAIL_FROM`，在主部署和两台恢复服务器上删除 `MAIL_RESEND_API_KEY`，重启它们，然后再部署本版本。仍然只有 `MAIL_FROM` 加 `MAIL_RESEND_API_KEY` 的部署会拒绝启动，并指出该变量。
+- **发送失败只记录为 `smtp failed: <code> <reply code>`**：SMTP 服务器的文本可能包含收件人地址。
+
 ### Checkout sessions：一个新模块、一张表和两个 webhook 事件
 
 - **迁移 `20261203230000_checkout_sessions`** 创建 `checkout_session`，并向 `WebhookEventType` 追加 `CHECKOUT_SESSION_COMPLETED` 和 `CHECKOUT_SESSION_EXPIRED`。
@@ -2677,9 +2683,8 @@ curl -H "X-Gateway-Secret: $APISIX_GATEWAY_SECRET" -H "X-Consumer-Username: ops"
 | `APISIX_ADMIN_KEY` | 钱包登录需要 | — | APISIX admin key。作用于整个网关——见[没有任何请求依赖开发者平台](#没有任何请求依赖开发者平台)。在恢复服务器上会被拒绝 |
 | `APISIX_ADMIN_TIMEOUT_MS` | 否 | `10000` | 一次 Admin API 调用的时间预算（ms） |
 | `WALLET_KEY_SWAP_FEE_BPS` | 否 | `65` | 写入钱包账户 key 的兑换佣金（`community` 套餐的费率） |
-| `MAIL_RESEND_API_KEY` | 邮件入口需要 | — | 本服务发送登录与恢复验证码所用的 Resend API key |
-| `MAIL_FROM` | 与 Resend / SMTP key 一起 | — | 已验证的发件人，如 `Cosmos Pay <no-reply@example.com>` |
-| `MAIL_SMTP_HOST` | 否 | — | SMTP 服务器，在未设置 `MAIL_RESEND_API_KEY` 时使用 |
+| `MAIL_FROM` | 与 `MAIL_SMTP_HOST` 一起 | — | 邮件服务器签名（DKIM）域名下的发件人，如 `Cosmos Pay <no-reply@mailing.example.com>` |
+| `MAIL_SMTP_HOST` | 邮件入口需要 | — | 本服务发送登录、恢复与收据邮件所用的 SMTP 服务器（生产环境为 `127.0.0.1` 上自托管的 Postfix） |
 | `MAIL_SMTP_PORT` | 否 | `587` | SMTP 端口 |
 | `MAIL_SMTP_SECURE` | 否 | `false` | 隐式 TLS（465）用 `true`，STARTTLS（587）用 `false` |
 | `MAIL_SMTP_USER` | 否 | — | SMTP 用户名 |
