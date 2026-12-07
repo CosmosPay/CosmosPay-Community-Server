@@ -998,6 +998,41 @@ refreshes it (ledger first, then LayerZero Scan), throttled per row by `lastChec
   before handing a holder the transaction. `cargo test` in the crate runs its tests;
   rebuilding it is a new wasm, a new hash and a new deployment.
 
+## USDC bridge (`src/cctp/`): Circle's CCTP V2 from Stellar, stateless
+
+`/v1/cctp` sends Stellar USDC as native USDC to the EVM networks and Solana in
+`CCTP_ROUTES`, through CCTP V2 and Circle's Forwarding Service: the holder signs ONE
+Soroban transaction, Creit Tech's immutable router (`CCTP_ROUTER`) `exec` making the
+plan commission's `USDC.transfer`, an `approve` of exactly the burn to the
+TokenMessengerMinter, and `deposit_for_burn_with_hook` with the forwarding hook. The
+relayer mints on the destination and takes its fee out of the mint. Mainnet only, like
+USDT0. Circle needs no registration and no key: Iris (`IrisClient`, `CCTP_IRIS_API_URL`)
+is public. Every id in `cctp.constants.ts` was read from mainnet on 2026-12-07, and
+`cctp-burn.spec.ts` pins the builder against a real transfer (117f0dc0…, minted on Base).
+
+- **No table.** A transfer is followed by its Stellar transaction hash (Iris first, then
+  the ledger); a hash that is not a router `exec` that burns is a 404. The relay rule
+  holds through `submitToken` (`cctp-submit-token.ts`): the create answers an HMAC of
+  the consumer and the transaction hash under HKDF(`APISIX_GATEWAY_SECRET`,
+  `cctp-submit-token v1`), and submit relays nothing else. Never add a submit path
+  without it.
+- **The authorization is checked node by node** (`authMatches`): exactly one
+  source-account entry, rooted at the router's `exec`, with exactly the calls built and
+  nothing beneath them. A simulation that records anything else is a 502 and no
+  transaction is handed out.
+- **`max_fee` is not buffered.** The bridge charged the whole `max_fee` on mainnet
+  (`feeExecuted == maxFee`), so the fee is the forwarding fee's `med` plus the protocol
+  fee (`minimumFee` bps of the burn, rounded up), and `amountReceived` is the worst case.
+  A caller's `maxFee` below it is `quote_expired`.
+- **7 decimals on Stellar, 6 in the message**: a burn is a multiple of 10 stroops and the
+  7th decimal stays in the account (`dust`).
+- **Solana mints to the wallet's USDC token account** (its ATA under SPL Token), never to
+  the wallet; a token account given as the recipient is refused, and a missing ATA is
+  opened by the relayer (the 65-byte setup hook, `includeRecipientSetup=true`, a higher
+  fee).
+- **Iris blocks an address past 35 requests a second**, so `IrisClient` reuses answers
+  (`CCTP_FEE_TABLE_TTL_MS`, `CCTP_MESSAGE_TTL_MS`), never a failure.
+
 ## Dashboard analytics read other modules' tables, in Postgres
 
 `src/analytics/` serves the dashboard (`GET /v1/summary`, `/v1/summary/series`,
@@ -1117,7 +1152,7 @@ How failures get documented — use these, never a hand-written
 | validates input, is gated, takes a `{param}`, or can throw at all | nothing | 400 / 401 + 403 / 404 / 500, attached by `swagger.ts` |
 | is `@Public()` | nothing — the decorator does it | `security: []`, no 401/403 |
 | is `@RateLimit(...)` | nothing — the decorator does it | 429 + `Retry-After`, `ratelimit-*` on 2xx |
-| calls a third party while serving: any `UpstreamProvider`, by what it is: `Fiat partner`, `Horizon`, `Solana`, `Monad`, `Arc`, `Cross-chain route`, `Solana swap route`, `Monad swap route`, `Soroban RPC`, `Vault protocol`, `Protected-payments service`, `P2P marketplace` | `@ApiUpstream('Fiat partner', …)` on **that handler**, naming each one it reaches | 502/503/504 per provider (Horizon: 503 only, `UPSTREAM_FAILURES` in `src/swagger.ts`) |
+| calls a third party while serving: any `UpstreamProvider`, by what it is: `Fiat partner`, `Horizon`, `Solana`, `Monad`, `Arc`, `Cross-chain route`, `Solana swap route`, `Monad swap route`, `Soroban RPC`, `Vault protocol`, `Protected-payments service`, `P2P marketplace`, `USDC bridge` | `@ApiUpstream('Fiat partner', …)` on **that handler**, naming each one it reaches | 502/503/504 per provider (Horizon: 503 only, `UPSTREAM_FAILURES` in `src/swagger.ts`) |
 | throws a code of its own (409, a domain 400, a kill-switch 403) | `@ApiErrorResponse({ status, codes })` | that status with one real example per code |
 
 - **A new `ApiErrorCode` needs an entry in `API_ERROR_CASES`**

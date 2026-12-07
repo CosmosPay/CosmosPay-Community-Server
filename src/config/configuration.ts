@@ -1,5 +1,7 @@
 import {
   DEFAULT_ANALYTICS_CACHE_TTL_MS,
+  DEFAULT_CCTP_IRIS_API_URL,
+  DEFAULT_CCTP_IRIS_TIMEOUT_MS,
   DEFAULT_DEFINDEX_BASE_URL,
   DEFAULT_DEFINDEX_MAX_FEE_STROOPS,
   DEFAULT_DEFINDEX_TIMEOUT_MS,
@@ -368,6 +370,17 @@ export interface AppConfig {
    * Solana, per network tier: `public` is mainnet-beta, `testnet` is devnet —
    * the tier the caller's API key picks, exactly as for Stellar.
    */
+  /**
+   * The USDC bridge out of Stellar (`src/cctp/`): the public attestation API
+   * that prices a transfer's forwarding fee and reports its message. Mainnet
+   * only; it takes no key.
+   */
+  cctp: {
+    /** `CCTP_IRIS_API_URL`, no trailing slash. */
+    irisApiUrl: string;
+    /** `CCTP_IRIS_TIMEOUT_MS`: budget for one call. */
+    irisTimeoutMs: number;
+  };
   solana: {
     rpcUrls: Record<StellarNetwork, string>;
     timeoutMs: number;
@@ -1111,6 +1124,15 @@ export default (): AppConfig => ({
         (process.env.STELLAR_SWAP_SINGLE_INFLIGHT ?? 'false').toLowerCase() ===
         'true',
     },
+  },
+  cctp: {
+    irisApiUrl: trimSlash(
+      process.env.CCTP_IRIS_API_URL?.trim() || DEFAULT_CCTP_IRIS_API_URL,
+    ),
+    irisTimeoutMs: parseInt(
+      process.env.CCTP_IRIS_TIMEOUT_MS ?? String(DEFAULT_CCTP_IRIS_TIMEOUT_MS),
+      10,
+    ),
   },
   solana: {
     rpcUrls: {

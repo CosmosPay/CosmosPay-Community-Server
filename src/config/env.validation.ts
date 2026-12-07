@@ -176,6 +176,19 @@ class EnvironmentVariables {
   })
   USDT0_FEE_WRAPPER?: string;
 
+  /**
+   * The USDC bridge's public attestation API (`/v1/cctp`). Unset uses the
+   * mainnet one; it takes no key.
+   */
+  @IsOptional()
+  @IsUrl(URL_OPTIONS)
+  CCTP_IRIS_API_URL?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  CCTP_IRIS_TIMEOUT_MS?: number;
+
   @IsOptional()
   @IsString()
   STELLAR_BASE_FEE?: string;
