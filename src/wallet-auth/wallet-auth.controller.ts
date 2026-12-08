@@ -31,6 +31,7 @@ import { RateLimit } from '@/common/decorators/rate-limit.decorator';
 import { RequirePermissions } from '@/common/decorators/require-permissions.decorator';
 import { ApiError, ApiErrorCode } from '@/common/errors/api-error';
 import {
+  WALLET_ADDRESSES_RATE_LIMIT,
   WALLET_AUTH_AUTHORIZE_RATE_LIMIT,
   WALLET_AUTH_CLAIM_RATE_LIMIT,
   WALLET_AUTH_EMAIL_RATE_LIMIT,
@@ -51,6 +52,7 @@ import {
   ClaimWalletOauthDto,
   FinishWalletSignInDto,
   RenewWalletAppTokenDto,
+  ReplaceWalletAddressesDto,
   ReplaceWalletBackupDto,
   SponsorRecoverySetupDto,
   StartWalletEmailDto,
@@ -58,6 +60,7 @@ import {
   VerifyWalletEmailDto,
 } from '@/wallet-auth/dto/wallet-auth.dto';
 import {
+  WalletAddressesStoredEntity,
   WalletAppSignInFinishedEntity,
   WalletAppTokenEntity,
   WalletAuthProvidersEntity,
@@ -588,6 +591,76 @@ export class WalletBackupController {
     @Body() dto: ReplaceWalletBackupDto,
   ) {
     return this.walletAuth.replaceBackupBox(dto, appRequest(appId, origin));
+  }
+
+  @Put('addresses')
+  @AllowPublicKey()
+  @RequirePermissions('payments:write')
+  // One signature check per listed chain plus the account's, on a route the
+  // shared key reaches.
+  @RateLimit(WALLET_ADDRESSES_RATE_LIMIT)
+  // Same signer lookup as the backup: a recovered account signs with a key Horizon lists.
+  @ApiUpstream('Horizon')
+  @ApiOperation({
+    summary: 'Record the wallet’s address on every chain',
+    description:
+      'Stores the address the wallet derives on each chain from its seed, beside ' +
+      'the account. No session: the account and every listed address sign the ' +
+      'SAME bytes, each with its own key:\n\n' +
+      '```\n' +
+      'Cosmos Pay Wallet addresses\n' +
+      'account: {account}\n' +
+      'addresses: {sha256 hex of the list}\n' +
+      'at: {signedAt}\n' +
+      '```\n\n' +
+      'The list is each entry as `{chain}:{address}` (EIP-55 on Monad and Arc), ' +
+      'sorted, joined by `\\n`; on a Solana, Monad or Arc account a ' +
+      '`chain: {chain}` line follows the first one, and in a wallet app ' +
+      '(`X-Cosmos-App`) an `app: {appId}` line comes right after it, before ' +
+      '`chain:`. One signature that does not verify refuses the whole list; each ' +
+      'listed chain is upserted, and a chain left out keeps its address.',
+  })
+  @ApiOkResponse({ type: WalletAddressesStoredEntity })
+  @WalletAppAware()
+  @ApiErrorResponse({
+    status: 400,
+    codes: [
+      ApiErrorCode.WalletSignatureInvalid,
+      ApiErrorCode.ValidationFailed,
+      ApiErrorCode.WalletAppUnavailable,
+    ],
+    examples: {
+      [ApiErrorCode.WalletSignatureInvalid]: {
+        message:
+          'The signature of the solana address does not verify against it.',
+        path: '/v1/wallet/addresses',
+      },
+      [ApiErrorCode.ValidationFailed]: {
+        message: ['addresses must list each chain once'],
+        path: '/v1/wallet/addresses',
+      },
+    },
+  })
+  @ApiErrorResponse({
+    status: 404,
+    codes: [ApiErrorCode.WalletAccountMismatch],
+    description:
+      '`wallet_account_mismatch`: No account of this realm signs in with the wallet that signed',
+    examples: {
+      [ApiErrorCode.WalletAccountMismatch]: {
+        summary:
+          'No account of this realm signs in with the wallet that signed',
+        message: 'No account is attached to that wallet.',
+        path: '/v1/wallet/addresses',
+      },
+    },
+  })
+  replaceAddresses(
+    @Headers(WALLET_APP_HEADER) appId: string | undefined,
+    @Headers('origin') origin: string | undefined,
+    @Body() dto: ReplaceWalletAddressesDto,
+  ) {
+    return this.walletAuth.replaceAddresses(dto, appRequest(appId, origin));
   }
 
   /**

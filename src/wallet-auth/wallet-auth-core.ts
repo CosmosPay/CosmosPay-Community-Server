@@ -5,6 +5,7 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import { Keypair } from '@stellar/stellar-sdk';
+import { normalizeAddress } from '@/chains/chain-address';
 import type { Chain } from '@/chains/chains.constants';
 import { WalletAuthMethod, WalletAuthProvider } from '@generated/prisma/client';
 import { openJson, sealJson } from '@/common/sealed-box';
@@ -574,6 +575,81 @@ export function backupMessage(
     `box: ${sha256Hex(box)}\n` +
     `at: ${signedAt}`
   );
+}
+
+/** One of a wallet's addresses: the chain and the address on it. */
+export interface ChainAddress {
+  chain: Chain;
+  address: string;
+}
+
+/**
+ * The list an addresses challenge covers, before it is hashed: each entry as
+ * `{chain}:{address}`, the address in its chain's stored spelling (EIP-55 on
+ * Monad and Arc), sorted as plain strings, one per line, no trailing newline.
+ * Sorted so the order the wallet lists them in changes nothing.
+ */
+export function addressList(entries: readonly ChainAddress[]): string {
+  return entries
+    .map(({ chain, address }) => `${chain}:${normalizeAddress(chain, address)}`)
+    .sort()
+    .join('\n');
+}
+
+/**
+ * The challenge for recording a wallet's addresses on every chain
+ * (`PUT /v1/wallet/addresses`). The account signs it, and so does EVERY listed
+ * address with its own key, the same bytes: that is what proves one holder
+ * behind all of them.
+ *
+ * It covers the SHA-256 of {@link addressList}, so a set of signatures stores
+ * exactly the list it was made for. Its own first line, so no other challenge's
+ * signature can be spent on it. Same contract as the ones above: the wallet
+ * builds it byte for byte, and both sides pin the literal in a test.
+ */
+export function addressesMessage(
+  account: string,
+  entries: readonly ChainAddress[],
+  signedAt: string,
+  chain: Chain = 'stellar',
+  app: string | null = null,
+): string {
+  return (
+    `Cosmos Pay Wallet addresses\n` +
+    appLine(app) +
+    chainLine(chain) +
+    `account: ${account}\n` +
+    `addresses: ${sha256Hex(addressList(entries))}\n` +
+    `at: ${signedAt}`
+  );
+}
+
+/**
+ * Why a list of addresses cannot be stored, or null. At most one entry per
+ * chain (one row per chain), and an entry on the account's own chain is the
+ * account itself: the sign-in address IS the wallet's address there, so any
+ * other address on that chain is a second wallet this request cannot speak for.
+ * Both sides compared in their stored spelling.
+ */
+export function addressesRefusal(
+  account: ChainAddress,
+  entries: readonly ChainAddress[],
+): string | null {
+  const seen = new Set<Chain>();
+  for (const entry of entries) {
+    if (seen.has(entry.chain)) {
+      return `List each chain once: ${entry.chain} appears more than once.`;
+    }
+    seen.add(entry.chain);
+    if (
+      entry.chain === account.chain &&
+      normalizeAddress(entry.chain, entry.address) !==
+        normalizeAddress(account.chain, account.address)
+    ) {
+      return `The ${entry.chain} entry must be the account itself.`;
+    }
+  }
+  return null;
 }
 
 /**

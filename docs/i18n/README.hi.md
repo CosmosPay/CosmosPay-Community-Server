@@ -480,6 +480,7 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | POST | `/v1/wallet/auth/finish` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/token` | `payments:write` | ✓ |
 | PUT | `/v1/wallet/backup` | `payments:write` | ✓ |
+| PUT | `/v1/wallet/addresses` | `payments:write` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions` | `payments:write` | ✓ |
 | GET | `/v1/wallet/easy-recovery/sessions/{id}` | `payments:read` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions/{id}/claim` | `payments:write` | ✓ |
@@ -1146,6 +1147,35 @@ keys हर chain पर एक ही तरह जारी होती ह�
 
 Arc accounts Monad accounts की तरह sign in करते हैं: एक `chain: arc` line, EIP-191 `personal_sign`, और EIP-55 spelling।
 
+### हर chain पर एक wallet के addresses
+
+Wallet एक ही seed से Stellar, Solana, Monad और Arc पर एक-एक address derive करता है,
+लेकिन sign in उनमें से एक से करता है और payment सीधे device से करता है, इसलिए यह
+service सिर्फ़ उसी sign-in address को जानती। `PUT /v1/wallet/addresses` बाकी addresses
+को account के साथ store करता है (`wallet_account_address`, हर account और chain के लिए
+एक row), ताकि हर wallet की public on-chain activity (volume, active wallets) बाद में
+गिनी जा सके।
+
+- **हर address खुद को साबित करता है।** Account challenge पर हस्ताक्षर करता है, जैसे
+  backup के लिए (recovered Stellar account का मौजूदा signer भी), और हर listed address
+  वही bytes अपनी key से sign करता है: `Cosmos Pay Wallet addresses`, फिर wallet app
+  में `app:`, Stellar पर न होने वाले account के लिए `chain:`, `account:`, `addresses:`
+  (`{chain}:{address}` lines का SHA-256 hex, sorted और `\n` से जुड़ी हुई) और
+  `at:`। एक भी हस्ताक्षर verify न हो तो पूरी list अस्वीकार होती है
+  (`400 wallet_signature_invalid`), और `signedAt` पर sign-in वाली दस मिनट की window
+  लागू होती है।
+- **हर chain पर एक address।** ज़्यादा से ज़्यादा 8 entries और हर chain की एक; account
+  की अपनी chain पर entry खुद account ही होनी चाहिए (`400 validation_failed`)। हर
+  listed chain upsert होती है, इसलिए दोबारा import किया गया seed उसे overwrite करता
+  है, और list में छोड़ी गई chain अपना address रखती है। Monad और Arc addresses अपनी
+  EIP-55 spelling में store होते हैं।
+- **सिर्फ़ मौजूद account के लिए।** List realm के (Cosmos Pay Wallet का, या
+  `X-Cosmos-App` से named wallet app का) हर उस account को जाती है जिसका sign-in
+  address `account` है; कोई न हो तो `404 wallet_account_mismatch`, जो हर हस्ताक्षर
+  verify होने के बाद ही दिया जाता है। इसका budget `wallet-addresses` है (हर client
+  address के लिए हर दस मिनट में 20), और wallet app delete करने पर उसके accounts की
+  rows भी delete होती हैं।
+
 ### Easy recovery: दो devices के बीच wallet ले जाना
 
 `/v1/wallet/easy-recovery` एक wallet को उस device से जिस पर वह है (पुराना) दूसरे
@@ -1278,7 +1308,7 @@ apps हो सकते हैं)। App के pages वही `/v1/wallet/au
   token और users list केवल app की chains वाले wallets का नाम लेते हैं: बाकी wallets
   अपने backups के साथ account में रहते हैं, और chain वापस आने पर वापस आ जाते हैं।
 - **App line।** App में, device जिस भी challenge पर हस्ताक्षर करता है (`finish`,
-  `PUT /v1/wallet/backup`), उसमें पहली line के ठीक बाद और `chain:` से पहले
+  `PUT /v1/wallet/backup`, `PUT /v1/wallet/addresses`), उसमें पहली line के ठीक बाद और `chain:` से पहले
   `app: {appId}` होता है, इसलिए एक app के लिए बना हस्ताक्षर न दूसरा app खोलता है न
   Cosmos Pay Wallet, जिसके challenges byte-दर-byte नहीं बदलते। Session token अपना
   realm साथ रखता है, और `finish` कहीं और शुरू हुए token को refuse करता है
@@ -2916,6 +2946,11 @@ seal होती हैं और कभी लौटाई नहीं जा
   plugins का अकेला route group हैं जो कोई API key नहीं लेता।
 
 ## अपग्रेड — breaking changes और deploy नोट्स
+
+### Wallet addresses: एक नया route और एक नई table
+
+- **Migration `20261208230643_wallet_account_addresses`** `wallet_account_address` बनाता है, एक नई खाली table; कुछ भी मौजूदा rewrite नहीं होता। नया build serve करने से पहले `migrate deploy` चलाएँ।
+- **नया route `PUT /v1/wallet/addresses`** (`payments:write`, साझा public key की अनुमति, optional `X-Cosmos-App`, budget `wallet-addresses`: हर client address के लिए हर दस मिनट में 20): देखें *हर chain पर एक wallet के addresses*। कोई नया variable नहीं और कोई नया error code नहीं; gateway का keyed route इसे पहले से serve करता है।
 
 ### Cosmos Explorer: sign in किए व्यक्ति के wallets और activity
 

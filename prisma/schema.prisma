@@ -1866,6 +1866,10 @@ model WalletAccount {
   /// id that app sees (`sub` in its identity tokens).
   appUsers WalletAppUser[]
 
+  /// The wallet's address on every chain it derives one on, each proven by its
+  /// own key's signature (`PUT /v1/wallet/addresses`). One per chain.
+  addresses WalletAccountAddress[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1903,6 +1907,33 @@ model WalletBackup {
   @@unique([walletAccountId, chain, address])
   @@index([address])
   @@map("wallet_backup")
+}
+
+/// The address an account's wallet derives on one chain, from the same seed as
+/// its sign-in address: Stellar, Solana, Monad and Arc from one phrase.
+///
+/// Kept so the public on-chain history of every Cosmos Pay Wallet can be counted
+/// (volume, active wallets): the wallet is non-custodial and pays straight from
+/// the device, so this service never sees those payments. Each row was proven by
+/// a signature of its own key (`addressesMessage`), so nobody can attach an
+/// address they do not hold. A wallet that re-imports another seed overwrites the
+/// row of each chain it lists; a chain it does not list is left as it was.
+model WalletAccountAddress {
+  id              String        @id @default(cuid())
+  walletAccountId String
+  walletAccount   WalletAccount @relation(fields: [walletAccountId], references: [id], onDelete: Cascade)
+
+  /// `stellar` | `solana` | `monad` | `arc`.
+  chain   String
+  /// In the one spelling the service stores for that chain (EIP-55 on Monad
+  /// and Arc).
+  address String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([walletAccountId, chain])
+  @@map("wallet_account_address")
 }
 
 /// One open provider sign-in: a person is reading a consent screen somewhere.

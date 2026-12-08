@@ -484,6 +484,7 @@ consola llega a ella. Las rutas usan la forma `{param}` de OpenAPI.
 | POST | `/v1/wallet/auth/finish` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/token` | `payments:write` | ✓ |
 | PUT | `/v1/wallet/backup` | `payments:write` | ✓ |
+| PUT | `/v1/wallet/addresses` | `payments:write` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions` | `payments:write` | ✓ |
 | GET | `/v1/wallet/easy-recovery/sessions/{id}` | `payments:read` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions/{id}/claim` | `payments:write` | ✓ |
@@ -1183,6 +1184,35 @@ de la cuenta se emiten igual en todas las cadenas (ver
 
 Las cuentas de Arc inician sesión como las de Monad: una línea `chain: arc`, EIP-191 `personal_sign` y la ortografía EIP-55.
 
+### Las direcciones de un wallet en cada cadena
+
+El wallet deriva una dirección en Stellar, Solana, Monad y Arc a partir de una sola
+semilla, pero inicia sesión con una de ellas y paga directo desde el dispositivo, así
+que este servicio solo conocería esa dirección de inicio de sesión.
+`PUT /v1/wallet/addresses` guarda las demás junto a la cuenta
+(`wallet_account_address`, una fila por cuenta y cadena), para que más adelante pueda
+contarse la actividad on-chain pública de cada wallet (volumen, wallets activos).
+
+- **Cada dirección se prueba a sí misma.** La cuenta firma el desafío, como para el
+  backup (incluido el firmante actual de una cuenta Stellar recuperada), y cada
+  dirección listada firma los mismos bytes con su propia clave:
+  `Cosmos Pay Wallet addresses`, luego `app:` en una app de wallet, `chain:` para una
+  cuenta que no está en Stellar, `account:`, `addresses:` (el SHA-256 en hex de las
+  líneas `{chain}:{address}`, ordenadas y unidas por `\n`) y `at:`. Una sola
+  firma que no verifica rechaza la lista entera (`400 wallet_signature_invalid`), y
+  `signedAt` tiene la ventana de diez minutos del inicio de sesión.
+- **Una dirección por cadena.** Como máximo 8 entradas y una por cadena; una entrada
+  en la cadena de la propia cuenta debe ser la cuenta misma (`400 validation_failed`).
+  Cada cadena listada se crea o se actualiza, así que una semilla reimportada la
+  sobrescribe, y una cadena que la lista omite conserva su dirección. Las direcciones
+  de Monad y Arc se guardan en su ortografía EIP-55.
+- **Solo para una cuenta que existe.** La lista va a cada cuenta del realm (el del
+  Cosmos Pay Wallet, o el de la app de wallet que nombra `X-Cosmos-App`) cuya
+  dirección de inicio de sesión es `account`; si no hay ninguna, es
+  `404 wallet_account_mismatch`, respondido solo después de verificar cada firma. Su
+  presupuesto es `wallet-addresses` (20 cada diez minutos por dirección de cliente), y
+  borrar una app de wallet borra las filas de sus cuentas.
+
 ### Recuperación fácil: mover un wallet entre dos dispositivos
 
 `/v1/wallet/easy-recovery` mueve un wallet desde el dispositivo que lo tiene (el
@@ -1320,7 +1350,7 @@ API key pública compartida y `X-Cosmos-App: {appId}`.
   las cadenas de la app: los demás quedan en la cuenta, con sus respaldos, y vuelven
   si vuelve la cadena.
 - **La línea de la app.** En una app, cada desafío que firma el dispositivo
-  (`finish`, `PUT /v1/wallet/backup`) lleva `app: {appId}` justo después de su
+  (`finish`, `PUT /v1/wallet/backup`, `PUT /v1/wallet/addresses`) lleva `app: {appId}` justo después de su
   primera línea y antes de `chain:`, así que una firma para una app no abre otra app
   ni el Cosmos Pay Wallet, cuyos desafíos no cambian ni un byte. Un token de sesión
   lleva su realm, y `finish` rechaza uno iniciado en otro lado
@@ -3032,6 +3062,11 @@ misma lista `PLUGINS_ENABLED` que los plugins aislados.
   del comprador son el único grupo de rutas de un plugin nativo que no lleva API key.
 
 ## Actualización — cambios incompatibles y notas de despliegue
+
+### Direcciones del wallet: una ruta nueva y una tabla nueva
+
+- **La migración `20261208230643_wallet_account_addresses`** crea `wallet_account_address`, una tabla nueva y vacía; no se reescribe nada existente. Ejecuta `migrate deploy` antes de que el build nuevo atienda.
+- **Ruta nueva `PUT /v1/wallet/addresses`** (`payments:write`, admite la API key pública compartida, `X-Cosmos-App` opcional, presupuesto `wallet-addresses`: 20 cada diez minutos por dirección de cliente): ver *Las direcciones de un wallet en cada cadena*. Ninguna variable nueva ni código de error nuevo; la ruta con clave del gateway ya la atiende.
 
 ### Cosmos Explorer: los wallets y la actividad de quien inició sesión
 

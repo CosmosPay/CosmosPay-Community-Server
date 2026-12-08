@@ -456,6 +456,19 @@ export class WalletBackupUpdatedEntity {
   updatedAt!: Date;
 }
 
+/** `PUT /v1/wallet/addresses`. */
+@ApiSchema({
+  description: "Confirmation that the wallet's addresses were stored.",
+})
+export class WalletAddressesStoredEntity {
+  @ApiProperty({
+    example: 4,
+    description:
+      'How many addresses were stored: every entry of the request. Chains it did not list keep what they had.',
+  })
+  stored!: number;
+}
+
 /** `POST /v1/wallet/recovery/setup` — the sponsored setup, for the account to sign. */
 @ApiSchema({
   description:

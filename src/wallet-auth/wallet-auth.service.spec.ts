@@ -3,6 +3,7 @@ import { Keypair } from '@stellar/stellar-sdk';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { encodeBase58, toChecksumAddress } from '@/chains/chain-address';
+import type { Chain } from '@/chains/chains.constants';
 import { eip191Digest } from '@/chains/message-signature';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -25,6 +26,7 @@ import {
   WALLET_MAX_BACKUPS,
 } from '@/wallet-auth/wallet-auth.constants';
 import {
+  addressesMessage,
   appSessionMessage,
   backupMessage,
   finishMessage,
@@ -83,7 +85,11 @@ const SETTINGS = {
 type Mocked = Record<string, jest.Mock>;
 
 function makePrisma() {
-  return {
+  const prisma = {
+    // An array of queries, as the service passes them: run in order.
+    $transaction: jest.fn((queries: Promise<unknown>[]) =>
+      Promise.all(queries),
+    ),
     walletAuthHandshake: {
       create: jest.fn(),
       findUnique: jest.fn(),
@@ -101,6 +107,7 @@ function makePrisma() {
     } as Mocked,
     walletAccount: {
       findFirst: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn(),
       upsert: jest.fn(),
     } as Mocked,
@@ -110,7 +117,11 @@ function makePrisma() {
       update: jest.fn(),
       upsert: jest.fn(),
     } as Mocked,
+    walletAccountAddress: {
+      upsert: jest.fn((args: unknown) => Promise.resolve(args)),
+    } as Mocked,
   };
+  return prisma;
 }
 
 function makeService(
@@ -1148,6 +1159,309 @@ describe('WalletAuthService', () => {
       );
     });
   });
+
+  /* The wallet's address on every chain, each proven by its own key. */
+  describe('replaceAddresses', () => {
+    type Signer = (message: string) => string;
+    const stellarSigner =
+      (kp: Keypair): Signer =>
+      (m) =>
+        Buffer.from(kp.sign(Buffer.from(m, 'utf8'))).toString('base64');
+    const solanaSigner =
+      (kp: Keypair): Signer =>
+      (m) =>
+        encodeBase58(kp.sign(Buffer.from(m, 'utf8')));
+    const evmSigner =
+      (secret: Uint8Array): Signer =>
+      (m) => {
+        const sig = secp256k1.sign(eip191Digest(Buffer.from(m)), secret, {
+          prehash: false,
+          format: 'recovered',
+        });
+        return `0x${Buffer.from(sig.subarray(1)).toString('hex')}${(27 + sig[0]).toString(16)}`;
+      };
+    const evmAddressOf = (secret: Uint8Array) =>
+      `0x${Buffer.from(
+        keccak_256(secp256k1.getPublicKey(secret, false).subarray(1)).subarray(
+          12,
+        ),
+      ).toString('hex')}`;
+
+    // One seed's wallets, as the device derives them.
+    const account = Keypair.random();
+    const solana = Keypair.random();
+    const evmSecret = secp256k1.utils.randomSecretKey();
+    const evmLower = evmAddressOf(evmSecret);
+    const arcSecret = secp256k1.utils.randomSecretKey();
+
+    interface Entry {
+      chain: Chain;
+      address: string;
+      sign: Signer;
+    }
+    const own: Entry = {
+      chain: 'stellar',
+      address: account.publicKey(),
+      sign: stellarSigner(account),
+    };
+    const onSolana: Entry = {
+      chain: 'solana',
+      address: encodeBase58(solana.rawPublicKey()),
+      sign: solanaSigner(solana),
+    };
+    // Sent in lowercase: the list, the challenge and the row use EIP-55.
+    const onMonad: Entry = {
+      chain: 'monad',
+      address: evmLower,
+      sign: evmSigner(evmSecret),
+    };
+    const onArc: Entry = {
+      chain: 'arc',
+      address: evmAddressOf(arcSecret),
+      sign: evmSigner(arcSecret),
+    };
+
+    /** A request whose every signature is over `signedFor` (the sent list by default). */
+    function addressesBody(
+      entries: Entry[],
+      {
+        signAccount = stellarSigner(account),
+        signedFor = entries,
+        signedAt = SIGNED_AT,
+      }: {
+        signAccount?: Signer;
+        signedFor?: Entry[];
+        signedAt?: string;
+      } = {},
+    ) {
+      const message = addressesMessage(
+        account.publicKey(),
+        signedFor,
+        signedAt,
+      );
+      return {
+        account: account.publicKey(),
+        signedAt,
+        signature: signAccount(message),
+        addresses: entries.map(({ chain, address, sign }) => ({
+          chain,
+          address,
+          signature: sign(message),
+        })),
+      };
+    }
+
+    function withAccounts(...ids: string[]) {
+      const ctx = makeService();
+      ctx.prisma.walletAccount.findMany.mockResolvedValue(
+        ids.map((id) => ({ id })),
+      );
+      return ctx;
+    }
+
+    it('stores every address, each signed by its own key, on the account of the realm', async () => {
+      const { service, prisma } = withAccounts('acc_1');
+
+      await expect(
+        service.replaceAddresses(
+          addressesBody([own, onSolana, onMonad, onArc]),
+        ),
+      ).resolves.toEqual({ stored: 4 });
+
+      expect(prisma.walletAccount.findMany).toHaveBeenCalledWith({
+        where: {
+          realm: 'cosmos',
+          chain: 'stellar',
+          address: account.publicKey(),
+        },
+        select: { id: true },
+      });
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      const upserts = prisma.walletAccountAddress.upsert.mock.calls.map(
+        ([args]) => args,
+      );
+      expect(upserts).toHaveLength(4);
+      expect(upserts).toContainEqual({
+        where: {
+          walletAccountId_chain: { walletAccountId: 'acc_1', chain: 'monad' },
+        },
+        create: {
+          walletAccountId: 'acc_1',
+          chain: 'monad',
+          address: toChecksumAddress(evmLower),
+        },
+        // A re-imported seed overwrites the chain's address.
+        update: { address: toChecksumAddress(evmLower) },
+      });
+    });
+
+    it('never deletes a chain the list leaves out: it only upserts', async () => {
+      const { service, prisma } = withAccounts('acc_1');
+      await service.replaceAddresses(addressesBody([onSolana]));
+      expect(prisma.walletAccountAddress.upsert).toHaveBeenCalledTimes(1);
+      expect(prisma.walletAccountAddress.upsert.mock.calls[0][0].where).toEqual(
+        {
+          walletAccountId_chain: { walletAccountId: 'acc_1', chain: 'solana' },
+        },
+      );
+    });
+
+    it('stores the list on every account of the realm that signs in with the wallet', async () => {
+      const { service, prisma } = withAccounts('acc_1', 'acc_2');
+      await expect(
+        service.replaceAddresses(addressesBody([onSolana, onMonad])),
+      ).resolves.toEqual({ stored: 2 });
+      expect(prisma.walletAccountAddress.upsert).toHaveBeenCalledTimes(4);
+    });
+
+    it('refuses the whole list when one address did not sign it', async () => {
+      const { service, prisma } = withAccounts('acc_1');
+      const impostor = {
+        ...onSolana,
+        sign: solanaSigner(Keypair.random()),
+      };
+      await expect(
+        service.replaceAddresses(addressesBody([onMonad, impostor])),
+      ).rejects.toMatchObject({ code: ApiErrorCode.WalletSignatureInvalid });
+      expect(prisma.walletAccount.findMany).not.toHaveBeenCalled();
+      expect(prisma.walletAccountAddress.upsert).not.toHaveBeenCalled();
+    });
+
+    it('refuses a list the account did not sign, before looking anything up', async () => {
+      const { service, prisma } = withAccounts('acc_1');
+      stubFetch({ signers: [] });
+      await expect(
+        service.replaceAddresses(
+          addressesBody([onSolana], {
+            signAccount: stellarSigner(Keypair.random()),
+          }),
+        ),
+      ).rejects.toMatchObject({ code: ApiErrorCode.WalletSignatureInvalid });
+      expect(prisma.walletAccount.findMany).not.toHaveBeenCalled();
+    });
+
+    it('covers the list, so signatures made for one list cannot store another', async () => {
+      const { service, prisma } = withAccounts('acc_1');
+      // Every key signed the list with Solana alone; Monad is slipped in.
+      await expect(
+        service.replaceAddresses(
+          addressesBody([onSolana, onMonad], { signedFor: [onSolana] }),
+        ),
+      ).rejects.toMatchObject({ code: ApiErrorCode.WalletSignatureInvalid });
+      expect(prisma.walletAccountAddress.upsert).not.toHaveBeenCalled();
+    });
+
+    it('refuses a signature made for another challenge', async () => {
+      const { service } = withAccounts('acc_1');
+      const body = addressesBody([onSolana]);
+      const signIn = finishMessage(EMAIL, account.publicKey(), SIGNED_AT);
+      await expect(
+        service.replaceAddresses({
+          ...body,
+          signature: stellarSigner(account)(signIn),
+        }),
+      ).rejects.toMatchObject({ code: ApiErrorCode.WalletSignatureInvalid });
+    });
+
+    it('refuses a timestamp outside the window', async () => {
+      const { service } = withAccounts('acc_1');
+      await expect(
+        service.replaceAddresses(
+          addressesBody([onSolana], { signedAt: '2025-01-02T03:04:05Z' }),
+        ),
+      ).rejects.toMatchObject({ code: ApiErrorCode.WalletSignatureInvalid });
+    });
+
+    it('refuses a second wallet on the account’s own chain', async () => {
+      const { service } = withAccounts('acc_1');
+      const other = Keypair.random();
+      await expect(
+        service.replaceAddresses(
+          addressesBody([
+            {
+              chain: 'stellar',
+              address: other.publicKey(),
+              sign: stellarSigner(other),
+            },
+          ]),
+        ),
+      ).rejects.toMatchObject({ code: ApiErrorCode.ValidationFailed });
+    });
+
+    it('refuses a chain listed twice', async () => {
+      const { service } = withAccounts('acc_1');
+      const second = Keypair.random();
+      await expect(
+        service.replaceAddresses(
+          addressesBody([
+            onSolana,
+            {
+              chain: 'solana',
+              address: encodeBase58(second.rawPublicKey()),
+              sign: solanaSigner(second),
+            },
+          ]),
+        ),
+      ).rejects.toMatchObject({ code: ApiErrorCode.ValidationFailed });
+    });
+
+    it('answers 404 when no account of the realm signs in with that wallet', async () => {
+      const { service, prisma } = withAccounts();
+      await expect(
+        service.replaceAddresses(addressesBody([onSolana])),
+      ).rejects.toMatchObject({ code: ApiErrorCode.WalletAccountMismatch });
+      expect(prisma.walletAccountAddress.upsert).not.toHaveBeenCalled();
+    });
+
+    it('takes a recovered account’s current signer for the account and its own entry', async () => {
+      const device = Keypair.random();
+      stubFetch({
+        signers: [
+          { key: account.publicKey(), weight: 0 },
+          { key: device.publicKey(), weight: 1 },
+        ],
+      });
+      const { service } = withAccounts('acc_1');
+      await expect(
+        service.replaceAddresses(
+          addressesBody([{ ...own, sign: stellarSigner(device) }, onSolana], {
+            signAccount: stellarSigner(device),
+          }),
+        ),
+      ).resolves.toEqual({ stored: 2 });
+    });
+
+    it('signs for a Monad account with its EIP-55 spelling and a chain line', async () => {
+      const { service, prisma } = withAccounts('acc_1');
+      const checksummed = toChecksumAddress(evmLower);
+      const message = addressesMessage(
+        checksummed,
+        [onMonad, onSolana],
+        SIGNED_AT,
+        'monad',
+      );
+      expect(message).toContain('\nchain: monad\n');
+
+      await expect(
+        service.replaceAddresses({
+          chain: 'monad',
+          account: evmLower,
+          signedAt: SIGNED_AT,
+          signature: onMonad.sign(message),
+          addresses: [onMonad, onSolana].map(({ chain, address, sign }) => ({
+            chain,
+            address,
+            signature: sign(message),
+          })),
+        }),
+      ).resolves.toEqual({ stored: 2 });
+      expect(prisma.walletAccount.findMany.mock.calls[0][0].where).toEqual({
+        realm: 'cosmos',
+        chain: 'monad',
+        address: checksummed,
+      });
+    });
+  });
   /* A developer's app signing its own users in: the same doors, in the app's
      realm, from the app's origin, ending in an identity token. */
   describe('wallet apps', () => {
@@ -1648,6 +1962,54 @@ describe('WalletAuthService', () => {
           walletAccount: { realm: APP_ID },
         },
         select: { id: true },
+      });
+    });
+
+    describe('replaceAddresses', () => {
+      const solana = Keypair.random();
+      const solanaAddress = encodeBase58(solana.rawPublicKey());
+      const addressesBody = (app: string | null) => {
+        const message = addressesMessage(
+          kp.publicKey(),
+          [{ chain: 'solana', address: solanaAddress }],
+          SIGNED_AT,
+          'stellar',
+          app,
+        );
+        return {
+          account: kp.publicKey(),
+          signedAt: SIGNED_AT,
+          signature: sign(message),
+          addresses: [
+            {
+              chain: 'solana' as const,
+              address: solanaAddress,
+              signature: encodeBase58(solana.sign(Buffer.from(message))),
+            },
+          ],
+        };
+      };
+
+      it('stores the addresses on the app’s own accounts only', async () => {
+        const { service, prisma } = inApp();
+        prisma.walletAccount.findMany.mockResolvedValue([{ id: 'acc_app' }]);
+        await expect(
+          service.replaceAddresses(addressesBody(APP_ID), FROM_APP),
+        ).resolves.toEqual({ stored: 1 });
+        expect(prisma.walletAccount.findMany.mock.calls[0][0].where).toEqual({
+          realm: APP_ID,
+          chain: 'stellar',
+          address: kp.publicKey(),
+        });
+      });
+
+      it('refuses signatures made outside the app', async () => {
+        const { service, prisma } = inApp();
+        stubFetch({ signers: [] });
+        await expect(
+          service.replaceAddresses(addressesBody(null), FROM_APP),
+        ).rejects.toMatchObject({ code: ApiErrorCode.WalletSignatureInvalid });
+        expect(prisma.walletAccount.findMany).not.toHaveBeenCalled();
       });
     });
 

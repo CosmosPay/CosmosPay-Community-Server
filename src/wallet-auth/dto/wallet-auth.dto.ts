@@ -1,7 +1,9 @@
 import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsEmail,
@@ -12,6 +14,7 @@ import {
   MaxLength,
   MinLength,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 import { CHAINS, type Chain } from '@/chains/chains.constants';
 import type { StellarNetwork } from '@/config/configuration';
@@ -20,6 +23,7 @@ import {
   AUTHENTIK_SOURCE_SLUG,
   BACKUP_BOX_MAX_CHARS,
   RETURN_URL_MAX_CHARS,
+  WALLET_ADDRESSES_MAX_ENTRIES,
   WALLET_SIGNATURE_MAX_CHARS,
 } from '@/wallet-auth/wallet-auth.constants';
 
@@ -380,6 +384,104 @@ export class ReplaceWalletBackupDto {
   @IsString()
   @MaxLength(WALLET_SIGNATURE_MAX_CHARS)
   signature!: string;
+
+  @LedgerField()
+  network?: StellarNetwork;
+}
+
+/** One entry of `PUT /v1/wallet/addresses`: an address and its own key's signature. */
+@ApiSchema({
+  description:
+    "One of the wallet's addresses, on one chain, with that address's own signature over the addresses challenge.",
+})
+export class WalletAddressEntryDto {
+  @ApiProperty({
+    enum: CHAINS,
+    example: 'solana',
+    description: 'The chain this address is on.',
+  })
+  @IsIn(CHAINS)
+  chain!: Chain;
+
+  @ApiProperty({
+    description:
+      'The wallet’s address on `chain`, derived from the same seed as the account: ' +
+      'Stellar G…, Solana base58, Monad and Arc 0x… (stored in its EIP-55 spelling).',
+    example: '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV',
+  })
+  @IsChainAddress('chain')
+  address!: string;
+
+  @ApiProperty({
+    description:
+      'Signature by THIS address’s key over the same challenge the account signs, ' +
+      'encoded as for sign-in on its chain.',
+  })
+  @IsString()
+  @MaxLength(WALLET_SIGNATURE_MAX_CHARS)
+  signature!: string;
+}
+
+/**
+ * `PUT /v1/wallet/addresses` — the wallet's address on every chain it derives one
+ * on, each proven by its own key. No session: the signatures are the credential.
+ */
+@ApiSchema({
+  description:
+    "Records the wallet's address on every chain it derives one on, signed by the account and by each address.",
+})
+export class ReplaceWalletAddressesDto {
+  @ApiPropertyOptional({
+    enum: CHAINS,
+    default: 'stellar',
+    description:
+      'Chain the account is on. Omit for Stellar. Solana signs the challenge ' +
+      'with ed25519 over its UTF-8 bytes; Monad and Arc with EIP-191 `personal_sign`.',
+  })
+  @IsOptional()
+  @IsIn(CHAINS)
+  chain?: Chain;
+
+  @ApiProperty({
+    description:
+      'The account’s sign-in address on `chain`: Stellar G…, Solana base58, Monad and Arc 0x….',
+    example: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+  })
+  @IsChainAddress('chain')
+  account!: string;
+
+  @ApiProperty({
+    example: '2026-01-02T03:04:05Z',
+    description:
+      "When the challenge was signed: an ISO 8601 instant in UTC (`Z`), at most millisecond precision; it must be close to the server's clock.",
+  })
+  @IsString()
+  @Matches(ISO_INSTANT, { message: 'signedAt must be an ISO instant in UTC' })
+  signedAt!: string;
+
+  @ApiProperty({
+    description:
+      'The account’s signature over the addresses challenge, encoded as for sign-in.',
+  })
+  @IsString()
+  @MaxLength(WALLET_SIGNATURE_MAX_CHARS)
+  signature!: string;
+
+  @ApiProperty({
+    type: [WalletAddressEntryDto],
+    description:
+      `From 1 to ${WALLET_ADDRESSES_MAX_ENTRIES} entries, at most one per chain. ` +
+      'An entry on the account’s own chain must be the account itself.',
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(WALLET_ADDRESSES_MAX_ENTRIES)
+  @ArrayUnique((entry: { chain?: unknown }) => entry.chain, {
+    message: 'addresses must list each chain once',
+  })
+  @ValidateNested({ each: true })
+  @Type(() => WalletAddressEntryDto)
+  addresses!: WalletAddressEntryDto[];
 
   @LedgerField()
   network?: StellarNetwork;

@@ -286,6 +286,20 @@ export const WALLET_AUTH_FINISH_RATE_LIMIT: RateLimitPolicy = {
   windowMs: WALLET_AUTH_WINDOW_MS,
 };
 
+/**
+ * `PUT /v1/wallet/addresses`.
+ *
+ * A budget of its own rather than `finish`'s: a wallet reports its addresses
+ * right after a sign-in, and sharing one budget would let that report spend the
+ * sign-in's. Each call verifies up to one signature per chain plus the
+ * account's, so it stays as tight as `finish`.
+ */
+export const WALLET_ADDRESSES_RATE_LIMIT: RateLimitPolicy = {
+  name: 'wallet-addresses',
+  limit: 20,
+  windowMs: WALLET_AUTH_WINDOW_MS,
+};
+
 // --- Sweeper ---------------------------------------------------------------
 
 /**
@@ -353,6 +367,15 @@ export const WALLET_SESSION_HEADER = 'x-wallet-session';
  * reaches, and an unbounded list is an unbounded response.
  */
 export const WALLET_MAX_BACKUPS = 20;
+
+/**
+ * Entries one `PUT /v1/wallet/addresses` may list. At most one per chain, so the
+ * four chains a wallet derives today never reach it; the headroom lets a new
+ * chain ship without a change here. The bound is what matters: every entry costs
+ * a signature verification (an ed25519 check or a secp256k1 recovery) on a route
+ * the shared key reaches, refused by validation before any of them runs.
+ */
+export const WALLET_ADDRESSES_MAX_ENTRIES = 8;
 
 /**
  * The at-rest seal on stored backups (`backup-cipher.ts`): the prefix that marks a
