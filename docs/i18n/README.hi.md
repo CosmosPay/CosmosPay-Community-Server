@@ -112,6 +112,8 @@ src/
   public-key/                     GET /v1/public-key: the shared public key, keyless
   easy-recovery/                  moving a wallet between two devices: a five-minute mailbox for the wallet sealed
                                   to the new device's key, released once to the code on the old device's screen
+  explorer/                       GET /v1/explorer/account: the Cosmos Wallet wallets and latest activity of the
+                                  person signed in to the Cosmos Explorer, behind the explorer's own access token
   wallet-apps/                    wallet apps: किसी organization के अपने apps, जो अपने users को wallet sign-in से
                                   sign in कराते हैं (registry, origins, हर app के users, identity tokens और उनका key set)
   mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
@@ -192,6 +194,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | Aliases           | `/v1/aliases`            | क्लेम किए जा सकने वाले पेमेंट हैंडल: claim, resolve, recover |
 | Wallet sign-in    | `/v1/wallet`             | Google / GitHub / ईमेल कोड, और एन्क्रिप्टेड seed बैकअप |
 | Easy recovery     | `/v1/wallet/easy-recovery` | पाँच मिनट के ऐसे mailbox के ज़रिए wallet को दो devices के बीच ले जाना जिसे यह service खोल नहीं सकती |
+| Explorer | `/v1/explorer` | Cosmos Explorer में sign in किए व्यक्ति के Cosmos Wallet wallets और हाल की activity, explorer के अपने access token के पीछे (`@Public`) |
 | Wallet apps       | `/v1/wallet-apps`        | आपका अपना app अपने users को wallet sign-in (non-custodial) से sign in कराता है: registry, users, identity token keys |
 | एसेट्स            | `/v1/assets`             | प्रति नेटवर्क चुनी हुई एसेट रजिस्ट्री                   |
 | पब्लिक key         | `/v1/public-key`         | साझा public API key, बिना key के दी जाती है (`@Public`) |
@@ -270,6 +273,7 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | DELETE | `/v1/customers/{id}` | `customers:write` |  |
 | POST | `/v1/customers/{id}/wallets` | `customers:write` |  |
 | DELETE | `/v1/customers/{id}/wallets/{walletId}` | `customers:write` |  |
+| GET | `/v1/explorer/account` | कोई नहीं, `@Public()`: explorer का अपना bearer token, हर client address का अपना budget |  |
 | GET | `/v1/health/liveness` | कोई नहीं — `@Public()` |  |
 | GET | `/v1/health/readiness` | कोई नहीं — `@Public()` |  |
 | GET | `/v1/kyc/bank-details` | `kyc:read` |  |
@@ -2913,6 +2917,12 @@ seal होती हैं और कभी लौटाई नहीं जा
 
 ## अपग्रेड — breaking changes और deploy नोट्स
 
+### Cosmos Explorer: sign in किए व्यक्ति के wallets और activity
+
+- **नया route `GET /v1/explorer/account`** (`@Public()`, budget `explorer:account`: हर client address के लिए एक मिनट में 300) Cosmos Explorer के server के लिए। यह कोई API key नहीं लेता: इसकी authority `Authorization: Bearer` में explorer का अपना OIDC access token है, जिसे यहीं जाँचा जाता है (केवल RS256, ऐसी key जो issuer का JWKS प्रकाशित करता है, सटीक `iss`, `aud` बराबर `EXPLORER_OIDC_CLIENT_ID`, `exp` और `nbf` 30 s की छूट के साथ)। यह `Cache-Control: no-store` के साथ `wallets` (Cosmos Wallet account के wallets, हर network और address पर एक) और `activity` (उसके आख़िरी 50 events) लौटाता है। नए error codes: `invalid_token` (401, token की हर समस्या के लिए, बिना detail के) और `explorer_link_disabled` (503)।
+- **account token के email से ढूँढा जाता है, और केवल तब जब token `email_verified: true` कहता है।** कोई भी दूसरा token, चाहे कितना भी असली हो, खाली lists पाता है; कोई fallback नहीं है। activity केवल वही है जो account के अपने consumer (`cosmos_wallet_<id>`) ने लिखा: हर chain पर swaps, cross-chain swaps, USDT0 transfers, payment intents, liquidity operations, उसके खोले P2P sessions और उसके protected payments। दूसरे consumers की वे rows जो बस उसके किसी address का नाम लेती हैं, बाहर रहती हैं, क्योंकि address कोई भी टाइप कर सकता है।
+- **configure होने तक बंद:** `EXPLORER_OIDC_ISSUER` और `EXPLORER_OIDC_CLIENT_ID` साथ में सेट करें। explorer का server service को सीधे call करता है, इसलिए कोई gateway route नहीं जुड़ता; उसे visitor का address `X-Forwarded-For` में भेजना चाहिए, वरना सभी visitors explorer host का budget साझा करते हैं। कोई migration नहीं।
+
 ### जुड़े हुए routes: एक ही commission, एक नई table
 
 - **Migration `20261208000000_route_leg`** `route_leg` बनाता है। नया build serve करने से पहले `migrate deploy` चलाएँ।
@@ -4175,6 +4185,8 @@ type दोबारा बनाए बिना enum value drop नहीं �
 | `ELDORADO_TIMEOUT_MS` | नहीं | `10000` | P2P marketplace को एक call का budget (ms) |
 | `ELDORADO_WEBHOOK_JWKS_URL_MAINNET` | नहीं | `https://api.eldorado.io/api/.well-known/jwks.json` | वह जगह जहाँ P2P marketplace उन keys को publish करता है जिनसे उसके mainnet order webhooks signed होते हैं (`POST /v1/onramp/p2p/webhooks`) |
 | `ELDORADO_WEBHOOK_JWKS_URL_TESTNET` | नहीं | `https://api-testnet.eldorado.io/api/.well-known/jwks.json` | sandbox के लिए वही |
+| `EXPLORER_OIDC_ISSUER` | नहीं | — | Cosmos Explorer का अपना OIDC issuer, ठीक वैसा जैसा उसका discovery document बताता है, https पर (Authentik का issuer slash पर खत्म होता है)। `EXPLORER_OIDC_CLIENT_ID` के साथ यह `GET /v1/explorer/account` चालू करता है, जो explorer के RS256 access tokens को issuer के JWKS से जाँचता है। दोनों या कोई नहीं (वरना boot मना कर देता है); सेट न हो तो route `503 explorer_link_disabled` देता है |
+| `EXPLORER_OIDC_CLIENT_ID` | issuer के साथ | — | explorer का OIDC client id: access token का `aud` ठीक यही होना चाहिए |
 | `KOYWE_API_URL` | नहीं | `https://api.koywe.com` | Bank transfer partner की production API (`public` network के charges) |
 | `KOYWE_API_KEY` | mainnet पर bank transfers के लिए | — | Partner की API key; `KOYWE_SECRET`, `KOYWE_ORGANIZATION_ID` और `KOYWE_WEBHOOK_SECRET` के साथ mainnet पर bank transfers चालू करती है |
 | `KOYWE_SECRET` | API key के साथ | — | उस API key का secret |

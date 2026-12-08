@@ -114,6 +114,8 @@ src/
   public-key/                     GET /v1/public-key: the shared public key, keyless
   easy-recovery/                  moving a wallet between two devices: a five-minute mailbox for the wallet sealed
                                   to the new device's key, released once to the code on the old device's screen
+  explorer/                       GET /v1/explorer/account: the Cosmos Wallet wallets and latest activity of the
+                                  person signed in to the Cosmos Explorer, behind the explorer's own access token
   wallet-apps/                    Wallet-Apps: die eigenen Apps einer Organisation, die ihre Nutzer mit der
                                   Wallet-Anmeldung anmelden (Register, Origins, Nutzer pro App, Identitäts-Tokens
                                   und ihr Schlüsselsatz)
@@ -195,6 +197,7 @@ jedem CI-Lauf aus den Controllern und DTOs neu erzeugt wird
 | Aliase            | `/v1/aliases`            | Beanspruchbare Zahlungs-Handles: beanspruchen, auflösen, wiederherstellen |
 | Wallet-Anmeldung | `/v1/wallet` | Google / GitHub / E-Mail-Code, und das verschlüsselte Seed-Backup |
 | Einfache Wiederherstellung | `/v1/wallet/easy-recovery` | Ein Wallet über ein Fünf-Minuten-Postfach, das dieser Dienst nicht öffnen kann, zwischen zwei Geräten umziehen |
+| Explorer | `/v1/explorer` | Die Cosmos-Wallet-Wallets und die letzten Aktivitäten der Person, die im Cosmos Explorer angemeldet ist, hinter dem eigenen Access-Token des Explorers (`@Public`) |
 | Wallet-Apps | `/v1/wallet-apps` | Ihre eigene App meldet ihre Nutzer mit der Wallet-Anmeldung an (non-custodial): Register, Nutzer, Schlüssel der Identitäts-Tokens |
 | Assets            | `/v1/assets`             | Kuratiertes Asset-Register pro Netzwerk                   |
 | Öffentlicher Key  | `/v1/public-key`         | Der gemeinsame öffentliche API-Key, ohne Key ausgeliefert (`@Public`) |
@@ -274,6 +277,7 @@ Konsolen-Backend erreicht sie. Pfade verwenden die OpenAPI-Form `{param}`.
 | DELETE | `/v1/customers/{id}` | `customers:write` |  |
 | POST | `/v1/customers/{id}/wallets` | `customers:write` |  |
 | DELETE | `/v1/customers/{id}/wallets/{walletId}` | `customers:write` |  |
+| GET | `/v1/explorer/account` | keiner, `@Public()`: das eigene Bearer-Token des Explorers, Budget pro Client-Adresse |  |
 | GET | `/v1/health/liveness` | keiner — `@Public()` |  |
 | GET | `/v1/health/readiness` | keiner — `@Public()` |  |
 | GET | `/v1/kyc/bank-details` | `kyc:read` |  |
@@ -3089,6 +3093,12 @@ eingeschaltet werden.
 
 ## Upgrade — Breaking Changes und Deploy-Hinweise
 
+### Cosmos Explorer: Wallets und Aktivität der angemeldeten Person
+
+- **Neue Route `GET /v1/explorer/account`** (`@Public()`, Budget `explorer:account`: 300 pro Minute pro Client-Adresse) für den Server des Cosmos Explorers. Sie nimmt keinen API-Key: ihre Autorität ist das eigene OIDC-Access-Token des Explorers in `Authorization: Bearer`, hier geprüft (nur RS256, ein Schlüssel, den das JWKS des Issuers veröffentlicht, exaktes `iss`, `aud` gleich `EXPLORER_OIDC_CLIENT_ID`, `exp` und `nbf` mit 30 s Toleranz). Sie antwortet mit `Cache-Control: no-store`, `wallets` (die Wallets des Cosmos-Wallet-Kontos, eines pro Netzwerk und Adresse) und `activity` (seine letzten 50 Ereignisse). Neue Fehlercodes: `invalid_token` (401, für jedes Problem mit dem Token, ohne Details) und `explorer_link_disabled` (503).
+- **Das Konto wird über die E-Mail des Tokens gefunden, und nur, wenn das Token `email_verified: true` sagt.** Jedes andere Token, so echt es auch ist, bekommt leere Listen; es gibt keinen Ausweichweg. Aktivität ist nur, was der eigene Consumer des Kontos (`cosmos_wallet_<id>`) geschrieben hat: Swaps auf jeder Chain, Cross-Chain-Swaps, USDT0-Transfers, Payment Intents, Liquiditätsoperationen, die P2P-Sitzungen, die es geöffnet hat, und seine geschützten Zahlungen. Zeilen anderer Consumer, die nur eine seiner Adressen nennen, bleiben draußen, denn jeder kann eine Adresse eintippen.
+- **Aus, bis konfiguriert:** `EXPLORER_OIDC_ISSUER` und `EXPLORER_OIDC_CLIENT_ID` zusammen setzen. Der Server des Explorers ruft den Dienst direkt auf, daher kommt keine Gateway-Route hinzu; er sollte die Adresse des Besuchers in `X-Forwarded-For` mitschicken, sonst teilen sich alle Besucher das Budget des Explorer-Hosts. Keine Migration.
+
 ### Verkettete Routen: eine einzige Provision, eine neue Tabelle
 
 - **Die Migration `20261208000000_route_leg`** legt `route_leg` an. `migrate deploy` ausführen, bevor der neue Build bedient.
@@ -4424,6 +4434,8 @@ passen Sie mindestens `DATABASE_URL` und `APISIX_GATEWAY_SECRET` an.
 | `ELDORADO_TIMEOUT_MS` | nein | `10000` | Budget für einen Aufruf des P2P-Marktplatzes (ms) |
 | `ELDORADO_WEBHOOK_JWKS_URL_MAINNET` | nein | `https://api.eldorado.io/api/.well-known/jwks.json` | Wo der P2P-Marktplatz die Schlüssel veröffentlicht, mit denen seine Order-Webhooks im Mainnet signiert sind (`POST /v1/onramp/p2p/webhooks`) |
 | `ELDORADO_WEBHOOK_JWKS_URL_TESTNET` | nein | `https://api-testnet.eldorado.io/api/.well-known/jwks.json` | Dasselbe für die Sandbox |
+| `EXPLORER_OIDC_ISSUER` | nein | — | Der eigene OIDC-Issuer des Cosmos Explorers, genau so, wie sein Discovery-Dokument ihn angibt, über https (der von Authentik endet mit einem Schrägstrich). Zusammen mit `EXPLORER_OIDC_CLIENT_ID` schaltet er `GET /v1/explorer/account` ein, das die RS256-Access-Tokens des Explorers gegen das JWKS des Issuers prüft. Beide oder keiner (sonst verweigert der Start); ungesetzt antwortet die Route `503 explorer_link_disabled` |
+| `EXPLORER_OIDC_CLIENT_ID` | mit dem Issuer | — | Die OIDC-Client-ID des Explorers: das `aud` eines Access-Tokens muss genau diese sein |
 | `KOYWE_API_URL` | nein | `https://api.koywe.com` | Die Produktions-API des Banküberweisungspartners (Zahlungen des Netzwerks `public`) |
 | `KOYWE_API_KEY` | für Überweisungen im Mainnet | — | Der API-Schlüssel des Partners; mit `KOYWE_SECRET`, `KOYWE_ORGANIZATION_ID` und `KOYWE_WEBHOOK_SECRET` schaltet er Überweisungen im Mainnet ein |
 | `KOYWE_SECRET` | mit dem API-Schlüssel | — | Das Geheimnis dieses Schlüssels |

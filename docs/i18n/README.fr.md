@@ -113,6 +113,8 @@ src/
   public-key/                     GET /v1/public-key: the shared public key, keyless
   easy-recovery/                  moving a wallet between two devices: a five-minute mailbox for the wallet sealed
                                   to the new device's key, released once to the code on the old device's screen
+  explorer/                       GET /v1/explorer/account: the Cosmos Wallet wallets and latest activity of the
+                                  person signed in to the Cosmos Explorer, behind the explorer's own access token
   wallet-apps/                    applications de portefeuille : les applications propres à une organisation, qui
                                   connectent leurs utilisateurs avec la connexion du portefeuille (registre, origines,
                                   utilisateurs par application, jetons d’identité et leur jeu de clés)
@@ -194,6 +196,7 @@ régénéré à partir des contrôleurs et des DTO à chaque exécution de la CI
 | Alias                  | `/v1/aliases`            | Identifiants de paiement revendicables : revendiquer, résoudre, récupérer |
 | Connexion du portefeuille | `/v1/wallet` | Google / GitHub / code par e-mail, et la sauvegarde chiffrée de la seed |
 | Récupération facile | `/v1/wallet/easy-recovery` | Déplacer un portefeuille entre deux appareils par une boîte aux lettres de cinq minutes que ce service ne peut pas ouvrir |
+| Explorer | `/v1/explorer` | Les portefeuilles Cosmos Wallet et l'activité récente de la personne connectée au Cosmos Explorer, derrière le jeton d'accès propre à l'explorer (`@Public`) |
 | Applications de portefeuille | `/v1/wallet-apps` | Votre propre application connecte ses utilisateurs avec la connexion du portefeuille (non custodial) : registre, utilisateurs, clés des jetons d'identité |
 | Actifs                 | `/v1/assets`             | Registre d'actifs sélectionnés, par réseau               |
 | Clé publique           | `/v1/public-key`         | La clé API publique partagée, servie sans clé (`@Public`) |
@@ -272,6 +275,7 @@ Les chemins utilisent la forme OpenAPI `{param}`.
 | DELETE | `/v1/customers/{id}` | `customers:write` |  |
 | POST | `/v1/customers/{id}/wallets` | `customers:write` |  |
 | DELETE | `/v1/customers/{id}/wallets/{walletId}` | `customers:write` |  |
+| GET | `/v1/explorer/account` | aucun, `@Public()` : le jeton bearer propre à l'explorer, budget par adresse client |  |
 | GET | `/v1/health/liveness` | aucun — `@Public()` |  |
 | GET | `/v1/health/readiness` | aucun — `@Public()` |  |
 | GET | `/v1/kyc/bank-details` | `kyc:read` |  |
@@ -3037,6 +3041,12 @@ plugins isolés.
 
 ## Mise à niveau — changements incompatibles et notes de déploiement
 
+### Cosmos Explorer : les portefeuilles et l'activité de la personne connectée
+
+- **Nouvelle route `GET /v1/explorer/account`** (`@Public()`, budget `explorer:account` : 300 par minute par adresse client) pour le serveur du Cosmos Explorer. Elle ne prend aucune clé d'API : son autorité est le jeton d'accès OIDC propre à l'explorer dans `Authorization: Bearer`, vérifié ici (RS256 uniquement, une clé que publie le JWKS de l'issuer, `iss` exact, `aud` égal à `EXPLORER_OIDC_CLIENT_ID`, `exp` et `nbf` avec 30 s de tolérance). Elle répond `Cache-Control: no-store` avec `wallets` (les portefeuilles du compte Cosmos Wallet, un par réseau et adresse) et `activity` (ses 50 derniers événements). Nouveaux codes d'erreur : `invalid_token` (401, pour tout problème de jeton, sans détail) et `explorer_link_disabled` (503).
+- **Le compte est trouvé par l'e-mail du jeton, et seulement quand le jeton dit `email_verified: true`.** Tout autre jeton, aussi authentique soit-il, reçoit des listes vides ; il n'y a aucun repli. L'activité n'est que ce qu'a écrit le consumer propre au compte (`cosmos_wallet_<id>`) : swaps sur toutes les chaînes, swaps cross-chain, transferts USDT0, payment intents, opérations de liquidité, les sessions P2P qu'il a ouvertes et ses paiements protégés. Les lignes d'autres consumers qui ne font que nommer une de ses adresses sont exclues, car n'importe qui peut saisir une adresse.
+- **Désactivé tant que non configuré :** définir `EXPLORER_OIDC_ISSUER` et `EXPLORER_OIDC_CLIENT_ID` ensemble. Le serveur de l'explorer appelle le service directement, donc aucune route de gateway n'est ajoutée ; il devrait envoyer l'adresse du visiteur dans `X-Forwarded-For`, sinon tous les visiteurs partagent le budget de l'hôte de l'explorer. Aucune migration.
+
 ### Routes chaînées : une seule commission, une nouvelle table
 
 - **La migration `20261208000000_route_leg`** crée `route_leg`. Lancez `migrate deploy` avant que le nouveau build ne serve.
@@ -4368,6 +4378,8 @@ Chaque variable lue depuis `process.env` dans `src/` est validée au démarrage 
 | `ELDORADO_TIMEOUT_MS` | non | `10000` | Budget d'un appel au marché P2P (ms) |
 | `ELDORADO_WEBHOOK_JWKS_URL_MAINNET` | non | `https://api.eldorado.io/api/.well-known/jwks.json` | Où le marché P2P publie les clés qui signent ses webhooks d'ordres sur le mainnet (`POST /v1/onramp/p2p/webhooks`) |
 | `ELDORADO_WEBHOOK_JWKS_URL_TESTNET` | non | `https://api-testnet.eldorado.io/api/.well-known/jwks.json` | La même chose pour le sandbox |
+| `EXPLORER_OIDC_ISSUER` | non | — | L'issuer OIDC propre au Cosmos Explorer, exactement tel que son document de discovery l'indique, en https (celui d'Authentik se termine par une barre oblique). Avec `EXPLORER_OIDC_CLIENT_ID`, il active `GET /v1/explorer/account`, qui vérifie les jetons d'accès RS256 de l'explorer avec le JWKS de l'issuer. Les deux ou aucun (refusé au démarrage sinon) ; sans eux, la route répond `503 explorer_link_disabled` |
+| `EXPLORER_OIDC_CLIENT_ID` | avec l'issuer | — | Le client id OIDC de l'explorer : le `aud` d'un jeton d'accès doit être exactement celui-ci |
 | `KOYWE_API_URL` | non | `https://api.koywe.com` | L'API de production du partenaire de virements (encaissements du réseau `public`) |
 | `KOYWE_API_KEY` | pour les virements sur mainnet | — | La clé d'API du partenaire ; avec `KOYWE_SECRET`, `KOYWE_ORGANIZATION_ID` et `KOYWE_WEBHOOK_SECRET` elle active les virements sur mainnet |
 | `KOYWE_SECRET` | avec la clé d'API | — | Le secret de cette clé |

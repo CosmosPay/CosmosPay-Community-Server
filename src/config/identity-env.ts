@@ -349,6 +349,13 @@ export function assertIdentityConfigConsistent(env: Env): void {
     }
   }
 
+  /* ------------------------------ Cosmos Explorer ---------------------------- */
+  // Both or neither, and an https issuer: half of the pair would leave
+  // `GET /v1/explorer/account` checking tokens against an issuer or an audience
+  // nobody named. Not refused on a recovery server: it holds no wallet account,
+  // so the route finds nothing there, and one env file may serve every instance.
+  oidcConfigured(env, 'EXPLORER_OIDC', false);
+
   assertDistinct(env, [
     'APISIX_GATEWAY_SECRET',
     'WALLET_AUTH_SESSION_SECRET',

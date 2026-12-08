@@ -52,6 +52,12 @@ process.env.WALLET_AUTH_RETURN_URLS = 'cosmoswallet://auth/done';
 process.env.WALLET_AUTH_OIDC_ISSUER = '';
 process.env.WALLET_AUTH_OIDC_CLIENT_ID = '';
 process.env.WALLET_AUTH_OIDC_CLIENT_SECRET = '';
+// The Cosmos Explorer's own sign-in client, a fixture one: the explorer suite
+// answers its discovery and key set itself, and a developer's .env may point at
+// a real provider. Both, because identity-env refuses one without the other.
+process.env.EXPLORER_OIDC_ISSUER =
+  'https://auth.example.test/application/o/explorer/';
+process.env.EXPLORER_OIDC_CLIENT_ID = 'explorer-e2e';
 // No Authentik API token either: env validation refuses one without the issuer,
 // and a developer's .env carries one to manage the wallet apps' own sources.
 process.env.WALLET_AUTH_AUTHENTIK_API_TOKEN = '';

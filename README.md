@@ -116,6 +116,8 @@ src/
   public-key/                     GET /v1/public-key: the shared public key, keyless
   easy-recovery/                  moving a wallet between two devices: a five-minute mailbox for the wallet sealed
                                   to the new device's key, released once to the code on the old device's screen
+  explorer/                       GET /v1/explorer/account: the Cosmos Wallet wallets and latest activity of the
+                                  person signed in to the Cosmos Explorer, behind the explorer's own access token
   wallet-apps/                    wallet apps: an organization's own apps signing their users in with the wallet
                                   sign-in (registry, origins, users per app, identity tokens and their key set)
   mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
@@ -196,6 +198,7 @@ regenerated from the controllers and DTOs on every CI run
 | Aliases           | `/v1/aliases`            | Claimable payment handles: claim, resolve, recover        |
 | Wallet sign-in    | `/v1/wallet`             | Google / GitHub / email code, and the encrypted seed backup |
 | Easy recovery     | `/v1/wallet/easy-recovery` | Move a wallet between two devices through a five-minute mailbox this service cannot open |
+| Explorer          | `/v1/explorer`           | The Cosmos Wallet wallets and latest activity of the person signed in to the Cosmos Explorer, behind the explorer's own access token (`@Public`) |
 | Wallet apps       | `/v1/wallet-apps`        | Your own app signs its users in with the wallet sign-in (non-custodial): registry, users, identity token keys |
 | Assets            | `/v1/assets`             | Curated asset registry per network                        |
 | Public key        | `/v1/public-key`         | The shared public API key, served without a key (`@Public`) |
@@ -274,6 +277,7 @@ Paths use the OpenAPI `{param}` form.
 | DELETE | `/v1/customers/{id}` | `customers:write` |  |
 | POST | `/v1/customers/{id}/wallets` | `customers:write` |  |
 | DELETE | `/v1/customers/{id}/wallets/{walletId}` | `customers:write` |  |
+| GET | `/v1/explorer/account` | none, `@Public()`: the explorer's own bearer token, budgeted per client address |  |
 | GET | `/v1/health/liveness` | none — `@Public()` |  |
 | GET | `/v1/health/readiness` | none — `@Public()` |  |
 | GET | `/v1/kyc/bank-details` | `kyc:read` |  |
@@ -2915,6 +2919,12 @@ the service under `src/native-plugins/<slug>/`, switched on by the same
 
 ## Upgrading — breaking changes and deploy notes
 
+### Cosmos Explorer: the signed-in person's wallets and activity
+
+- **New route `GET /v1/explorer/account`** (`@Public()`, budget `explorer:account`: 300 a minute per client address) for the Cosmos Explorer's server. It takes no API key: its authority is the explorer's own OIDC access token in `Authorization: Bearer`, checked here (RS256 only, a key the issuer's JWKS publishes, exact `iss`, `aud` equal to `EXPLORER_OIDC_CLIENT_ID`, `exp` and `nbf` with 30 s of leeway). It answers `Cache-Control: no-store` with `wallets` (the Cosmos Wallet account's wallets, one per network and address) and `activity` (its latest 50 events). New error codes: `invalid_token` (401, for every token problem, with no detail) and `explorer_link_disabled` (503).
+- **The account is found by the token's email, and only when the token says `email_verified: true`.** Any other token, however genuine, gets empty lists; there is no fallback. Activity is only what the account's own consumer (`cosmos_wallet_<id>`) wrote: swaps on every chain, cross-chain swaps, USDT0 transfers, payment intents, liquidity operations, the P2P sessions it opened and its protected payments. Rows of other consumers that merely name one of its addresses are left out, since anyone can type an address.
+- **Off until configured:** set `EXPLORER_OIDC_ISSUER` and `EXPLORER_OIDC_CLIENT_ID` together. The explorer's server calls the service directly, so no gateway route is added; it should send the visitor's address in `X-Forwarded-For`, or every visitor shares the explorer host's budget. No migration.
+
 ### Chained routes: one commission, a new table
 
 - **Migration `20261208000000_route_leg`** creates `route_leg`. Run `migrate deploy` before the new build serves.
@@ -4190,6 +4200,8 @@ at least `DATABASE_URL` and `APISIX_GATEWAY_SECRET`.
 | `ELDORADO_TIMEOUT_MS` | no | `10000` | Budget for one call to the P2P marketplace (ms) |
 | `ELDORADO_WEBHOOK_JWKS_URL_MAINNET` | no | `https://api.eldorado.io/api/.well-known/jwks.json` | Where the P2P marketplace publishes the keys its mainnet order webhooks are signed with (`POST /v1/onramp/p2p/webhooks`) |
 | `ELDORADO_WEBHOOK_JWKS_URL_TESTNET` | no | `https://api-testnet.eldorado.io/api/.well-known/jwks.json` | The same for the sandbox |
+| `EXPLORER_OIDC_ISSUER` | no | — | The Cosmos Explorer's own OIDC issuer, exactly as its discovery document states it, over https (Authentik's ends in a slash). With `EXPLORER_OIDC_CLIENT_ID` it turns on `GET /v1/explorer/account`, which checks the explorer's RS256 access tokens against the issuer's JWKS. Both or neither (refused at boot otherwise); unset, the route answers `503 explorer_link_disabled` |
+| `EXPLORER_OIDC_CLIENT_ID` | with the issuer | — | The explorer's OIDC client id: an access token's `aud` must be exactly this |
 | `KOYWE_API_URL` | no | `https://api.koywe.com` | The bank transfer partner's production API (the `public` network's charges) |
 | `KOYWE_API_KEY` | for bank transfers on mainnet | — | The partner's API key; with `KOYWE_SECRET`, `KOYWE_ORGANIZATION_ID` and `KOYWE_WEBHOOK_SECRET` it turns on bank transfers on mainnet |
 | `KOYWE_SECRET` | with the API key | — | The secret of that API key |

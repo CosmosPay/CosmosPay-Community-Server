@@ -82,6 +82,35 @@ describe('assertIdentityConfigConsistent', () => {
     ).toThrow(/together/);
   });
 
+  /* Half the pair would check the explorer's tokens against nothing anybody named. */
+  it('takes the explorer issuer and client id together, the issuer over https', () => {
+    const env = { APISIX_GATEWAY_SECRET: secret('g') };
+    const issuer = 'https://auth.example.com/application/o/explorer/';
+    expect(() =>
+      assertIdentityConfigConsistent({ ...env, EXPLORER_OIDC_ISSUER: issuer }),
+    ).toThrow(/EXPLORER_OIDC_ISSUER, EXPLORER_OIDC_CLIENT_ID/);
+    expect(() =>
+      assertIdentityConfigConsistent({
+        ...env,
+        EXPLORER_OIDC_CLIENT_ID: 'explorer-client',
+      }),
+    ).toThrow(/together/);
+    expect(() =>
+      assertIdentityConfigConsistent({
+        ...env,
+        EXPLORER_OIDC_ISSUER: 'http://auth.example.com/application/o/explorer/',
+        EXPLORER_OIDC_CLIENT_ID: 'explorer-client',
+      }),
+    ).toThrow(/EXPLORER_OIDC_ISSUER must be an https URL/);
+    expect(() =>
+      assertIdentityConfigConsistent({
+        ...env,
+        EXPLORER_OIDC_ISSUER: issuer,
+        EXPLORER_OIDC_CLIENT_ID: 'explorer-client',
+      }),
+    ).not.toThrow();
+  });
+
   /* A return URL that could redirect anywhere is an open redirect, not a typo. */
   it('refuses a return URL the callback must never redirect to', () => {
     const env = { APISIX_GATEWAY_SECRET: secret('g') };

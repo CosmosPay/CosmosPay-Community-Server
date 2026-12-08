@@ -117,6 +117,27 @@ describe('verifyIdToken', () => {
     });
   });
 
+  /* A caller pinned to RS256 never accepts a validly signed token of another kind. */
+  it('refuses an algorithm outside the caller-pinned list', () => {
+    const pin = { ...expect_, algorithms: ['RS256'] };
+    expect(
+      verifyIdToken(
+        jwt('ES256', 'k-ec', good(), ec.privateKey),
+        keys,
+        pin,
+        NOW,
+      ),
+    ).toEqual({ ok: false, error: 'unsupported_alg' });
+    expect(
+      verifyIdToken(
+        jwt('RS256', 'k-rsa', good(), rsa.privateKey),
+        keys,
+        pin,
+        NOW,
+      ),
+    ).toMatchObject({ ok: true });
+  });
+
   it('refuses a key whose declared algorithm differs from the header', () => {
     const pinned = { ...rsa.jwk, alg: 'PS256' };
     const token = jwt('RS256', 'k-rsa', good(), rsa.privateKey);

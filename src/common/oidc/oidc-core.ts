@@ -92,6 +92,12 @@ export interface IdTokenExpectations {
    * so anyone else acting on an unconfirmed one signs in as somebody else.
    */
   allowUnverifiedEmail?: boolean;
+  /**
+   * The header algorithms this caller accepts, narrower than the ones this file
+   * knows. A provider that signs with one algorithm is pinned to it, so a key of
+   * another type it may also publish can never verify one of its tokens.
+   */
+  algorithms?: readonly string[];
 }
 
 /** A public JWK (RFC 7517). Only the members this file reads are named. */
@@ -233,7 +239,10 @@ export function verifyIdToken(
 ): IdTokenResult {
   const header = peekHeader(token);
   if (!header) return { ok: false, error: 'malformed' };
-  if (!ALGORITHMS.has(header.alg))
+  if (
+    !ALGORITHMS.has(header.alg) ||
+    (expect.algorithms && !expect.algorithms.includes(header.alg))
+  )
     return { ok: false, error: 'unsupported_alg' };
 
   const jwk = selectKey(keys, header.alg, header.kid);

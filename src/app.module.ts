@@ -22,6 +22,7 @@ import { CctpModule } from '@/cctp/cctp.module';
 import { WalletAppsApiModule } from '@/wallet-apps/wallet-apps-api.module';
 import { CheckoutSessionsModule } from '@/checkout-sessions/checkout-sessions.module';
 import { EasyRecoveryModule } from '@/easy-recovery/easy-recovery.module';
+import { ExplorerModule } from '@/explorer/explorer.module';
 import { AssetsModule } from '@/assets/assets.module';
 import { PublicKeyModule } from '@/public-key/public-key.module';
 import { LiquidityPoolsModule } from '@/liquidity-pools/liquidity-pools.module';
@@ -111,6 +112,10 @@ import { NativePluginsModule } from '@/native-plugins/native-plugins.module';
     // (Circle's CCTP V2 and its forwarding service), mainnet only (/v1/cctp).
     // Last, so the spec's existing paths keep their order.
     CctpModule,
+    // What the Cosmos Explorer reads about the person signed in to it
+    // (/v1/explorer/account), behind the explorer's own access token. Last, so
+    // the spec's existing paths keep their order.
+    ExplorerModule,
   ],
   providers: [
     // Persist a RequestLog row per request (powers the API logs view).

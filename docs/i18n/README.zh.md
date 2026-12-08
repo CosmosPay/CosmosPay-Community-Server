@@ -87,6 +87,8 @@ src/
   public-key/                     GET /v1/public-key: the shared public key, keyless
   easy-recovery/                  moving a wallet between two devices: a five-minute mailbox for the wallet sealed
                                   to the new device's key, released once to the code on the old device's screen
+  explorer/                       GET /v1/explorer/account: the Cosmos Wallet wallets and latest activity of the
+                                  person signed in to the Cosmos Explorer, behind the explorer's own access token
   wallet-apps/                    钱包应用：组织自己的应用用钱包登录让其用户登录
                                   （注册表、来源、每个应用的用户、身份 token 及其密钥集）
   mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
@@ -164,6 +166,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | 别名 | `/v1/aliases` | 可认领的支付标识：认领、解析、恢复 |
 | 钱包登录 | `/v1/wallet` | Google / GitHub / 邮件验证码，以及加密的助记词备份 |
 | 轻松恢复 | `/v1/wallet/easy-recovery` | 通过一个本服务无法打开、只存在五分钟的信箱，在两台设备之间迁移钱包 |
+| 浏览器 | `/v1/explorer` | 登录 Cosmos Explorer 的用户的 Cosmos Wallet 钱包和最近活动，凭 explorer 自己的访问令牌读取（`@Public`） |
 | 钱包应用 | `/v1/wallet-apps` | 你自己的应用用钱包登录（非托管）让其用户登录：注册表、用户、身份 token 的密钥 |
 | 资产 | `/v1/assets` | 按网络划分的精选资产注册表 |
 | 公共 key | `/v1/public-key` | 共享的公共 API key，无需 key 即可获取（`@Public`） |
@@ -237,6 +240,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | DELETE | `/v1/customers/{id}` | `customers:write` |  |
 | POST | `/v1/customers/{id}/wallets` | `customers:write` |  |
 | DELETE | `/v1/customers/{id}/wallets/{walletId}` | `customers:write` |  |
+| GET | `/v1/explorer/account` | 无，`@Public()`：explorer 自己的 bearer token，按客户端地址计预算 |  |
 | GET | `/v1/health/liveness` | 无 — `@Public()` |  |
 | GET | `/v1/health/readiness` | 无 — `@Public()` |  |
 | GET | `/v1/kyc/bank-details` | `kyc:read` |  |
@@ -1980,6 +1984,12 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 
 ## 升级 — 破坏性变更与部署说明
 
+### Cosmos Explorer：已登录用户的钱包和活动
+
+- **新路由 `GET /v1/explorer/account`**（`@Public()`，预算 `explorer:account`：每个客户端地址每分钟 300 次），供 Cosmos Explorer 的服务器调用。它不接受 API key：它的授权来自 `Authorization: Bearer` 中 explorer 自己的 OIDC 访问令牌，并在本服务内校验（仅 RS256，签名密钥须由 issuer 的 JWKS 发布，`iss` 完全一致，`aud` 等于 `EXPLORER_OIDC_CLIENT_ID`，`exp` 和 `nbf` 允许 30 s 偏差）。它以 `Cache-Control: no-store` 返回 `wallets`（该 Cosmos Wallet 账户的钱包，每个网络和地址一条）和 `activity`（最近 50 个事件）。新增错误码：`invalid_token`（401，任何令牌问题都返回它，不带细节）和 `explorer_link_disabled`（503）。
+- **账户只按令牌中的 email 查找，且仅当令牌写明 `email_verified: true` 时。** 其他任何令牌，无论多么真实，都只得到空列表；没有任何回退。活动只包括该账户自己的 consumer（`cosmos_wallet_<id>`）写下的记录：所有链上的 swap、跨链 swap、USDT0 转账、payment intent、流动性操作、它发起的 P2P 会话以及它的受保护付款。其他 consumer 的记录即使写着它的某个地址也不包括在内，因为任何人都能输入一个地址。
+- **配置前保持关闭：** 同时设置 `EXPLORER_OIDC_ISSUER` 和 `EXPLORER_OIDC_CLIENT_ID`。explorer 的服务器直接调用本服务，因此不新增网关路由；它应在 `X-Forwarded-For` 中带上访问者的地址，否则所有访问者共用 explorer 主机的预算。无需迁移。
+
 ### 串联路由：只收一次佣金，一张新表
 
 - **迁移 `20261208000000_route_leg`** 创建 `route_leg`。在新构建提供服务前运行 `migrate deploy`。
@@ -2864,6 +2874,8 @@ curl -H "X-Gateway-Secret: $APISIX_GATEWAY_SECRET" -H "X-Consumer-Username: ops"
 | `ELDORADO_TIMEOUT_MS` | 否 | `10000` | 对 P2P 市场单次调用的预算（ms） |
 | `ELDORADO_WEBHOOK_JWKS_URL_MAINNET` | 否 | `https://api.eldorado.io/api/.well-known/jwks.json` | P2P 市场发布其主网订单 webhook 签名密钥的位置（`POST /v1/onramp/p2p/webhooks`） |
 | `ELDORADO_WEBHOOK_JWKS_URL_TESTNET` | 否 | `https://api-testnet.eldorado.io/api/.well-known/jwks.json` | 沙盒的同一项 |
+| `EXPLORER_OIDC_ISSUER` | 否 | — | Cosmos Explorer 自己的 OIDC issuer，必须与其 discovery 文档所写完全一致，且使用 https（Authentik 的以斜杠结尾）。与 `EXPLORER_OIDC_CLIENT_ID` 一起开启 `GET /v1/explorer/account`，该路由用 issuer 的 JWKS 校验 explorer 的 RS256 访问令牌。两者都设或都不设（否则启动时拒绝）；未设置时该路由返回 `503 explorer_link_disabled` |
+| `EXPLORER_OIDC_CLIENT_ID` | 与 issuer 一起 | — | explorer 的 OIDC client id：访问令牌的 `aud` 必须与之完全相同 |
 | `KOYWE_API_URL` | 否 | `https://api.koywe.com` | 银行转账合作方的生产 API（`public` 网络的收款） |
 | `KOYWE_API_KEY` | 主网银行转账需要 | — | 合作方的 API 密钥；与 `KOYWE_SECRET`、`KOYWE_ORGANIZATION_ID` 和 `KOYWE_WEBHOOK_SECRET` 一起开启主网银行转账 |
 | `KOYWE_SECRET` | 与 API 密钥一起 | — | 该 API 密钥的 secret |
