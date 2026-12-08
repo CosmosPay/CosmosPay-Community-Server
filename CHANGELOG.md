@@ -2,6 +2,22 @@
 
 All notable changes to the Cosmos Pay Community Server are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org) by [git-cliff](https://git-cliff.org).
+## [1.20.0] - 2026-12-08
+
+### Features
+- GET /v1/explorer/account for Cosmos Explorer sign-ins (5f32deb)
+- Send USDC out of Stellar through the USDC bridge (3644bd5)
+- Charge a chained route's commission once (0b635f7)
+
+### Bug Fixes
+- Bind the relay's bridge and last leg into one route (dc9f338)
+
+### Miscellaneous
+- Bump the minor-and-patch group across 1 directory with 11 updates (dc860ad)
+
+### Testing
+- Expect the lookup in the Cosmos realm (caf9c42)
+
 ## [1.19.0] - 2026-12-07
 
 ### Features
