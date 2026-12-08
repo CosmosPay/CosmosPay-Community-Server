@@ -77,6 +77,7 @@ import { SPL_TOKEN_PROGRAM_IDS } from '@/solana/solana.constants';
 import { StellarAccountLoader } from '@/stellar/account-loader.service';
 import { resolveAsset } from '@/stellar/asset';
 import { SorobanRpcClient } from '@/stellar/soroban-rpc.client';
+import { RouteLegsService } from '@/route-legs/route-legs.service';
 import { fromStroops, toStroops } from '@/swaps/swap-math';
 import { resultCodes } from '@/usdt0/usdt0-ledger';
 
@@ -122,6 +123,7 @@ export class CctpService {
     private readonly rpc: SorobanRpcClient,
     private readonly solana: SolanaRpcClient,
     private readonly iris: IrisClient,
+    private readonly routeLegs: RouteLegsService,
   ) {}
 
   // ── Routes ────────────────────────────────────────────────────────────────
@@ -164,7 +166,11 @@ export class CctpService {
     const setup = dto.recipient
       ? (await this.recipient(route, dto.recipient)).setup
       : false;
-    const { feeBps } = this.commission(consumer, dto.source ?? null);
+    // A later leg of a chained route is priced as it will be built: the leg
+    // before it pays the route's commission.
+    const { feeBps } = dto.routeLeg
+      ? { feeBps: 0 }
+      : this.commission(consumer, dto.source ?? null);
     const terms = await this.iris.feeTerms(route.domain, setup);
     const price = this.price(route, amount, feeBps, terms);
     return this.quoteView(dto.to, route, price, terms, setup);
@@ -188,7 +194,21 @@ export class CctpService {
     const ceiling =
       dto.maxFee === undefined ? null : this.stroops(dto.maxFee, 'maxFee');
     const recipient = await this.recipient(route, dto.recipient);
-    const { feeBps, feeWallet } = this.commission(consumer, dto.source);
+    const plan = this.commission(consumer, dto.source);
+    // The leg after a Stellar swap into USDC: that swap paid the route's
+    // commission, so this one charges none once it is checked to continue it.
+    const waiver =
+      plan.feeBps > 0 && dto.routeAfter
+        ? await this.routeLegs.verify(consumer, dto.routeAfter, {
+            kind: 'cctp',
+            source: dto.source,
+            asset: { code: USDC_ASSET_CODE, issuer: USDC_ISSUER },
+            amount: fromStroops(amount),
+          })
+        : null;
+    const { feeBps, feeWallet } = waiver
+      ? { feeBps: 0, feeWallet: null }
+      : plan;
 
     // Horizon and the fee table first: they answer the cheap refusals before
     // the RPC is asked.
@@ -234,6 +254,12 @@ export class CctpService {
     });
 
     const txHash = Buffer.from(tx.hash()).toString('hex');
+    if (waiver) {
+      await this.routeLegs.claim(waiver, {
+        sequence: tx.sequence,
+        legRef: txHash,
+      });
+    }
     const maxTime = Number(tx.timeBounds?.maxTime ?? 0);
     const stellar = this.config.get('stellar', { infer: true });
     this.logger.log(

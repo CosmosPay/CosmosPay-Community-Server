@@ -211,6 +211,14 @@ export const API_ERROR_CASES: Readonly<Record<ApiErrorCode, ApiErrorCase>> = {
       'A merchant fee is not available on monad swaps on this deployment: the Monad swap route takes one referrer fee per swap and the plan commission uses it, and this deployment has no merchant fee router configured.',
     path: '/v1/swaps',
   },
+  [ApiErrorCode.RouteLegRefused]: {
+    statuses: [400, 409],
+    summary:
+      'routeAfter names no earlier leg of this route that paid the commission',
+    message:
+      'routeAfter does not name a leg this one continues: the swap must be a finished swap of this account into USDC.',
+    path: '/v1/cctp/transfers',
+  },
   [ApiErrorCode.TransactionRejected]: {
     statuses: [400],
     summary: 'The submitted transaction does not do what the route needs',

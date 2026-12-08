@@ -676,6 +676,14 @@ Each of these was a real finding in this codebase, not a hypothetical:
   `502 provider_error`.
 - **A guard that refuses logs the refusal.** Interceptors run after guards, so
   the access log never sees a request a guard turned away.
+- **A chained route charges the plan commission once, and only `RouteLegsService`
+  waives it** (`src/route-legs/`, product owner 2026-12-07). A later leg is free only
+  when created with `routeAfter` naming the leg that paid, checked by consumer and
+  network (record token on the shared public key), bound to that leg's asset, account
+  or deposit address and amount, inside `ROUTE_LEG_WINDOW_MS`, and claimed once per
+  anchor and kind of leg (`route_leg`, unique). `routeLeg` on a quote changes only the
+  price shown. Never waive a commission from a request flag alone, and never answer a
+  refused anchor by charging instead: the wallet holds the envelope to one commission.
 - **A plan commission with nowhere to be paid is a misconfiguration, not a free
   swap.** `commissionWithRecipient` (`src/common/plan-commission.ts`) answers
   `503 misconfigured` when `NEAR_INTENTS_FEE_RECIPIENT`, `SOLANA_SWAP_FEE_WALLET`

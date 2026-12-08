@@ -100,6 +100,8 @@ src/
                                   build + relay the Soroban `send`, status from the ledger and LayerZero Scan
   cctp/                           USDC from Stellar through Circle CCTP V2 + Forwarding Service: routes, quote,
                                   build + relay the router `exec` (commission, approve, burn), status from Iris
+  route-legs/                     chained routes charge the plan commission once: a later leg names the leg that
+                                  paid (`routeAfter`), checked against it and claimed once (`route_leg`)
   zk-payments/                    private payments: confidential transfers on Cosmos Pay's token, verified on-chain;
                                   the confidential token SDK is loaded only by confidential-sdk.ts
   liquidity-pools/                AMM deposit/withdraw, pool + position reads, cost basis + commission on gain
@@ -1963,6 +1965,17 @@ respostas são reaproveitadas por alguns segundos.
 | `POST /v1/cctp/transfers/submit` | `swaps:write` | Retransmitir a transação assinada com seu `submitToken` e esperar até 30 segundos pelo ledger |
 | `GET /v1/cctp/transfers/{hash}` | `swaps:read` | Em que ponto está uma transferência, pela API de atestações da Circle e pelo ledger |
 
+### Rotas encadeadas: uma única comissão
+
+Uma rota que encadeia etapas cobra a comissão do plano uma única vez, na etapa que roda primeiro: um swap na Stellar para USDC e depois a ponte de USDC; um swap na Stellar para USDT0 e depois a ponte de USDT0 e o swap cross-chain que essa ponte paga; ou, a partir de USDT0 que já está na Stellar, o swap cross-chain e depois a ponte de USDT0 que paga o seu endereço de depósito. Uma etapa posterior é cotada com `routeLeg: true` (sem comissão e sem nada verificado: uma cotação não move nada) e criada com `routeAfter`, que nomeia a etapa que pagou. Ela é então construída sem comissão, depois que `src/route-legs/` verificou que ela continua aquela etapa:
+
+- a etapa é do próprio chamador, na mainnet, e com a chave pública compartilhada é nomeada com o seu token de registro (`routeAfter.recordToken`);
+- um swap chegou ao ledger, cobrou comissão, comprou o ativo que a etapa seguinte envia, creditou a conta que a assina e entregou pelo menos o que ela envia; um swap cross-chain ainda espera o seu depósito, cobrou comissão, e a ponte de USDT0 paga exatamente o seu endereço de depósito, entregando no máximo o que esse swap recebe;
+- a etapa que pagou tem no máximo 30 minutos (`ROUTE_LEG_WINDOW_MS`);
+- cada etapa que pagou é continuada uma vez por tipo de etapa (`route_leg`): uma ponte reconstruída a partir da mesma conta com o mesmo número de sequência substitui o seu registro, porque só uma das duas transações pode chegar ao ledger.
+
+Qualquer outra coisa é `route_leg_refused` (400, ou 409 quando outra etapa já a continuou), nunca uma cobrança no lugar: quem chama mostrou uma única comissão. Um swap cross-chain reembolsado depois que a ponte de USDT0 pagou o seu depósito deixa essa rota sem comissão.
+
 ## Pagamentos privados (valores confidenciais na Stellar)
 
 Um **pagamento privado** é um pagamento cujo valor fica oculto on-chain. Ele é feito na
@@ -2972,6 +2985,11 @@ serviço em `src/native-plugins/<slug>/`, ligados pela mesma lista
   grupo de rotas de plugin nativo que não exige API key.
 
 ## Atualização — mudanças incompatíveis e notas de deploy
+
+### Rotas encadeadas: uma única comissão, uma tabela nova
+
+- **A migração `20261208000000_route_leg`** cria `route_leg`. Rode `migrate deploy` antes que o build novo atenda.
+- **Campos opcionais novos, sem eles nada muda:** `routeLeg` em `POST /v1/cctp/quote`, `POST /v1/usdt0/quote` e `POST /v1/cross-chain-swaps/quote`; `routeAfter` em `POST /v1/cctp/transfers`, `POST /v1/usdt0/transfers` e `POST /v1/cross-chain-swaps`, que então não cobram comissão (ver *Rotas encadeadas: uma única comissão*). Código de erro novo `route_leg_refused` (400, 409).
 
 ### Ponte de USDC: um módulo novo, sem tabela
 

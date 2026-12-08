@@ -172,18 +172,36 @@ export class CrossChainSwapsController {
       ApiErrorCode.NetworkUnsupported,
       ApiErrorCode.TrustlineMissing,
       ApiErrorCode.ProviderError,
+      ApiErrorCode.RouteLegRefused,
     ],
     description:
       '`network_unsupported`: a dev (testnet) key, and the cross-chain route settles on ' +
       'mainnet only. `trustline_missing`: a Stellar recipient does not trust ' +
       'the destination asset, and only that account can add the trustline. ' +
-      '`provider_error`: the cross-chain route refused the quote.',
+      '`provider_error`: the cross-chain route refused the quote. ' +
+      '`route_leg_refused`: `routeAfter` names no swap this one continues.',
+    examples: {
+      [ApiErrorCode.RouteLegRefused]: {
+        path: '/v1/cross-chain-swaps',
+        message:
+          'The swap routeAfter names did not buy USDT0, which this leg sends.',
+      },
+    },
   })
   @ApiErrorResponse({
     status: 409,
-    codes: [ApiErrorCode.IdempotencyConflict],
+    codes: [ApiErrorCode.IdempotencyConflict, ApiErrorCode.RouteLegRefused],
     description:
-      'This Idempotency-Key was already used for a different cross-chain swap request.',
+      '`idempotency_conflict`: this Idempotency-Key was already used for a ' +
+      'different cross-chain swap request. `route_leg_refused`: another ' +
+      'cross-chain swap already continued the swap `routeAfter` names.',
+    examples: {
+      [ApiErrorCode.RouteLegRefused]: {
+        path: '/v1/cross-chain-swaps',
+        message:
+          'Another leg of this kind already continued the leg routeAfter names: a route charges its commission once.',
+      },
+    },
   })
   @ApiErrorResponse({
     status: 503,

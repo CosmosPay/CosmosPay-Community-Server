@@ -35,6 +35,7 @@ import { CctpService } from '@/cctp/cctp.service';
 import type { IrisClient } from '@/cctp/iris.client';
 import { ApiError, ApiErrorCode } from '@/common/errors/api-error';
 import type { GatewayConsumer } from '@/common/interfaces/gateway-consumer.interface';
+import type { RouteLegsService } from '@/route-legs/route-legs.service';
 import type { SolanaRpcClient } from '@/solana/solana-rpc.client';
 import { SPL_TOKEN_PROGRAM_ID } from '@/solana/solana.constants';
 import { StellarAccountLoader } from '@/stellar/account-loader.service';
@@ -202,6 +203,8 @@ interface SetupOptions extends RpcOptions {
   message?: CctpMessageView | null;
   /** Solana program owning each address; absent is an account that does not exist. */
   owners?: Record<string, string>;
+  /** What `RouteLegsService.verify` does: clear the leg (default) or refuse it. */
+  routeLeg?: 'waived' | ApiError;
 }
 
 function setup(opts: SetupOptions = {}) {
@@ -247,17 +250,25 @@ function setup(opts: SetupOptions = {}) {
     feeTerms: jest.fn(async () => opts.terms ?? TERMS),
     message: jest.fn(async () => opts.message ?? null),
   };
+  const routeLegs = {
+    verify: jest.fn(async () => {
+      if (opts.routeLeg instanceof ApiError) throw opts.routeLeg;
+      return { anchorKind: 'swap', anchorId: 'swap_1', legKind: 'cctp' };
+    }),
+    claim: jest.fn(async () => undefined),
+  };
   const service = new CctpService(
     config,
     accounts,
     rpcClient as unknown as SorobanRpcClient,
     solana as unknown as SolanaRpcClient,
     iris as unknown as IrisClient,
+    routeLegs as unknown as RouteLegsService,
   );
   const pause = jest
     .spyOn(service as any, 'pause')
     .mockResolvedValue(undefined);
-  return { service, rpc: rpcClient, iris, solana, load, pause };
+  return { service, rpc: rpcClient, iris, solana, load, pause, routeLegs };
 }
 
 async function refusal(
@@ -346,6 +357,19 @@ describe('CctpService.quote', () => {
     await expect(
       service.quote(prod, { to: 'eth', amount: '10', source: FEE_WALLET }),
     ).resolves.toMatchObject({ feeBps: 0, feeAmount: '0', amountBurned: '10' });
+  });
+
+  it('prices a later leg of a chained route with no commission', async () => {
+    const { service, routeLegs } = setup();
+    await expect(
+      service.quote(prod, { to: 'base', amount: '100', routeLeg: true }),
+    ).resolves.toMatchObject({
+      feeBps: 0,
+      feeAmount: '0',
+      amountBurned: '100',
+    });
+    // A quote moves nothing, so nothing is checked.
+    expect(routeLegs.verify).not.toHaveBeenCalled();
   });
 
   it('prices the token account setup for a Solana wallet that has none', async () => {
@@ -473,6 +497,67 @@ describe('CctpService.create', () => {
         }),
       ),
     ).toBe(true);
+  });
+
+  it('charges no commission after the swap that paid the route, and claims it', async () => {
+    const { service, routeLegs } = setup();
+    const routeAfter = { kind: 'swap' as const, id: 'swap_1' };
+    const body = await service.create(prod, { ...DTO, routeAfter });
+    expect(body).toMatchObject({ feeBps: 0, feeAmount: '0', feeWallet: null });
+    expect(routeLegs.verify).toHaveBeenCalledWith(prod, routeAfter, {
+      kind: 'cctp',
+      source: SOURCE,
+      asset: { code: 'USDC', issuer: USDC_ISSUER },
+      amount: '100.0000001',
+    });
+    const tx = TransactionBuilder.fromXDR(
+      body.xdr,
+      Networks.PUBLIC,
+    ) as Transaction;
+    expect(routeLegs.claim).toHaveBeenCalledWith(
+      expect.objectContaining({ anchorId: 'swap_1' }),
+      { sequence: tx.sequence, legRef: body.txHash },
+    );
+    expect(
+      authMatches(
+        (
+          tx.operations[0] as unknown as {
+            auth: xdr.SorobanAuthorizationEntry[];
+          }
+        ).auth,
+        expectedCall({
+          commission: 0n,
+          feeWallet: null,
+          burned: 1_000_000_000n,
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it('refuses a leg routeAfter does not clear, building nothing', async () => {
+    const refusal = ApiError.badRequest(
+      ApiErrorCode.RouteLegRefused,
+      'The swap routeAfter names has not succeeded on the ledger.',
+    );
+    const { service, rpc: node, routeLegs } = setup({ routeLeg: refusal });
+    await expect(
+      service.create(prod, {
+        ...DTO,
+        routeAfter: { kind: 'swap', id: 'swap_1' },
+      }),
+    ).rejects.toBe(refusal);
+    expect(node.simulate).not.toHaveBeenCalled();
+    expect(routeLegs.claim).not.toHaveBeenCalled();
+  });
+
+  it('checks no routeAfter when the plan charges nothing to waive', async () => {
+    const { service, routeLegs } = setup();
+    await service.create(
+      { ...prod, planSwapFeeBps: 0 },
+      { ...DTO, routeAfter: { kind: 'swap', id: 'swap_1' } },
+    );
+    expect(routeLegs.verify).not.toHaveBeenCalled();
+    expect(routeLegs.claim).not.toHaveBeenCalled();
   });
 
   it('refuses a fee above the maxFee accepted, before anything is simulated', async () => {

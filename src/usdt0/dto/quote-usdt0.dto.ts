@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsString } from 'class-validator';
 import { IsDecimalAmount } from '@/common/validators/is-decimal-amount.validator';
 import { IsStellarAddress } from '@/common/validators/is-stellar-address.validator';
+import { RouteLegFlag } from '@/route-legs/dto/route-after.dto';
 import { USDT0_CHAIN_IDS, type Usdt0ChainId } from '@/usdt0/usdt0.constants';
 
 /**
@@ -43,4 +44,7 @@ export class QuoteUsdt0Dto {
   @IsOptional()
   @IsStellarAddress()
   source?: string;
+
+  @RouteLegFlag()
+  routeLeg?: boolean;
 }

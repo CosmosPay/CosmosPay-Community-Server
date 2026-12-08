@@ -100,6 +100,8 @@ src/
                                   build + relay the Soroban `send`, status from the ledger and LayerZero Scan
   cctp/                           USDC from Stellar through Circle CCTP V2 + Forwarding Service: routes, quote,
                                   build + relay the router `exec` (commission, approve, burn), status from Iris
+  route-legs/                     chained routes charge the plan commission once: a later leg names the leg that
+                                  paid (`routeAfter`), checked against it and claimed once (`route_leg`)
   zk-payments/                    private payments: confidential transfers on Cosmos Pay's token, verified on-chain;
                                   the confidential token SDK is loaded only by confidential-sdk.ts
   liquidity-pools/                AMM deposit/withdraw, pool + position reads, cost basis + commission on gain
@@ -2036,6 +2038,17 @@ Sekunden wiederverwendet.
 | `POST /v1/cctp/transfers/submit` | `swaps:write` | Die signierte Transaktion mit ihrem `submitToken` weiterleiten und bis zu 30 Sekunden auf das Ledger warten |
 | `GET /v1/cctp/transfers/{hash}` | `swaps:read` | Wo ein Transfer steht, laut Circles Attestierungs-API und dem Ledger |
 
+### Verkettete Routen: eine einzige Provision
+
+Eine Route, die Abschnitte verkettet, berechnet die Plan-Provision nur einmal, auf dem Abschnitt, der zuerst läuft: ein Stellar-Swap zu USDC, dann die USDC-Brücke; ein Stellar-Swap zu USDT0, dann die USDT0-Brücke und der Cross-Chain-Swap, den sie bezahlt; oder, von USDT0, das schon auf Stellar liegt, der Cross-Chain-Swap, dann die USDT0-Brücke, die seine Einzahlungsadresse bezahlt. Ein späterer Abschnitt wird mit `routeLeg: true` angefragt (keine Provision, nichts geprüft: ein Angebot bewegt nichts) und mit `routeAfter` angelegt, das den Abschnitt nennt, der bezahlt hat. Er wird dann ohne Provision gebaut, sobald `src/route-legs/` geprüft hat, dass er diesen Abschnitt fortsetzt:
+
+- der Abschnitt gehört dem Aufrufer, liegt auf Mainnet und wird mit dem geteilten öffentlichen Schlüssel mit seinem Record-Token genannt (`routeAfter.recordToken`);
+- ein Swap hat das Ledger erreicht, eine Provision berechnet, das Asset gekauft, das der nächste Abschnitt sendet, dem Konto gutgeschrieben, das ihn signiert, und mindestens das geliefert, was er sendet; ein Cross-Chain-Swap wartet noch auf seine Einzahlung, hat eine Provision berechnet, und die USDT0-Brücke bezahlt genau seine Einzahlungsadresse und liefert höchstens, was er annimmt;
+- der bezahlende Abschnitt ist höchstens 30 Minuten alt (`ROUTE_LEG_WINDOW_MS`);
+- jeder bezahlende Abschnitt wird pro Art von Abschnitt einmal fortgesetzt (`route_leg`): eine Brücke, die vom selben Konto mit derselben Sequenznummer neu gebaut wird, ersetzt ihren Eintrag, weil nur eine der beiden Transaktionen das Ledger erreichen kann.
+
+Alles andere ist `route_leg_refused` (400, oder 409, wenn ein anderer Abschnitt ihn schon fortgesetzt hat), nie stattdessen eine Belastung: der Aufrufer hat eine einzige Provision angezeigt. Ein Cross-Chain-Swap, der erstattet wird, nachdem die USDT0-Brücke seine Einzahlung bezahlt hat, lässt diese Route ohne Provision.
+
 ## Private Zahlungen (vertrauliche Beträge auf Stellar)
 
 Eine **private Zahlung** ist eine Zahlung, deren Betrag on-chain verborgen ist. Sie läuft
@@ -3074,6 +3087,11 @@ eingeschaltet werden.
   einzige Routengruppe eines nativen Plugins, die keinen API-Key verlangt.
 
 ## Upgrade — Breaking Changes und Deploy-Hinweise
+
+### Verkettete Routen: eine einzige Provision, eine neue Tabelle
+
+- **Die Migration `20261208000000_route_leg`** legt `route_leg` an. `migrate deploy` ausführen, bevor der neue Build bedient.
+- **Neue optionale Felder, ohne sie ändert sich nichts:** `routeLeg` auf `POST /v1/cctp/quote`, `POST /v1/usdt0/quote` und `POST /v1/cross-chain-swaps/quote`; `routeAfter` auf `POST /v1/cctp/transfers`, `POST /v1/usdt0/transfers` und `POST /v1/cross-chain-swaps`, die dann keine Provision berechnen (siehe *Verkettete Routen: eine einzige Provision*). Neuer Fehlercode `route_leg_refused` (400, 409).
 
 ### USDC-Brücke: ein neues Modul, keine Tabelle
 
