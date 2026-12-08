@@ -76,6 +76,17 @@ export class WalletAuthProvidersEntity {
       'setting. Null when this deployment has no Authentik.',
   })
   mfaSettingsUrl!: string | null;
+
+  @ApiPropertyOptional({
+    enum: CHAINS,
+    isArray: true,
+    example: ['stellar', 'solana'],
+    description:
+      'Only with `X-Cosmos-App`: the chains the app’s users hold wallets on. Make ' +
+      'the wallets for these, and attach them with `finish`: a new wallet on any ' +
+      'other chain is `400 wallet_app_chain_not_allowed`.',
+  })
+  chains?: string[];
 }
 
 @ApiSchema({
@@ -365,6 +376,58 @@ export class WalletSignInFinishedEntity {
     description: "The account's gateway API keys.",
   })
   keys!: WalletProvisionedKeysEntity;
+}
+
+@ApiSchema({
+  description:
+    'A wallet app user’s sign-in, finished: their id in the app and an identity token for the app’s backend.',
+})
+export class WalletAppSignInFinishedEntity {
+  @ApiProperty({ enum: ['ready'], description: 'Always `ready`.' })
+  status!: string;
+  @ApiProperty({
+    enum: ['created', 'linked'],
+    description:
+      'Whether this call created the account in the app or attached the wallet to one that already existed.',
+  })
+  account!: string;
+  @ApiProperty({
+    example: 'cmabc123def456ghi789jkl0',
+    description:
+      'The user’s id in this app, the `sub` of the identity token. The same person has a different id in each app.',
+  })
+  userId!: string;
+  @ApiProperty({
+    description:
+      'An EdDSA JWT for the app’s backend: `aud` is the app id, `sub` the user id, with `email`, `name`, `picture` and `wallets`. Verify it against GET /v1/wallet-apps/jwks.json.',
+  })
+  identityToken!: string;
+  @ApiProperty({
+    example: 3600,
+    description:
+      'Seconds the identity token is good for. Renew it with POST /v1/wallet/auth/token.',
+  })
+  expiresInSeconds!: number;
+}
+
+@ApiSchema({
+  description: 'A renewed identity token for a wallet app’s user.',
+})
+export class WalletAppTokenEntity {
+  @ApiProperty({ enum: ['ok'], description: 'Always `ok`.' })
+  status!: string;
+  @ApiProperty({
+    example: 'cmabc123def456ghi789jkl0',
+    description: 'The user’s id in this app, the `sub` of the identity token.',
+  })
+  userId!: string;
+  @ApiProperty({
+    description:
+      'An EdDSA JWT for the app’s backend, as `finish` answers it. Verify it against GET /v1/wallet-apps/jwks.json.',
+  })
+  identityToken!: string;
+  @ApiProperty({ example: 3600, description: 'Seconds the token is good for.' })
+  expiresInSeconds!: number;
 }
 
 @ApiSchema({

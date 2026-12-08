@@ -57,6 +57,21 @@ export const DEFAULT_ZK_PAYMENTS_RPC: Record<StellarNetwork, string> = {
 export const DEFAULT_STELLAR_RPC_MAINNET =
   'https://soroban-rpc.mainnet.stellar.gateway.fm';
 
+/**
+ * The USDC bridge's public attestation API (Circle's Iris), used when
+ * `CCTP_IRIS_API_URL` is unset: the forwarding fee of a USDC transfer out of
+ * Stellar, and the state of the message a burn sent. It takes no key. Mainnet
+ * only, like the transfers it prices (`src/cctp/`).
+ */
+export const DEFAULT_CCTP_IRIS_API_URL = 'https://iris-api.circle.com';
+
+/**
+ * Budget for one call to the attestation API (`CCTP_IRIS_TIMEOUT_MS`): a fee
+ * table or one message. Slower than that is the API in trouble, and the quote
+ * or status read that asked answers 504.
+ */
+export const DEFAULT_CCTP_IRIS_TIMEOUT_MS = 10_000;
+
 /** Monad's public RPC endpoints, per network tier (mainnet, testnet). */
 export const DEFAULT_MONAD_RPC: Record<StellarNetwork, string> = {
   public: 'https://rpc.monad.xyz',
@@ -191,6 +206,17 @@ export const DEFAULT_KOYWE_MAX_ARS = 5_000_000;
  */
 export const DEFAULT_KOYWE_SANDBOX_NETWORK = 'POLYGON';
 export const DEFAULT_KOYWE_SANDBOX_TOKEN = 'USDT';
+
+/**
+ * The regional payments partner's API (native plugin `manteca`) when
+ * `MANTECA_API_URL` / `MANTECA_SANDBOX_API_URL` is unset: production serves the
+ * `public` network's requests, the sandbox (where no real money moves) the
+ * `testnet` ones. Both from the provider's authentication guide.
+ */
+export const DEFAULT_MANTECA_API_URL: Record<StellarNetwork, string> = {
+  public: 'https://api.manteca.dev',
+  testnet: 'https://sandbox.manteca.dev',
+};
 
 /**
  * The most a DeFindex transaction may charge its signer in fees, in stroops

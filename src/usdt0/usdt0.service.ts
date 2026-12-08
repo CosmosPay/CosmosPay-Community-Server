@@ -33,6 +33,8 @@ import { sep7Qr, sep7TxUri } from '@/stellar/sep7';
 import { SorobanRpcClient } from '@/stellar/soroban-rpc.client';
 import { resolveIdempotencyKey } from '@/stellar/stellar-operation-policy';
 import { STELLAR_DECIMALS } from '@/stellar/stellar.constants';
+import { STELLAR_USDT0 } from '@/route-legs/route-legs';
+import { RouteLegsService } from '@/route-legs/route-legs.service';
 import { computeFee, fromStroops, toStroops } from '@/swaps/swap-math';
 import { CreateUsdt0TransferDto } from '@/usdt0/dto/create-usdt0-transfer.dto';
 import { QuoteUsdt0Dto } from '@/usdt0/dto/quote-usdt0.dto';
@@ -201,6 +203,7 @@ export class Usdt0Service {
     private readonly oft: Usdt0OftClient,
     private readonly tracker: Usdt0TransferTracker,
     private readonly recordTokens: PublicRecordTokens,
+    private readonly routeLegs: RouteLegsService,
   ) {}
 
   // ── Routes ────────────────────────────────────────────────────────────────
@@ -237,7 +240,15 @@ export class Usdt0Service {
     this.assertMainnet(consumer);
     const route = USDT0_ROUTES[dto.to];
     const amountLd = this.amountLd(dto.amount);
-    const fees = this.priceFees(consumer, null, amountLd, dto.source ?? null);
+    // A later leg of a chained route is priced as it will be built: the leg
+    // before it pays the route's commission.
+    const fees = this.priceFees(
+      consumer,
+      null,
+      amountLd,
+      dto.source ?? null,
+      dto.routeLeg === true,
+    );
     this.sendable(fees.routedLd);
     const { oft, fee } = await this.oft.quote(
       dto.source ?? USDT0_QUOTE_SOURCE,
@@ -319,7 +330,29 @@ export class Usdt0Service {
     const amountLd = this.amountLd(dto.amount);
     // The plan commission comes out of `amount`; a merchant fee too (less is
     // sent) or on top of it.
-    const fees = this.priceFees(consumer, merchantTerms, amountLd, dto.source);
+    const plan = this.priceFees(
+      consumer,
+      merchantTerms,
+      amountLd,
+      dto.source,
+      false,
+    );
+    // A later leg of a chained route: the leg named in `routeAfter` paid the
+    // route's commission, so this one charges none once it is checked to
+    // continue it. A merchant fee is the merchant's and stays.
+    const waiver =
+      plan.commission > 0n && dto.routeAfter
+        ? await this.routeLegs.verify(consumer, dto.routeAfter, {
+            kind: 'usdt0',
+            source: dto.source,
+            asset: STELLAR_USDT0,
+            amount: fromStroops(amountLd),
+            delivery: { chain: dto.to, recipient: terms.recipient },
+          })
+        : null;
+    const fees = waiver
+      ? this.priceFees(consumer, merchantTerms, amountLd, dto.source, true)
+      : plan;
     const { merchant } = fees;
     const amountSentLd = this.sendable(fees.routedLd);
 
@@ -363,6 +396,14 @@ export class Usdt0Service {
     });
 
     const xdr = tx.toXDR();
+    const txHash = Buffer.from(tx.hash()).toString('hex');
+    if (waiver) {
+      await this.routeLegs.claim(waiver, {
+        sequence: tx.sequence,
+        legRef: txHash,
+        received: fromStroops(oft.amountReceivedLd),
+      });
+    }
     const maxTime = Number(tx.timeBounds?.maxTime ?? 0);
     const transfer = await this.persist({
       consumerId: local.id,
@@ -396,7 +437,7 @@ export class Usdt0Service {
         : {}),
       xdr,
       uri: sep7TxUri(xdr),
-      txHash: Buffer.from(tx.hash()).toString('hex'),
+      txHash,
       idempotencyKey,
       expiresAt: new Date(
         maxTime > 0
@@ -607,20 +648,22 @@ export class Usdt0Service {
    * configured a transfer carries none (product owner, 2026-10-26). With one, a
    * plan rate and no `STELLAR_SWAP_FEE_WALLET` is a misconfiguration, as on
    * every swap (`commissionWithRecipient`). The fee wallet sending its own
-   * USDT0 pays itself nothing.
+   * USDT0 pays itself nothing, and neither does a later leg of a chained
+   * route (`routeLeg`), whose commission an earlier leg paid.
    */
   private priceFees(
     consumer: GatewayConsumer,
     merchantTerms: MerchantFeeTerms | null,
     amountLd: bigint,
     source: string | null,
+    routeLeg: boolean,
   ): PricedUsdt0Fees {
     const wrapper = this.wrapperAddress();
     const wallet = wrapper
       ? this.config.get('stellar', { infer: true }).swap.feeWallet
       : '';
     const feeBps =
-      wrapper && source !== wallet
+      wrapper && source !== wallet && !routeLeg
         ? commissionWithRecipient(
             this.config,
             resolvePlanCommissionBps(this.config, consumer),

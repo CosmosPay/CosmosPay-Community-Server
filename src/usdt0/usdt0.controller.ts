@@ -260,6 +260,7 @@ export class Usdt0Controller {
       ApiErrorCode.NetworkUnsupported,
       ApiErrorCode.ProviderError,
       ApiErrorCode.MerchantFeeUnsupported,
+      ApiErrorCode.RouteLegRefused,
     ],
     description:
       '`merchant_fee_unsupported`: a `merchantFee` and no merchant fee ' +
@@ -274,7 +275,8 @@ export class Usdt0Controller {
       '`provider_error`: the bridge contract refused the transfer; `message` carries its ' +
       'contract error. With a merchant fee, `trustline_missing` also answers ' +
       'a fee wallet that does not trust USDT0, and `insufficient_balance` ' +
-      'counts the fee the holder pays on top.',
+      'counts the fee the holder pays on top. `route_leg_refused`: ' +
+      '`routeAfter` names no leg this transfer continues.',
     examples: usdt0Examples(
       '/v1/usdt0/transfers',
       [
@@ -285,8 +287,11 @@ export class Usdt0Controller {
         ApiErrorCode.NetworkUnsupported,
         ApiErrorCode.ProviderError,
         ApiErrorCode.MerchantFeeUnsupported,
+        ApiErrorCode.RouteLegRefused,
       ],
       {
+        [ApiErrorCode.RouteLegRefused]:
+          'This leg does not pay the deposit address of the cross-chain swap routeAfter names.',
         [ApiErrorCode.ValidationFailed]:
           'recipient has an invalid EIP-55 checksum: check the address, or send it in lowercase',
         [ApiErrorCode.ProviderError]:
@@ -298,14 +303,21 @@ export class Usdt0Controller {
   })
   @ApiErrorResponse({
     status: 409,
-    codes: [ApiErrorCode.IdempotencyConflict],
+    codes: [ApiErrorCode.IdempotencyConflict, ApiErrorCode.RouteLegRefused],
     description:
-      'This Idempotency-Key was already used for a different USDT0 transfer ' +
-      'request, or an identical transfer was built from the same account in ' +
-      'the same second.',
-    examples: usdt0Examples('/v1/usdt0/transfers', [
-      ApiErrorCode.IdempotencyConflict,
-    ]),
+      '`idempotency_conflict`: this Idempotency-Key was already used for a ' +
+      'different USDT0 transfer request, or an identical transfer was built ' +
+      'from the same account in the same second. `route_leg_refused`: another ' +
+      'transfer already continued the leg `routeAfter` names (a rebuild from ' +
+      'the same account before the first one reached the ledger is not refused).',
+    examples: usdt0Examples(
+      '/v1/usdt0/transfers',
+      [ApiErrorCode.IdempotencyConflict, ApiErrorCode.RouteLegRefused],
+      {
+        [ApiErrorCode.RouteLegRefused]:
+          'Another leg of this kind already continued the leg routeAfter names: a route charges its commission once.',
+      },
+    ),
   })
   @ApiErrorResponse({
     status: 502,

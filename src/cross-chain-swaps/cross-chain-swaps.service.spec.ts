@@ -12,7 +12,9 @@ import type {
   NearIntentsToken,
 } from '@/near-intents/near-intents.types';
 import type { PrismaService } from '@/prisma/prisma.service';
+import type { RouteLegsService } from '@/route-legs/route-legs.service';
 import type { StellarAccountLoader } from '@/stellar/account-loader.service';
+import { USDT0_ISSUER } from '@/usdt0/usdt0.constants';
 import type { WebhookTerminalEmitter } from '@/webhooks/webhook-terminal-emitter.service';
 
 /** Record tokens as the app wires them; no consumer here is the shared public key. */
@@ -59,6 +61,13 @@ const TOKENS: NearIntentsToken[] = [
     blockchain: 'eth',
     symbol: 'USDC',
     contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+  },
+  {
+    assetId: 'usdt0-arb-id',
+    decimals: 6,
+    blockchain: 'arb',
+    symbol: 'USDT0',
+    contractAddress: '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9',
   },
   { assetId: 'btc-id', decimals: 8, blockchain: 'btc', symbol: 'BTC' },
   { assetId: 'trx-id', decimals: 6, blockchain: 'tron', symbol: 'TRX' },
@@ -204,7 +213,12 @@ function fakePrisma() {
 }
 
 function setup(
-  opts: { feeRecipient?: string; network?: 'public' | 'testnet' } = {},
+  opts: {
+    feeRecipient?: string;
+    network?: 'public' | 'testnet';
+    /** What `RouteLegsService.verify` does: clear the leg (default) or refuse it. */
+    routeLeg?: ApiError;
+  } = {},
 ) {
   const cfg: Record<string, unknown> = {
     nodeEnv: 'test',
@@ -243,6 +257,17 @@ function setup(
     load: jest.fn().mockResolvedValue({ balances: [] }),
     assertCanReceive: jest.fn(),
   };
+  const routeLegs = {
+    verify: jest.fn(async () => {
+      if (opts.routeLeg) throw opts.routeLeg;
+      return {
+        anchorKind: 'swap',
+        anchorId: 'swap_1',
+        legKind: 'cross-chain-swap',
+      };
+    }),
+    claim: jest.fn(async () => undefined),
+  };
   const service = new CrossChainSwapsService(
     config,
     prisma,
@@ -251,8 +276,9 @@ function setup(
     nearIntents as unknown as NearIntentsClient,
     accounts as unknown as StellarAccountLoader,
     recordTokens,
+    routeLegs as unknown as RouteLegsService,
   );
-  return { service, rows, webhooks, nearIntents, accounts };
+  return { service, rows, webhooks, nearIntents, accounts, routeLegs };
 }
 
 /** Makes 1Click's live quotes issue `depositAddress`, with `memo` or none. */
@@ -729,6 +755,87 @@ describe('CrossChainSwapsService', () => {
         service.findOne(prodConsumer, swap.id),
       ).resolves.toMatchObject({ id: swap.id, network: 'public' });
     });
+  });
+});
+
+describe('CrossChainSwapsService chained routes', () => {
+  // The relay's last leg: the USDT0 the bridge brought to Arbitrum, to USDC on Solana.
+  const RELAY_DTO = {
+    originChain: 'arb' as const,
+    originAsset: '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9',
+    destinationChain: 'solana' as const,
+    destinationAsset: 'USDC',
+    amount: '10.123456',
+    recipient: SOLANA_RECIPIENT,
+    refundTo: EVM_WALLET,
+  };
+  const DEPOSIT = '0x' + 'ab'.repeat(20);
+  const routeAfter = { kind: 'swap' as const, id: 'swap_1' };
+
+  it('quotes a later leg with no commission and no app fee', async () => {
+    const { service, nearIntents, routeLegs } = setup();
+    const quote = await service.quote(prodConsumer, {
+      ...RELAY_DTO,
+      routeLeg: true,
+    });
+    expect(nearIntents.quote.mock.calls[0][0]).not.toHaveProperty('appFees');
+    expect(quote.fee).toMatchObject({ bps: 0, amount: '0' });
+    expect(routeLegs.verify).not.toHaveBeenCalled();
+  });
+
+  it('opens the relay’s last leg with no commission once the Stellar swap is checked, and claims it', async () => {
+    const { service, nearIntents, rows, routeLegs } = setup();
+    depositAt(nearIntents, DEPOSIT);
+    await service.create(prodConsumer, { ...RELAY_DTO, routeAfter });
+
+    expect(routeLegs.verify).toHaveBeenCalledWith(prodConsumer, routeAfter, {
+      kind: 'cross-chain-swap',
+      source: null,
+      asset: { code: 'USDT0', issuer: USDT0_ISSUER },
+      amount: '10.123456',
+    });
+    const live = nearIntents.quote.mock.calls[0][0];
+    expect(live.dry).toBe(false);
+    expect(live).not.toHaveProperty('appFees');
+    expect(rows[0]).toMatchObject({ feeBps: 0, feeAmount: '0' });
+    expect(routeLegs.claim).toHaveBeenCalledWith(
+      expect.objectContaining({ anchorId: 'swap_1' }),
+      { sequence: null, legRef: DEPOSIT },
+    );
+  });
+
+  it('refuses a leg that does not sell what the USDT0 bridge delivers, before quoting', async () => {
+    const { service, nearIntents, routeLegs } = setup();
+    const err = await rejection(
+      service.create(prodConsumer, { ...BASE_DTO, routeAfter }),
+    );
+    expect(err.code).toBe(ApiErrorCode.RouteLegRefused);
+    expect(routeLegs.verify).not.toHaveBeenCalled();
+    expect(nearIntents.quote).not.toHaveBeenCalled();
+  });
+
+  it('refuses a leg routeAfter does not clear, persisting nothing', async () => {
+    const refusal = ApiError.badRequest(
+      ApiErrorCode.RouteLegRefused,
+      'The swap routeAfter names did not buy USDT0, which this leg sends.',
+    );
+    const { service, nearIntents, rows } = setup({ routeLeg: refusal });
+    await expect(
+      service.create(prodConsumer, { ...RELAY_DTO, routeAfter }),
+    ).rejects.toBe(refusal);
+    expect(nearIntents.quote).not.toHaveBeenCalled();
+    expect(rows).toHaveLength(0);
+  });
+
+  it('checks no routeAfter when the plan charges nothing to waive', async () => {
+    const { service, nearIntents, routeLegs } = setup();
+    depositAt(nearIntents, DEPOSIT);
+    await service.create(
+      { ...prodConsumer, planSwapFeeBps: 0 },
+      { ...RELAY_DTO, routeAfter },
+    );
+    expect(routeLegs.verify).not.toHaveBeenCalled();
+    expect(routeLegs.claim).not.toHaveBeenCalled();
   });
 });
 

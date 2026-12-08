@@ -58,6 +58,11 @@ process.env.WALLET_AUTH_OIDC_CLIENT_SECRET = '';
 process.env.EXPLORER_OIDC_ISSUER =
   'https://auth.example.test/application/o/explorer/';
 process.env.EXPLORER_OIDC_CLIENT_ID = 'explorer-e2e';
+// No Authentik API token either: env validation refuses one without the issuer,
+// and a developer's .env carries one to manage the wallet apps' own sources.
+process.env.WALLET_AUTH_AUTHENTIK_API_TOKEN = '';
+// Nor its sources: env validation refuses sources without the issuer.
+process.env.WALLET_AUTH_OIDC_SOURCES = '';
 // The key that seals a sign-in session token. Without it every route that seals or
 // opens one answers 503 `misconfigured`, so a suite asserting how a bad token is
 // refused would only ever see the missing configuration.
@@ -67,7 +72,7 @@ process.env.WALLET_AUTH_SESSION_SECRET =
 // through the real loader, signature check and registry. Pinned for the same
 // reason as the rest: a developer's .env may enable others, or none.
 process.env.PLUGINS_ENABLED =
-  'example,blindpay,defindex,eldorado,koywe,trustless-work';
+  'example,blindpay,defindex,eldorado,koywe,manteca,trustless-work';
 // No DeFindex key: the guards suite asserts `503 misconfigured`, and a developer's
 // .env usually carries a real key, which would send the suites to DeFindex. The
 // binding suite replaces DefindexClient instead. Empty rather than deleted, for
@@ -102,7 +107,6 @@ process.env.PUBLIC_API_KEY_PROD = '';
 // No sender and no APISIX admin: a developer's .env may point at real ones, and a
 // suite must never send mail or write the gateway. Empty rather than deleted, for
 // the same dotenv reason as above; in pairs, because identity-env refuses half.
-process.env.MAIL_RESEND_API_KEY = '';
 process.env.MAIL_SMTP_HOST = '';
 process.env.MAIL_FROM = '';
 process.env.APISIX_ADMIN_URL = '';
@@ -167,3 +171,14 @@ process.env.KOYWE_ALIAS = '';
 process.env.KOYWE_CVU = '';
 process.env.KOYWE_MIN_ARS = '1000';
 process.env.KOYWE_MAX_ARS = '5000000';
+
+// Local payments (native plugin `manteca`): a fixture sandbox environment and
+// no production one, so a production key is answered `503 misconfigured` and
+// a developer's real keys never reach a suite.
+process.env.MANTECA_API_URL = 'https://api.manteca.example';
+process.env.MANTECA_API_KEY = '';
+process.env.MANTECA_WEBHOOK_SECRET = '';
+process.env.MANTECA_SANDBOX_API_URL = 'https://sandbox.manteca.example';
+process.env.MANTECA_SANDBOX_API_KEY = 'e2e-manteca-sandbox-key';
+process.env.MANTECA_SANDBOX_WEBHOOK_SECRET =
+  'e2e-manteca-webhook-secret-e2e-manteca-webhook-secret';

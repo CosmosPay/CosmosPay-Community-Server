@@ -12,6 +12,7 @@ import { EXPLORER_ACTIVITY_LIMIT } from '@/explorer/explorer.constants';
 import { WalletKeysService } from '@/gateway-keys/wallet-keys.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import { normalizeEmail } from '@/wallet-auth/wallet-auth-core';
+import { COSMOS_REALM } from '@/wallet-apps/wallet-apps.constants';
 
 /**
  * `GET /v1/explorer/account`: the Cosmos Wallet account behind an explorer
@@ -43,7 +44,14 @@ export class ExplorerAccountService {
     if (claims.emailVerified !== true) return emptyAccount();
 
     const account = await this.prisma.walletAccount.findUnique({
-      where: { email: normalizeEmail(claims.email) },
+      // The Cosmos Pay Wallet's own account: a wallet app's realm is that app's
+      // users, never the person signed in to the explorer.
+      where: {
+        realm_email: {
+          realm: COSMOS_REALM,
+          email: normalizeEmail(claims.email),
+        },
+      },
       // Chain and address only: never the sealed box, the name or the method.
       select: {
         id: true,

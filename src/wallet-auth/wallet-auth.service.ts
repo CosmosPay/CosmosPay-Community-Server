@@ -21,6 +21,20 @@ import { MailerService } from '@/mailer/mailer.service';
 import { minutesUntil, renderLoginCodeEmail } from '@/mailer/wallet-emails';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
+  WalletAppsService,
+  type AppRequest,
+  type SignInApp,
+} from '@/wallet-apps/wallet-apps.service';
+import {
+  appIdOfRealm,
+  isOauthMethod,
+  realmOf,
+} from '@/wallet-apps/wallet-app-rules';
+import {
+  COSMOS_REALM,
+  WALLET_APP_OAUTH_METHOD_LABELS as OAUTH_METHOD_LABEL,
+} from '@/wallet-apps/wallet-apps.constants';
+import {
   fetchAccountSigners,
   parseAccountSigners,
   signedByCurrentSigner,
@@ -43,6 +57,7 @@ import {
 import {
   PROVIDER_ENDPOINTS,
   PROVIDER_WIRE,
+  appSessionMessage,
   authorizationUrl,
   sourceFlowUrl,
   authentikProvedInbox,
@@ -78,6 +93,7 @@ import {
 import {
   ClaimWalletOauthDto,
   FinishWalletSignInDto,
+  RenewWalletAppTokenDto,
   ReplaceWalletBackupDto,
   SponsorRecoverySetupDto,
   StartWalletEmailDto,
@@ -201,7 +217,13 @@ export class WalletAuthService {
     private readonly mailer: MailerService,
     private readonly walletKeys: WalletKeysService,
     private readonly backupCipher: BackupCipher,
+    private readonly walletApps: WalletAppsService,
   ) {}
+
+  /** The app a request comes from, checked; null for the Cosmos Pay Wallet. */
+  private resolveApp(client: AppRequest = {}): Promise<SignInApp | null> {
+    return this.walletApps.resolveForSignIn(client.appId, client.origin);
+  }
 
   private get settings() {
     return this.config.get('walletAuth', { infer: true });
@@ -233,7 +255,85 @@ export class WalletAuthService {
    * compiled-in list is how a self-hosted deployment with no Google credentials
    * shows a Google button that dies at the consent screen.
    */
-  providers(): {
+  async providers(client: AppRequest = {}): Promise<{
+    providers: string[];
+    sources: { id: string; name: string }[];
+    email: boolean;
+    mfaSettingsUrl: string | null;
+    chains?: string[];
+  }> {
+    const app = await this.resolveApp(client);
+    const doors = this.deploymentDoors();
+    if (!app) return doors;
+    return {
+      // Never a direct provider: those hold Cosmos's own Google and GitHub
+      // credentials. Nor Authentik's own login page, which lists every door the
+      // operator has, not the app's: an app starts Authentik only at a source.
+      providers: [],
+      sources: this.appSources(app, doors.sources),
+      email: doors.email && app.methods.includes('email'),
+      mfaSettingsUrl: null,
+      // The wallets to make: the app's chains, and no other (`finish`).
+      chains: app.chains,
+    };
+  }
+
+  /**
+   * The sources an app's users see, each under the method's name: Cosmos Pay's
+   * own sign-in by default, the deployment's source of that name, so an app works
+   * with nothing to set up (product owner, 2026-12-06: "simplemente usa la de
+   * cosmos"); Google or GitHub through the app's own source instead once its
+   * developer saved a client of their own. Only what the app enabled, and only
+   * through Authentik.
+   */
+  private appSources(
+    app: SignInApp,
+    deployment: { id: string; name: string }[],
+  ): { id: string; name: string }[] {
+    if (!this.credentials(WalletAuthProvider.AUTHENTIK)) return [];
+    const out: { id: string; name: string }[] = [];
+    for (const method of app.methods) {
+      if (isOauthMethod(method) && app.oauthSources[method]) {
+        out.push({ id: method, name: OAUTH_METHOD_LABEL[method] });
+      } else if (method !== 'email') {
+        const source = deployment.find((s) => s.id === method);
+        if (source) out.push(source);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The Authentik source a sign-in starts at, from the source the wallet named.
+   * In an app, a method it enabled: Google or GitHub become the app's own source
+   * when it has one, anything else the deployment's source of that name. Outside an app,
+   * one of the deployment's sources as `providers()` listed them. Never a slug
+   * taken on trust, which would open whatever flow its name points at.
+   */
+  private sourceFor(app: SignInApp | null, source: string): string {
+    const refuse = (message: string) =>
+      ApiError.badRequest(ApiErrorCode.WalletProviderUnavailable, message);
+    const deployment = (this.settings.oidc.sources ?? []).some(
+      (s) => s.slug === source,
+    );
+    if (!app) {
+      if (!deployment) throw refuse(`Unknown sign-in source: ${source}`);
+      return source;
+    }
+    if (!(app.methods as string[]).includes(source)) {
+      throw refuse('That sign-in method is not enabled for this app.');
+    }
+    if (isOauthMethod(source) && app.oauthSources[source]) {
+      return app.oauthSources[source];
+    }
+    if (source === 'email' || !deployment) {
+      throw refuse(`Unknown sign-in source: ${source}`);
+    }
+    return source;
+  }
+
+  /** Every door this deployment has, before any app narrows it. */
+  private deploymentDoors(): {
     providers: string[];
     sources: { id: string; name: string }[];
     email: boolean;
@@ -284,7 +384,8 @@ export class WalletAuthService {
    * browser — the verifier behind `codeChallenge` stays on the device and is
    * what redemption actually requires.
    */
-  async startOauth(dto: StartWalletOauthDto) {
+  async startOauth(dto: StartWalletOauthDto, client: AppRequest = {}) {
+    const app = await this.resolveApp(client);
     const provider = providerFromWire(dto.provider);
     if (!provider) {
       throw ApiError.badRequest(
@@ -300,25 +401,37 @@ export class WalletAuthService {
         `${PROVIDER_WIRE[provider]} sign-in is not configured on this deployment.`,
       );
     }
-    // A source is one of Authentik's, as `providers()` listed them — never a slug
-    // taken on trust, which would open whatever flow its name points at.
-    const source = dto.source?.trim() || null;
-    if (
-      source &&
-      (provider !== WalletAuthProvider.AUTHENTIK ||
-        !(this.settings.oidc.sources ?? []).some((s) => s.slug === source))
-    ) {
+    const named = dto.source?.trim() || null;
+    if (named && provider !== WalletAuthProvider.AUTHENTIK) {
       throw ApiError.badRequest(
         ApiErrorCode.WalletProviderUnavailable,
-        `Unknown sign-in source: ${source}`,
+        `Unknown sign-in source: ${named}`,
       );
     }
+    // In an app, only through one of the sources `providers()` listed for it:
+    // never a direct provider (Cosmos's own credentials), never Authentik's own
+    // login page (every door the operator has).
+    if (app && !named) {
+      throw ApiError.badRequest(
+        ApiErrorCode.WalletProviderUnavailable,
+        'That sign-in method is not enabled for this app.',
+      );
+    }
+    const source = named ? this.sourceFor(app, named) : null;
     const baseUrl = this.requireBaseUrl();
     const returnTo = dto.returnTo?.trim() || null;
-    if (returnTo && !isReturnUrlAllowed(returnTo, this.settings.returnUrls)) {
+    if (
+      returnTo &&
+      !isReturnUrlAllowed(
+        returnTo,
+        app ? app.returnUrls : this.settings.returnUrls,
+      )
+    ) {
       throw ApiError.badRequest(
         ApiErrorCode.WalletReturnUrlNotAllowed,
-        'returnTo is not one of this deployment’s wallet return URLs (WALLET_AUTH_RETURN_URLS).',
+        app
+          ? 'returnTo is not one of this app’s return URLs.'
+          : 'returnTo is not one of this deployment’s wallet return URLs (WALLET_AUTH_RETURN_URLS).',
       );
     }
 
@@ -348,6 +461,7 @@ export class WalletAuthService {
     await this.prisma.walletAuthHandshake.create({
       data: {
         state,
+        realm: realmOf(app),
         provider,
         codeChallenge: dto.codeChallenge,
         status: WalletAuthHandshakeStatus.PENDING,
@@ -403,8 +517,8 @@ export class WalletAuthService {
     const handshake = await this.prisma.walletAuthHandshake.findUnique({
       where: { state },
     });
-    const target = this.returnTarget(
-      handshake?.provider === provider ? handshake.returnTo : null,
+    const target = await this.returnTarget(
+      handshake?.provider === provider ? handshake : null,
     );
     const outcome = this.callbackOutcome(target, state);
     // A handshake that is not PENDING has already been answered, and answering
@@ -481,10 +595,17 @@ export class WalletAuthService {
    * an operator who removes an entry expects it to stop being redirected to now, not
    * ten minutes from now.
    */
-  private returnTarget(returnTo: string | null): string | null {
-    return returnTo && isReturnUrlAllowed(returnTo, this.settings.returnUrls)
-      ? returnTo
-      : null;
+  private async returnTarget(
+    handshake: { returnTo: string | null; realm: string } | null,
+  ): Promise<string | null> {
+    const returnTo = handshake?.returnTo;
+    if (!returnTo) return null;
+    // The app's own list for an app's handshake (none once the app is disabled),
+    // the deployment's for the Cosmos Pay Wallet's.
+    const allowlist =
+      (await this.walletApps.returnUrlsOf(handshake.realm)) ??
+      this.settings.returnUrls;
+    return isReturnUrlAllowed(returnTo, allowlist) ? returnTo : null;
   }
 
   /** Builds the callback's outcomes for one handshake (`returnTarget`). */
@@ -568,11 +689,15 @@ export class WalletAuthService {
    * unless Authentik's emailed sign-in link already proved that inbox, in the
    * browser of the wallet redeeming it.
    */
-  async claimOauth(dto: ClaimWalletOauthDto) {
+  async claimOauth(dto: ClaimWalletOauthDto, client: AppRequest = {}) {
+    const app = await this.resolveApp(client);
     const handshake = await this.prisma.walletAuthHandshake.findUnique({
       where: { state: dto.state },
     });
     if (!handshake) return { status: 'expired' as const };
+    // Redeemed only in the realm it was opened for. The same answer as a missing
+    // handshake: a `state` from another app tells this caller nothing.
+    if (handshake.realm !== realmOf(app)) return { status: 'expired' as const };
 
     if (handshake.status === WalletAuthHandshakeStatus.PENDING) {
       return handshake.expiresAt.getTime() < Date.now()
@@ -625,10 +750,11 @@ export class WalletAuthService {
       name: handshake.name,
       avatar: handshake.avatar,
       method: methodOfProvider(handshake.provider),
+      app: appIdOfRealm(handshake.realm),
     };
 
     const account = await this.prisma.walletAccount.findUnique({
-      where: { email },
+      where: { realm_email: { realm: handshake.realm, email } },
       include: { backups: { orderBy: { updatedAt: 'desc' } } },
     });
 
@@ -658,7 +784,11 @@ export class WalletAuthService {
     // collects it. Only the inbox answers "who opened the sign-in". And an email
     // the provider never confirmed is not proven at all until the inbox answers.
     if (account || dto.purpose === 'recovery' || !handshake.emailVerified) {
-      const sent = await this.mintLoginCode(identity, handshake.idToken);
+      const sent = await this.mintLoginCode(
+        identity,
+        handshake.idToken,
+        app?.name ?? null,
+      );
       return {
         status: 'verify_email' as const,
         claimToken: sent.claimToken,
@@ -675,21 +805,33 @@ export class WalletAuthService {
   /* --------------------------------- email -------------------------------- */
 
   /** Start an email sign-in: a code to the mailbox, a claim token to the device. */
-  async startEmail(dto: StartWalletEmailDto) {
+  async startEmail(dto: StartWalletEmailDto, client: AppRequest = {}) {
+    const app = await this.resolveApp(client);
+    if (app && !app.methods.includes('email')) {
+      throw ApiError.badRequest(
+        ApiErrorCode.WalletProviderUnavailable,
+        'That sign-in method is not enabled for this app.',
+      );
+    }
     const email = normalizeEmail(dto.email);
     await this.assertCanSendCode(email);
 
     const existing = await this.prisma.walletAccount.findUnique({
-      where: { email },
+      where: { realm_email: { realm: realmOf(app), email } },
       select: { name: true, avatar: true },
     });
 
-    const sent = await this.mintLoginCode({
-      email,
-      name: existing?.name ?? null,
-      avatar: existing?.avatar ?? null,
-      method: WalletAuthMethod.EMAIL,
-    });
+    const sent = await this.mintLoginCode(
+      {
+        email,
+        name: existing?.name ?? null,
+        avatar: existing?.avatar ?? null,
+        method: WalletAuthMethod.EMAIL,
+        app: app?.id ?? null,
+      },
+      null,
+      app?.name ?? null,
+    );
     return {
       claimToken: sent.claimToken,
       expiresInSeconds: sent.expiresInSeconds,
@@ -746,6 +888,7 @@ export class WalletAuthService {
   private async mintLoginCode(
     identity: WalletAuthIdentity,
     idToken: string | null = null,
+    appName: string | null = null,
   ) {
     const claimToken = randomToken();
     const code = sixDigitCode();
@@ -753,6 +896,7 @@ export class WalletAuthService {
 
     await this.prisma.walletLoginCode.create({
       data: {
+        realm: identity.app ?? COSMOS_REALM,
         email: identity.email,
         name: identity.name,
         avatar: identity.avatar,
@@ -765,7 +909,13 @@ export class WalletAuthService {
       },
     });
 
-    await this.deliverCode(identity.email, identity.name, code, expiresAt);
+    await this.deliverCode(
+      identity.email,
+      identity.name,
+      code,
+      expiresAt,
+      appName,
+    );
 
     return {
       claimToken,
@@ -779,11 +929,14 @@ export class WalletAuthService {
    * The attempt is counted BEFORE the comparison and as part of the same
    * conditional update, so concurrent guesses cannot both read a clean counter.
    */
-  async verifyEmail(dto: VerifyWalletEmailDto) {
+  async verifyEmail(dto: VerifyWalletEmailDto, client: AppRequest = {}) {
+    const app = await this.resolveApp(client);
     const row = await this.prisma.walletLoginCode.findUnique({
       where: { claimHash: sha256Hex(dto.claimToken) },
     });
-    if (!row) return { status: 'expired' as const };
+    // Answered only in the realm it was sent for, before a guess is counted.
+    if (!row || row.realm !== realmOf(app))
+      return { status: 'expired' as const };
     if (row.status === WalletLoginCodeStatus.LOCKED) {
       return { status: 'locked' as const };
     }
@@ -833,9 +986,10 @@ export class WalletAuthService {
       name: row.name,
       avatar: row.avatar,
       method: row.via,
+      app: appIdOfRealm(row.realm),
     };
     const account = await this.prisma.walletAccount.findUnique({
-      where: { email: row.email },
+      where: { realm_email: { realm: row.realm, email: row.email } },
       include: { backups: { orderBy: { updatedAt: 'desc' } } },
     });
     // The inbox is proven now, so a provider ID token carried here may go out.
@@ -907,7 +1061,12 @@ export class WalletAuthService {
    * claim about a mailbox with no key behind it, and a signature without a token
    * is a key with no proven owner.
    */
-  async finish(sessionToken: string, dto: FinishWalletSignInDto) {
+  async finish(
+    sessionToken: string,
+    dto: FinishWalletSignInDto,
+    client: AppRequest = {},
+  ) {
+    const app = await this.resolveApp(client);
     const identity = readSessionToken(
       sessionToken,
       this.requireSessionSecret(),
@@ -918,6 +1077,15 @@ export class WalletAuthService {
         'This sign-in has expired. Start again.',
       );
     }
+    // A session proves an inbox to ONE realm. Finishing it in another would open
+    // an account there on a proof made somewhere else.
+    if ((identity.app ?? null) !== (app?.id ?? null)) {
+      throw ApiError.unauthorized(
+        ApiErrorCode.WalletSessionInvalid,
+        'This sign-in was started for another app. Start again.',
+      );
+    }
+    const realm = realmOf(app);
 
     if (!signedAtFresh(dto.signedAt)) {
       throw ApiError.badRequest(
@@ -926,7 +1094,13 @@ export class WalletAuthService {
       );
     }
     const { chain, address } = accountOf(dto);
-    const message = finishMessage(identity.email, address, dto.signedAt, chain);
+    const message = finishMessage(
+      identity.email,
+      address,
+      dto.signedAt,
+      chain,
+      app?.id ?? null,
+    );
     if (
       !(await this.signedForAccount(
         chain,
@@ -950,9 +1124,30 @@ export class WalletAuthService {
     }
 
     const existing = await this.prisma.walletAccount.findUnique({
-      where: { email: identity.email },
+      where: { realm_email: { realm, email: identity.email } },
       include: { backups: { orderBy: { updatedAt: 'desc' } } },
     });
+
+    // An app's users hold wallets on the app's chains (product owner,
+    // 2026-12-06): a NEW wallet anywhere else is refused. One the account
+    // already has is not, whatever its chain, so removing a chain from the app
+    // locks nobody out; the token just stops listing it.
+    if (
+      app &&
+      !app.chains.includes(chain) &&
+      !(
+        existing &&
+        ((existing.chain === chain && existing.address === address) ||
+          existing.backups.some(
+            (b) => b.chain === chain && b.address === address,
+          ))
+      )
+    ) {
+      throw ApiError.badRequest(
+        ApiErrorCode.WalletAppChainNotAllowed,
+        `This app’s users hold wallets on ${app.chains.join(', ')} only. Make the wallet on one of those chains.`,
+      );
+    }
 
     // One box per wallet: a backup for another address is ADDED beside the ones
     // the account keeps, never written over them — the box that used to be
@@ -976,8 +1171,9 @@ export class WalletAuthService {
 
     const name = fallbackName(identity.email, identity.name);
     const account = await this.prisma.walletAccount.upsert({
-      where: { email: identity.email },
+      where: { realm_email: { realm, email: identity.email } },
       create: {
+        realm,
         email: identity.email,
         name,
         avatar: identity.avatar,
@@ -1016,6 +1212,27 @@ export class WalletAuthService {
       });
     }
 
+    // An app's user gets no gateway credential: the app's backend has its own
+    // keys, and what it needs from this sign-in is who the user is, as a token it
+    // can verify.
+    if (app) {
+      const user = await this.walletApps.recordUser(app.id, account.id);
+      const backups = await this.prisma.walletBackup.findMany({
+        where: { walletAccountId: account.id },
+        orderBy: { updatedAt: 'desc' },
+        select: { chain: true, address: true },
+      });
+      return {
+        status: 'ready' as const,
+        account: existing ? ('linked' as const) : ('created' as const),
+        userId: user.id,
+        ...(await this.walletApps.issueIdentityToken(app, user.id, {
+          ...account,
+          backups,
+        })),
+      };
+    }
+
     // Minted (or found) in APISIX directly — no other service is in this path.
     const keys = await this.walletKeys.provision({
       accountId: account.id,
@@ -1039,7 +1256,8 @@ export class WalletAuthService {
    * the credential, and the challenge covers the box's hash so one signature
    * stores exactly one box.
    */
-  async replaceBackupBox(dto: ReplaceWalletBackupDto) {
+  async replaceBackupBox(dto: ReplaceWalletBackupDto, client: AppRequest = {}) {
+    const app = await this.resolveApp(client);
     if (!signedAtFresh(dto.signedAt)) {
       throw ApiError.badRequest(
         ApiErrorCode.WalletSignatureInvalid,
@@ -1053,7 +1271,13 @@ export class WalletAuthService {
       );
     }
     const { chain, address } = accountOf(dto);
-    const message = backupMessage(address, dto.box, dto.signedAt, chain);
+    const message = backupMessage(
+      address,
+      dto.box,
+      dto.signedAt,
+      chain,
+      app?.id ?? null,
+    );
     if (
       !(await this.signedForAccount(
         chain,
@@ -1072,8 +1296,10 @@ export class WalletAuthService {
     // Scoped to the address that signed, which is what makes the signature the
     // credential: a valid signature by A can only ever move A's own box — and
     // only on A's chain, since one ed25519 key is an address on two.
+    // And only in the realm the request is for: one key can back up a wallet in
+    // two apps, and each box is opened by that app's own password.
     const backup = await this.prisma.walletBackup.findFirst({
-      where: { chain, address },
+      where: { chain, address, walletAccount: { realm: realmOf(app) } },
       select: { id: true },
     });
     if (!backup) {
@@ -1093,6 +1319,76 @@ export class WalletAuthService {
       ...updated,
       // The field's original name, kept for the wallets that read it.
       stellarAddress: updated.address,
+    };
+  }
+
+  /* ------------------------------ app tokens ------------------------------- */
+
+  /**
+   * A new identity token for a wallet app's user, with no email.
+   *
+   * The credential is the key `finish` attached to the account: a signature over
+   * `appSessionMessage`, checked like any other (a recovered Stellar account's
+   * current signer included). So the device that holds the wallet stays signed
+   * in to the app for as long as it holds the key, and nothing is stored to make
+   * that so: no refresh token sits in a table or in the browser.
+   */
+  async renewAppToken(dto: RenewWalletAppTokenDto, client: AppRequest = {}) {
+    const app = await this.resolveApp(client);
+    if (!app) {
+      throw ApiError.badRequest(
+        ApiErrorCode.WalletAppUnavailable,
+        'Send X-Cosmos-App: identity tokens are issued for wallet apps only.',
+      );
+    }
+    if (!signedAtFresh(dto.signedAt)) {
+      throw ApiError.badRequest(
+        ApiErrorCode.WalletSignatureInvalid,
+        'The signed timestamp is outside the accepted window.',
+      );
+    }
+    const { chain, address } = accountOf(dto);
+    const message = appSessionMessage(app.id, address, dto.signedAt, chain);
+    if (
+      !(await this.signedForAccount(
+        chain,
+        address,
+        message,
+        dto.signature,
+        dto.network,
+      ))
+    ) {
+      throw ApiError.badRequest(
+        ApiErrorCode.WalletSignatureInvalid,
+        'The signature does not verify against that account.',
+      );
+    }
+    // The signature first, the lookup after: without the key, nobody learns
+    // whether an address has an account in this app.
+    const account = await this.prisma.walletAccount.findFirst({
+      where: {
+        realm: app.id,
+        OR: [{ chain, address }, { backups: { some: { chain, address } } }],
+      },
+      orderBy: { updatedAt: 'desc' },
+      include: {
+        backups: {
+          orderBy: { updatedAt: 'desc' },
+          select: { chain: true, address: true },
+        },
+      },
+    });
+    if (!account) {
+      throw ApiError.notFound(
+        'No account in this app is attached to that wallet.',
+        ApiErrorCode.WalletAccountMismatch,
+      );
+    }
+    const user = await this.walletApps.recordUser(app.id, account.id);
+    return {
+      status: 'ok' as const,
+      userId: user.id,
+      ...(await this.walletApps.issueIdentityToken(app, user.id, account)),
     };
   }
 
@@ -1381,6 +1677,14 @@ export class WalletAuthService {
         'This sign-in has expired. Start again.',
       );
     }
+    // The sponsor pays from the operator's own reserve, for the operator's own
+    // wallet. A wallet app's user signs in on someone else's product.
+    if (identity.app) {
+      throw ApiError.conflict(
+        ApiErrorCode.WalletRecoverySetupRefused,
+        'Sponsored recovery setup is only for Cosmos Pay Wallet accounts.',
+      );
+    }
 
     const [a, b] = dto.signers;
     if (
@@ -1502,6 +1806,7 @@ export class WalletAuthService {
     name: string | null,
     code: string,
     expiresAt: Date,
+    appName: string | null = null,
   ): Promise<void> {
     if (!this.mailer.configured) {
       throw ApiError.unavailable(
@@ -1513,6 +1818,7 @@ export class WalletAuthService {
       name: fallbackName(email, name),
       code,
       minutes: minutesUntil(expiresAt),
+      appName,
     });
     try {
       await this.mailer.send({ to: email, ...msg });

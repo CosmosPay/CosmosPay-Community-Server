@@ -176,6 +176,19 @@ class EnvironmentVariables {
   })
   USDT0_FEE_WRAPPER?: string;
 
+  /**
+   * The USDC bridge's public attestation API (`/v1/cctp`). Unset uses the
+   * mainnet one; it takes no key.
+   */
+  @IsOptional()
+  @IsUrl(URL_OPTIONS)
+  CCTP_IRIS_API_URL?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  CCTP_IRIS_TIMEOUT_MS?: number;
+
   @IsOptional()
   @IsString()
   STELLAR_BASE_FEE?: string;
@@ -766,6 +779,37 @@ class EnvironmentVariables {
   @ValidateIf(isSet)
   @IsIn(['USDC', 'USDT', 'usdc', 'usdt'])
   KOYWE_SANDBOX_TOKEN?: string;
+
+  // --- Local payments (native plugin `manteca`) ---
+  // The types only. Every value is optional: a network whose API key or
+  // webhook secret is missing serves nothing. That the two webhook secrets
+  // differ is checked when the plugin boots (`assertMantecaConfigConsistent`).
+  @ValidateIf(isSet)
+  @IsUrl(URL_OPTIONS)
+  MANTECA_API_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  MANTECA_API_KEY?: string;
+
+  /** Chosen by the operator and registered with the provider: long and random. */
+  @ValidateIf(isSet)
+  @IsString()
+  @MinLength(32)
+  MANTECA_WEBHOOK_SECRET?: string;
+
+  @ValidateIf(isSet)
+  @IsUrl(URL_OPTIONS)
+  MANTECA_SANDBOX_API_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  MANTECA_SANDBOX_API_KEY?: string;
+
+  @ValidateIf(isSet)
+  @IsString()
+  @MinLength(32)
+  MANTECA_SANDBOX_WEBHOOK_SECRET?: string;
 
   /** Let Cosmos Pay's own merchant (KOYWE_MERCHANT_ID) take the requests of sellers without an account. */
   @ValidateIf(isSet)

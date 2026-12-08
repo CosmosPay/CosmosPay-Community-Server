@@ -80,6 +80,8 @@ src/
   payment-intents/                payment intents on Stellar, Solana and Monad: controller, service, DTOs,
                                   per-chain link builders and verifiers, the observer — emits events
                                   + GET /v1/payment-links/{id}: the payer's view, read with no API key
+  checkout-sessions/              checkout sessions : un achat proposé de toutes les façons dont le commerçant peut être payé,
+                                  un webhook ; GET /v1/payment-links/checkout-sessions/{id} : la vue de l'acheteur, sans clé
   chains/                         chain list, per-chain address rules, units, message signatures, JSON-RPC
   solana/                         Solana RPC client (cluster-checked), Solana Pay links
   evm/                            EVM RPC client for Monad (chain-id-checked), EIP-681 links
@@ -95,6 +97,10 @@ src/
                                   a treasury, cUSD and treasury-setup script support
   usdt0/                          USDT0 from Stellar to EVM networks through LayerZero's OFT: routes, quote,
                                   build + relay the Soroban `send`, status from the ledger and LayerZero Scan
+  cctp/                           USDC from Stellar through Circle CCTP V2 + Forwarding Service: routes, quote,
+                                  build + relay the router `exec` (commission, approve, burn), status from Iris
+  route-legs/                     chained routes charge the plan commission once: a later leg names the leg that
+                                  paid (`routeAfter`), checked against it and claimed once (`route_leg`)
   zk-payments/                    private payments: confidential transfers on Cosmos Pay's token, verified on-chain;
                                   the confidential token SDK is loaded only by confidential-sdk.ts
   liquidity-pools/                AMM deposit/withdraw, pool + position reads, cost basis + commission on gain
@@ -109,7 +115,10 @@ src/
                                   to the new device's key, released once to the code on the old device's screen
   explorer/                       GET /v1/explorer/account: the Cosmos Wallet wallets and latest activity of the
                                   person signed in to the Cosmos Explorer, behind the explorer's own access token
-  mailer/                         this service's own sender (Resend): sign-in and recovery codes
+  wallet-apps/                    applications de portefeuille : les applications propres à une organisation, qui
+                                  connectent leurs utilisateurs avec la connexion du portefeuille (registre, origines,
+                                  utilisateurs par application, jetons d’identité et leur jeu de clés)
+  mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
   gateway-keys/                   mints wallet accounts' keys in APISIX (admin client, consumer forwarder)
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
@@ -124,6 +133,8 @@ src/
     eldorado/                     on-ramp et off-ramp P2P : monnaie locale et stablecoins sur El Dorado (Arbitrum)
     koywe/                        virements bancaires en ARS pour les encaissements par QR : comptes vendeurs (KYB hébergé),
                                   instructions de dépôt, webhook signé du partenaire, conversion vers le token, balayage
+    manteca/                      paiements locaux en Amérique latine : la vérification d'identité du titulaire
+                                  chez le partenaire de paiements régionaux, le webhook signé du partenaire
     trustless-work/               protected payments on Trustless Work (Stellar): client, envelope checks,
                                   sync / expiry / deadline jobs, the keyless buyer routes, admin/
   health/                         liveness/readiness probes (@Public)
@@ -135,6 +146,7 @@ prisma/schema.prisma              Consumer, PaymentIntent, Swap, ChainSwap, Cros
                                   AdminAuditLog, Alias, AliasAddress,
                                   AliasChallenge, AliasRecovery, ZkPayment, Usdt0Transfer,
                                   EasyRecoverySession
+                                  WalletApp, WalletAppUser
                                   PluginInstallation, PluginRecord
                                   ProtectedPayment, ProtectedPaymentTransaction
                                   OnrampP2pSession
@@ -165,9 +177,11 @@ régénéré à partir des contrôleurs et des DTO à chaque exécution de la CI
 | ---------------------- | ------------------------ | -------------------------------------------------------- |
 | Intentions de paiement | `/v1/payment-intents`    | Intentions `pay` sur Stellar (SEP-7), Solana (Solana Pay) et Monad (EIP-681), `tx` SEP-7, validation, observateur on-chain |
 | Liens de paiement      | `/v1/payment-links`      | Une intention de paiement telle que la voit le payeur, pour les pages de paiement hébergées, et un encaissement P2P en monnaie locale (`/fiat/{id}`) — sans clé API (`@Public`) |
+| Checkout sessions | `/v1/checkout/sessions` | Un achat proposé de toutes les façons dont vous pouvez être payé, un webhook ; la page de l'acheteur lit `/v1/payment-links/checkout-sessions/{id}` (`@Public`) |
 | Swaps                  | `/v1/swaps`              | Cotation path-payment, construction du XDR non signé, soumission du XDR signé · Solana via Jupiter, Monad via Kuru Flow |
 | Swaps inter-chaînes | `/v1/cross-chain-swaps` | Entre 35 réseaux via NEAR Intents (Stellar, Solana, Monad, chaînes EVM, Bitcoin et les monnaies UTXO, ...) : cotation, adresse de dépôt, statut |
 | USDT0                  | `/v1/usdt0`              | USDT0 depuis Stellar vers 21 réseaux EVM via LayerZero (USDT natif sur Ethereum), mainnet uniquement : cotation, construction, soumission, statut |
+| Pont USDC              | `/v1/cctp`               | USDC depuis Stellar vers de l'USDC natif sur 8 réseaux (EVM et Solana) via Circle CCTP V2, mainnet uniquement : cotation, construction, soumission, statut |
 | Paiements privés       | `/v1/zk-payments`        | Paiements confidentiels sur le jeton confidentiel de Cosmos Pay (montant masqué on-chain, commission de 0,18 %), testnet uniquement pour l'instant |
 | Checkout privé         | `/v1/zk-checkout`        | La moitié d'un paiement privé côté payeur : le lire, le confirmer, la configuration réseau (`@Public`) |
 | Pools de liquidité     | `/v1/liquidity-pools`    | Dépôt / retrait AMM, positions, commission sur le gain   |
@@ -183,6 +197,7 @@ régénéré à partir des contrôleurs et des DTO à chaque exécution de la CI
 | Connexion du portefeuille | `/v1/wallet` | Google / GitHub / code par e-mail, et la sauvegarde chiffrée de la seed |
 | Récupération facile | `/v1/wallet/easy-recovery` | Déplacer un portefeuille entre deux appareils par une boîte aux lettres de cinq minutes que ce service ne peut pas ouvrir |
 | Explorer | `/v1/explorer` | Les portefeuilles Cosmos Wallet et l'activité récente de la personne connectée au Cosmos Explorer, derrière le jeton d'accès propre à l'explorer (`@Public`) |
+| Applications de portefeuille | `/v1/wallet-apps` | Votre propre application connecte ses utilisateurs avec la connexion du portefeuille (non custodial) : registre, utilisateurs, clés des jetons d'identité |
 | Actifs                 | `/v1/assets`             | Registre d'actifs sélectionnés, par réseau               |
 | Clé publique           | `/v1/public-key`         | La clé API publique partagée, servie sans clé (`@Public`) |
 | Paiements protégés | `/v1/protected-payments` | Paiements retenus dans un contrat Trustless Work jusqu'à la livraison (USDC sur Stellar, 1,95 %) : créer, expédier, approuver, libérer, contester |
@@ -226,6 +241,9 @@ Les chemins utilisent la forme OpenAPI `{param}`.
 | POST | `/v1/admin/receivers/{id}/tos` | console de la plateforme |  |
 | GET | `/v1/admin/summary` | console de la plateforme |  |
 | GET | `/v1/admin/swaps` | console de la plateforme |  |
+| GET | `/v1/admin/wallet-apps` | console de la plateforme |  |
+| POST | `/v1/admin/wallet-apps/{id}/approve` | console de la plateforme |  |
+| POST | `/v1/admin/wallet-apps/{id}/reject` | console de la plateforme |  |
 | GET | `/v1/aliases` | `payments:read` |  |
 | POST | `/v1/aliases` | `payments:write` |  |
 | GET | `/v1/aliases/availability/{name}` | `payments:read` | ✓ |
@@ -240,6 +258,10 @@ Les chemins utilisent la forme OpenAPI `{param}`.
 | GET | `/v1/assets` | — | ✓ |
 | GET | `/v1/balances` | `payments:read` |  |
 | POST | `/v1/blindpay/webhooks` | aucun — `@Public()`, signature Svix |  |
+| GET | `/v1/checkout/sessions` | `payments:read` |  |
+| POST | `/v1/checkout/sessions` | `payments:write` |  |
+| GET | `/v1/checkout/sessions/{id}` | `payments:read` |  |
+| POST | `/v1/checkout/sessions/{id}/expire` | `payments:write` |  |
 | GET | `/v1/cross-chain-swaps` | `swaps:read` |  |
 | POST | `/v1/cross-chain-swaps` | `swaps:write` | ✓ |
 | GET | `/v1/cross-chain-swaps/assets` | `swaps:read` | ✓ |
@@ -290,6 +312,22 @@ Les chemins utilisent la forme OpenAPI `{param}`.
 | POST | `/v1/defindex/vaults/{vault}/deposit` | l'un de `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/vaults/{vault}/withdraw` | l'un de `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/submit` | l'un de `liquidity:write`, `swaps:write` |  |
+| GET | `/v1/local-payments/accounts` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/accounts` | `onramp:write` | ✓ |
+| GET | `/v1/local-payments/accounts/{id}` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/accounts/{id}/transfers` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/qr-payments` | `offramp:read` | ✓ |
+| POST | `/v1/local-payments/qr-payments/preview` | `offramp:write` | ✓ |
+| GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | ✓ |
+| POST | `/v1/local-payments/qr-payments/{id}/pay` | `offramp:write` | ✓ |
+| GET | `/v1/local-payments/ramps` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/ramps` | `onramp:write` | ✓ |
+| GET | `/v1/local-payments/ramps/quote` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/ramps/{id}` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/verification` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/verification` | `onramp:write` | ✓ |
+| POST | `/v1/local-payments/verification/documents` | `onramp:write` | ✓ |
+| POST | `/v1/local-payments/webhooks` | aucun : `@Public()`, signé par le partenaire de paiements régionaux ; absent du contrat OpenAPI |  |
 | GET | `/v1/logs` | `payments:read` |  |
 | GET | `/v1/logs/webhooks` | `webhooks:read` |  |
 | GET | `/v1/offramp/p2p/market` | `offramp:read` | ✓ |
@@ -347,6 +385,7 @@ Les chemins utilisent la forme OpenAPI `{param}`.
 | POST | `/v1/payment-links/{id}/deposits` | aucun : `@Public()`, budget par adresse client |  |
 | GET | `/v1/payment-links/{id}/deposits/{depositId}` | aucun : `@Public()`, budget par adresse client |  |
 | POST | `/v1/payment-links/{id}/payer` | aucun : `@Public()`, budget par adresse client |  |
+| GET | `/v1/payment-links/checkout-sessions/{id}` | aucun : `@Public()`, budget par adresse client |  |
 | GET | `/v1/payment-links/fiat/{id}` | aucun : `@Public()`, budget par adresse client |  |
 | POST | `/v1/payment-links/fiat/{id}/sessions` | aucun : `@Public()`, budget par adresse client |  |
 | POST | `/v1/payment-links/fiat/{id}/direct/login` | aucun : `@Public()`, budget par adresse client |  |
@@ -416,6 +455,23 @@ Les chemins utilisent la forme OpenAPI `{param}`.
 | POST | `/v1/usdt0/transfers` | `swaps:write` | ✓ |
 | GET | `/v1/usdt0/transfers/{id}` | `swaps:read` | ✓ |
 | POST | `/v1/usdt0/transfers/{id}/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/routes` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/quote` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/transfers` | `swaps:write` | ✓ |
+| POST | `/v1/cctp/transfers/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/transfers/{hash}` | `swaps:read` | ✓ |
+| GET | `/v1/wallet-apps` | `wallet-apps:read` |  |
+| POST | `/v1/wallet-apps` | `wallet-apps:write` |  |
+| GET | `/v1/wallet-apps/jwks/{id}` | aucun, `@Public()`, budget par adresse client |  |
+| GET | `/v1/wallet-apps/{id}` | `wallet-apps:read` |  |
+| PATCH | `/v1/wallet-apps/{id}` | `wallet-apps:write` |  |
+| DELETE | `/v1/wallet-apps/{id}` | `wallet-apps:write` |  |
+| GET | `/v1/wallet-apps/{id}/users` | `wallet-apps:read` |  |
+| POST | `/v1/wallet-apps/{id}/review` | `wallet-apps:write` |  |
+| GET | `/v1/wallet-apps/{id}/keys` | `wallet-apps:read` |  |
+| POST | `/v1/wallet-apps/{id}/keys/rotate` | `wallet-apps:write` |  |
+| PUT | `/v1/wallet-apps/{id}/oauth/{method}` | `wallet-apps:write` |  |
+| DELETE | `/v1/wallet-apps/{id}/oauth/{method}` | `wallet-apps:write` |  |
 | GET | `/v1/wallet/auth/providers` | `payments:read` | ✓ |
 | POST | `/v1/wallet/auth/oauth/authorize` | `payments:write` | ✓ |
 | GET | `/v1/wallet/auth/oauth/callback/{provider}` | none — `@Public()`, a browser redirect |  |
@@ -424,6 +480,7 @@ Les chemins utilisent la forme OpenAPI `{param}`.
 | POST | `/v1/wallet/auth/email/start` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/email/verify` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/finish` | `payments:write` | ✓ |
+| POST | `/v1/wallet/auth/token` | `payments:write` | ✓ |
 | PUT | `/v1/wallet/backup` | `payments:write` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions` | `payments:write` | ✓ |
 | GET | `/v1/wallet/easy-recovery/sessions/{id}` | `payments:read` | ✓ |
@@ -649,7 +706,7 @@ Types d'événements : `PAYMENT_INTENT_CREATED`, `PAYMENT_INTENT_UPDATED`,
 `SWAP_FAILED`, `LIQUIDITY_CREATED`, `LIQUIDITY_SUBMITTED`, `LIQUIDITY_SUCCEEDED`,
 `LIQUIDITY_FAILED`, `CROSS_CHAIN_SWAP_CREATED`, `CROSS_CHAIN_SWAP_UPDATED`, `CROSS_CHAIN_SWAP_SUCCEEDED`, `CROSS_CHAIN_SWAP_REFUNDED`, `CROSS_CHAIN_SWAP_FAILED`, `CROSS_CHAIN_SWAP_EXPIRED`, plus ceux issus de BlindPay : `RECEIVER_UPDATED`, `PAYIN_CREATED`,
 `PAYIN_UPDATED`, `PAYIN_COMPLETED`, `PAYOUT_CREATED`, `PAYOUT_UPDATED` et
-`PAYOUT_COMPLETED`, ainsi que `ZK_PAYMENT_SUCCEEDED` et ceux des paiements protégés : `PROTECTED_PAYMENT_CREATED`, `PROTECTED_PAYMENT_FUNDED`, `PROTECTED_PAYMENT_SHIPPED`, `PROTECTED_PAYMENT_APPROVED`, `PROTECTED_PAYMENT_RELEASED`, `PROTECTED_PAYMENT_DISPUTED`, `PROTECTED_PAYMENT_RESOLVED`, `PROTECTED_PAYMENT_DEADLINE_PASSED`, `PROTECTED_PAYMENT_EXPIRED`, `PROTECTED_PAYMENT_CANCELLED`. La liste de référence est l'enum `WebhookEventType` dans
+`PAYOUT_COMPLETED`, ainsi que `ZK_PAYMENT_SUCCEEDED` et ceux des paiements protégés : `PROTECTED_PAYMENT_CREATED`, `PROTECTED_PAYMENT_FUNDED`, `PROTECTED_PAYMENT_SHIPPED`, `PROTECTED_PAYMENT_APPROVED`, `PROTECTED_PAYMENT_RELEASED`, `PROTECTED_PAYMENT_DISPUTED`, `PROTECTED_PAYMENT_RESOLVED`, `PROTECTED_PAYMENT_DEADLINE_PASSED`, `PROTECTED_PAYMENT_EXPIRED`, `PROTECTED_PAYMENT_CANCELLED`, et ceux des checkout sessions, `CHECKOUT_SESSION_COMPLETED` et `CHECKOUT_SESSION_EXPIRED`. La liste de référence est l'enum `WebhookEventType` dans
 `prisma/schema.prisma`.
 
 **Corps issus de BlindPay.** `RECEIVER_UPDATED` / `PAYIN_*` / `PAYOUT_*` ne transportent
@@ -1091,6 +1148,16 @@ La route inter-réseaux n'a pas de réseau de test : le lien d'une clé `dev` su
 - **Exploitation.** La trésorerie effectue chaque paiement et remboursement : il lui faut le gas et le stablecoin de test de chaque réseau ; une trésorerie sans fonds fait seulement attendre les dépôts (un transfert qu'elle ne peut pas encore payer n'est pas signé). Sur les réseaux EVM, c'est l'adresse de `SANDBOX_TREASURY_PRIVATE_KEY` ; sur le XRP Ledger, NEAR, Sui et Aptos, c'est une clé propre à chaque réseau, dérivée de celle-ci (HKDF-SHA256 étiqueté avec le réseau), donc aucune autre variable n'est nécessaire. `npm run sandbox:keys -- --out <file>` crée la graine, la trésorerie et une clé de déploiement de cUSD dans un fichier hors du dépôt, `npm run sandbox:status -- --secrets-file <file>` affiche l'adresse et les soldes de la trésorerie sur chaque réseau, et `npm run sandbox:deploy-cusd -- --network bsc --secrets-file <file>` déploie cUSD et affiche l'entrée de `SANDBOX_CUSD_ADDRESSES`. Non configuré, le sandbox est éteint et chaque réseau payé par adresses de dépôt répond `available: false` à une clé `dev`.
 - **Par réseau.** Le XRP Ledger et NEAR demandent une préparation unique dès que la trésorerie détient leur jeton de gas : `npm run sandbox:prepare -- --secrets-file <file>` ajoute la trustline de l'USDC de test sur le XRP Ledger (d'ici là, le paiement d'un payeur vers la trésorerie échoue dans son propre wallet, et il garde ses fonds) et enregistre la trésorerie auprès de l'USDC de test sur NEAR. Sur le XRP Ledger, un paiement attend que le compte du marchand ait une trustline de l'USDC de test (seul ce compte peut l'ajouter) et accepte les paiements sans autorisation de dépôt. Sur NEAR, un compte doit être enregistré auprès du jeton avant de pouvoir le détenir : la trésorerie enregistre chaque compte de dépôt pendant qu'elle attend le payeur, et chaque paiement et remboursement enregistre son destinataire dans la même transaction. Sur Sui, la trésorerie ne dépense que des objets coin : le SUI ou l'USDC de test crédité au solde de son adresse n'est pas dépensé, et `sandbox:status` l'affiche à part. Sui est lu via son service GraphQL, car ses nœuds publics ne répondent plus en JSON-RPC. Les dépôts des payeurs restent sur leurs adresses de dépôt, et sur le XRP Ledger dans la trésorerie (pas encore de balayage).
 
+### Checkout sessions : un achat, toutes les façons de le payer
+
+`POST /v1/checkout/sessions` est un checkout hébergé : le commerçant dit ce qu'il reçoit (`amount` d'un actif sur `chain`, vers son propre `destination`), où va l'acheteur ensuite (`successUrl`, `cancelUrl`) et sa propre `reference`, puis envoie l'acheteur vers `url`. Quelle que soit la façon dont l'acheteur paie, la session se termine `completed` (`CHECKOUT_SESSION_COMPLETED`) ou `expired` (`CHECKOUT_SESSION_EXPIRED`), avec un webhook durable chacun.
+
+- **Méthodes.** Cette version propose `crypto` : le payment intent de la session, payé depuis n'importe quel wallet sur son réseau ou depuis un autre réseau via une adresse de dépôt. Les méthodes fiat arrivent dans des versions ultérieures et apparaissent dans `methods` sans changement côté commerçant.
+- **Un intent par session.** L'intent est créé avec la clé du commerçant sous un mémo tiré de l'id de la session, la clé d'idempotence de l'intent, donc une nouvelle tentative n'en crée jamais un second. La session ne lui survit jamais : `expiresAt` est l'échéance de l'intent, sauf si `expiresInMinutes` demande moins.
+- **Clôture.** Sur le `PAYMENT_INTENT_SUCCEEDED` de l'intent, à chaque lecture, et par un balayage au rythme de l'observateur (`OBSERVER_ENABLED`) qui fait aussi expirer les sessions passées `expiresAt`. Un paiement qui arrive après complète une session `expired` : l'argent est arrivé au commerçant. `POST /v1/checkout/sessions/{id}/expire` annule d'abord l'intent, pour qu'une commande annulée ne puisse pas être payée.
+- **La page.** `GET /v1/payment-links/checkout-sessions/{id}` est la vue de l'acheteur, lue sans clé sous la route sans clé `/v1/payment-links/` : l'uuid de la session est la capacité, et elle ne porte ni `reference`, ni wallet, ni compte.
+- La même `Idempotency-Key` avec les mêmes conditions renvoie la même session ; avec d'autres conditions, `409 idempotency_conflict`. La clé publique partagée est refusée.
+
 ### Connexion du portefeuille sur Solana et Monad
 
 `POST /v1/wallet/auth/finish` et `PUT /v1/wallet/backup` acceptent un `chain`
@@ -1164,6 +1231,140 @@ Pourquoi la clé API publique partagée peut l’appeler :
 Les budgets par route (par adresse client) sont dans
 `src/easy-recovery/easy-recovery.constants.ts`.
 
+### Applications de portefeuille : la connexion pour vos propres utilisateurs
+
+Une application de portefeuille est un produit propre à une organisation, qui
+connecte ses utilisateurs avec la connexion du portefeuille : Google, GitHub,
+X ou Discord via les propres sources Authentik de Cosmos Pay (Google et GitHub
+avec le propre client OAuth de l’application quand elle en apporte un), ou
+un code par e-mail, et qui aboutit à un portefeuille non custodial que seul
+l’appareil de l’utilisateur détient, avec la même seed, les mêmes sauvegardes et
+les mêmes défis que le Cosmos Pay Wallet. L’organisation enregistre l’application
+sous `/v1/wallet-apps` (`wallet-apps:read` / `wallet-apps:write`, limité par le
+`X-Consumer-Org` de la clé ; une clé sans organisation reçoit
+`403 wallet_app_organization_required`, et une organisation a au plus 20
+applications). Les pages de l’application appellent les mêmes routes
+`/v1/wallet/auth/*` avec la clé API publique partagée et `X-Cosmos-App: {appId}`.
+
+- **Deux modes, fixés à la création.** `isolated` : l’application est un realm à part
+  entière, donc une personne a un compte, un portefeuille et un jeu de sauvegardes
+  par application, et le même e-mail dans deux applications correspond à deux
+  inconnus. `shared` : la personne se connecte avec son propre Cosmos Pay Wallet.
+  Pour l’instant, seules les applications `isolated` se connectent : une application
+  `shared` approuvée reçoit `400 wallet_app_unavailable` sur les routes de connexion
+  jusqu’à ce que la partie portefeuille soit livrée.
+- **Une application `shared` doit d’abord être approuvée par Cosmos Pay.** Elle
+  atteint les propres portefeuilles des personnes, donc toutes les organisations n’en
+  obtiennent pas : la création porte `reviewRequest` (ce qu’est l’application et
+  pourquoi elle a besoin du propre portefeuille de la personne, de 20 à 1000
+  caractères) et l’application commence avec `review.status: pending`. Un opérateur
+  l’approuve, ou la rejette avec une note que le développeur lit, depuis la console
+  de la plateforme (`POST /v1/admin/wallet-apps/{id}/approve` et `/reject`, audités,
+  et refusés si l’application a changé depuis que le relecteur l’a lue). D’ici là,
+  les routes de connexion répondent `403 wallet_app_not_approved`. Une application
+  rejetée redemande avec `POST /v1/wallet-apps/{id}/review`, et une application
+  approuvée dont le nom, le logo ou les origines changent repasse en attente : ce qui
+  a été approuvé est ce que les gens voient. Une application `isolated` n’a pas de
+  revue.
+- **Seulement depuis les pages de l’application.** Chaque route qui reçoit
+  `X-Cosmos-App` compare l’`Origin` du navigateur aux `allowedOrigins` de
+  l’application, à l’identique (https, ou http sur localhost), et répond
+  `403 wallet_app_origin_not_allowed` à toute autre page. Les `returnUrls` de
+  l’application remplacent `WALLET_AUTH_RETURN_URLS` pour ses callbacks OAuth.
+  `status: disabled` arrête toute connexion et tout renouvellement de jeton et
+  conserve les utilisateurs. `DELETE` supprime l’application définitivement, dans la
+  même transaction que son realm : les comptes d’une application `isolated`, leurs
+  sauvegardes et toute connexion en cours (les portefeuilles restent sur les
+  appareils des utilisateurs) ; les utilisateurs d’une application `shared` gardent
+  leur Cosmos Pay Wallet.
+- **Les méthodes sont celles de l’application et du déploiement.** Avec
+  `X-Cosmos-App`, `GET /v1/wallet/auth/providers` liste ce que l’application a activé
+  (`methods`) et peut proposer, et `oauth/authorize` et `email/start` refusent tout
+  le reste. La page de connexion propre à Authentik n’est jamais proposée à une
+  application, puisqu’elle liste toutes les portes de l’opérateur, et aucune
+  application n’est jamais envoyée vers un fournisseur OAuth direct : chaque méthode
+  OAuth passe par une source Authentik. `x` et `discord` sont les sources du
+  déploiement (`WALLET_AUTH_OIDC_SOURCES`). L’e-mail du code nomme l’application et
+  indique que Cosmos Pay fournit la connexion.
+- **Google et GitHub passent par la connexion de Cosmos Pay, sauf si l’application
+  apporte son propre client.** Une application sans aucune configuration connecte
+  ses utilisateurs via les sources Google et GitHub du déploiement, comme
+  pour X et Discord, et fonctionne donc dès sa création (dans son propre realm
+  malgré tout : ses comptes, ses portefeuilles et ses jetons d’identité sont
+  les siens). `PUT /v1/wallet-apps/{id}/oauth/{method}` (`google` ou `github`)
+  reçoit le `clientId` et le `clientSecret` du développeur et crée, via l’API
+  d’Authentik, une source pour cette seule application avec son flow
+  `wallet-source-wa-<app>-<method>` ; elle ne trouve que les utilisateurs qu’elle a
+  inscrits elle-même, jamais un compte qui se trouve avoir le même e-mail. Le secret
+  part chez Authentik et n’est jamais stocké ni renvoyé ici.
+  `GET /v1/wallet-apps/{id}` renvoie le `clientId` de chaque méthode et la
+  `redirectUri` à enregistrer dans la console du fournisseur (connue avant que le
+  client soit enregistré), et `DELETE /v1/wallet-apps/{id}/oauth/{method}` supprime
+  la source. Tant qu’un client est enregistré, la méthode l’utilise ; sans
+  client, elle utilise la source du déploiement du même nom, proposée seulement
+  là où `WALLET_AUTH_OIDC_SOURCES` la liste. Pour l’enregistrer, il faut
+  `WALLET_AUTH_AUTHENTIK_API_TOKEN` ; sans cette variable, la route répond
+  `503 misconfigured`, et une erreur d’Authentik donne `502 provider_unavailable`
+  (enregistrer à nouveau répare un enregistrement resté à moitié fait). Supprimer
+  l’application supprime d’abord ses sources, et garde l’application quand Authentik
+  est injoignable.
+- **Chaque application choisit les chaînes sur lesquelles ses utilisateurs ont des
+  portefeuilles.** `chains` (`stellar`, `solana`, `monad`, `arc`, au moins une ;
+  Stellar quand la création n’en nomme aucune) est fixé à la création et peut changer
+  ensuite. `GET /v1/wallet/auth/providers` avec `X-Cosmos-App` renvoie cette liste,
+  si bien que la page de l’application crée ces portefeuilles et rattache chacun avec
+  `finish`. Un nouveau portefeuille sur toute autre chaîne reçoit
+  `400 wallet_app_chain_not_allowed` ; un portefeuille que le compte possède déjà
+  n’est jamais refusé, donc retirer une chaîne ne prive personne de son accès. Le
+  jeton d’identité et la liste des utilisateurs ne nomment que les portefeuilles sur
+  les chaînes de l’application : les autres restent dans le compte, avec leurs
+  sauvegardes, et reviennent si la chaîne revient.
+- **La ligne de l’application.** Dans une application, chaque défi que l’appareil
+  signe (`finish`, `PUT /v1/wallet/backup`) porte `app: {appId}` juste après sa
+  première ligne et avant `chain:`, si bien qu’une signature destinée à une
+  application n’ouvre ni une autre application ni le Cosmos Pay Wallet, dont les
+  défis restent inchangés à l’octet près. Un jeton de session porte son realm, et
+  `finish` refuse un jeton commencé ailleurs (`401 wallet_session_invalid`).
+- **Ce que reçoit le backend de l’application.** `finish` dans une application n’émet
+  aucune clé de passerelle : il répond `userId` et `identityToken`, un JWT EdDSA
+  (Ed25519) avec `iss` = `WALLET_AUTH_PUBLIC_BASE_URL`, `aud` = l’id de
+  l’application, `sub` = l’id de l’utilisateur dans cette application (un id
+  différent dans chaque application), `email`, `email_verified`, `name`, `picture`,
+  `auth_method` et `wallets`, valable une heure. Le backend le vérifie avec le propre
+  jeu de clés de l’application, `GET /v1/wallet-apps/jwks/{appId}` (sans clé,
+  cachable dix minutes, renvoyé comme `jwksUrl` de l’application), et n’importe
+  quelle bibliothèque JOSE. L’appareil le renouvelle avec
+  `POST /v1/wallet/auth/token`, en signant `Cosmos Pay Wallet session` / `app:` /
+  `account:` / `at:` avec la clé du portefeuille ; une adresse sans compte dans
+  l’application reçoit `404 wallet_account_mismatch`, réponse donnée seulement après
+  la vérification de la signature.
+- **Chaque application signe avec ses propres clés.** Chaque application reçoit une
+  clé Ed25519 aléatoire à sa création, jamais dérivée d’un secret du déploiement et
+  jamais partagée avec une autre application, si bien qu’une clé qui fuit ne signe
+  que pour une application et que la faire tourner n’en touche aucune autre. Sa seed
+  est conservée scellée au repos sous `WALLET_BACKUP_ENCRYPTION_KEY` (liée à
+  l’application et à l’id de la clé) ; le `kid` est l’empreinte RFC 7638 de la clé.
+  `GET /v1/wallet-apps/{id}/keys` liste les clés de l’application, et
+  `POST /v1/wallet-apps/{id}/keys/rotate` en crée une nouvelle : la clé précédente
+  reste dans le jeu de clés pendant la durée de vie du jeton plus celle du cache (70
+  minutes), donc personne n’est déconnecté, sauf si `revokePrevious: true` la retire
+  aussitôt, et alors plus aucun jeton qu’elle a signé ne se vérifie. Sans
+  `WALLET_BACKUP_ENCRYPTION_KEY`, le `finish`, le renouvellement de jeton et le jeu
+  de clés d’une application répondent `503 misconfigured`.
+- **Utilisateurs.** `GET /v1/wallet-apps/{id}/users` pagine les utilisateurs de
+  l’application, les plus récemment vus en premier, avec leur e-mail, leur nom, leur
+  méthode de connexion et leurs adresses de portefeuille, et
+  `GET /v1/wallet-apps/{id}` les compte (tous, et ceux des 30 derniers jours).
+- **Pas dans les applications :** la mise en place de la récupération sponsorisée
+  (`POST /v1/wallet/recovery/setup` répond `409 wallet_recovery_setup_refused` à la
+  session d’une application).
+- **Passerelle.** Les pages de l’application appellent depuis leurs propres origines,
+  que la liste CORS de la route avec clé ne nomme pas : servez `/v1/wallet/*` avec
+  une politique CORS qui admet toute origine sans identifiants et autorise les
+  en-têtes `X-Cosmos-App` et `X-Wallet-Session` (ce service vérifie l’origine par
+  rapport à la liste de l’application), et ajoutez une route de préfixe sans clé pour
+  `GET /v1/wallet-apps/jwks/*`.
+
 ## La clé API publique partagée
 
 Le wallet open source embarque une clé API que tout le monde partage, de sorte que n'importe
@@ -1204,6 +1405,9 @@ Accessibles avec la clé publique aujourd'hui :
 | `POST /v1/usdt0/transfers` | Construit une transaction non signée que l'appelant signe ; un `Idempotency-Key` rejoué n'est répondu que si la requête correspond |
 | `POST /v1/usdt0/transfers/:id/submit` | Diffuse une transaction signée par l'appelant, après avoir vérifié qu'elle est celle de ce transfert et qu'elle porte une signature ; exige le `X-Record-Token` du transfert ; limité en débit |
 | `GET /v1/usdt0/transfers/:id` | Un transfert par son id et son jeton d'enregistrement, comme pour un swap |
+| `GET /v1/cctp/routes` \| `POST /v1/cctp/quote` | Le catalogue des routes et une cotation tirée de la grille de frais de Circle ; des fonctions pures de la requête |
+| `POST /v1/cctp/transfers` \| `POST /v1/cctp/transfers/submit` | Construit une transaction non signée que l'appelant signe ; la soumission ne relaie qu'une transaction construite pour le même consommateur (son `submitToken`) ; limitée en débit |
+| `GET /v1/cctp/transfers/{hash}` | Des données publiques du ledger et de l'attestation, lues par hash de transaction |
 | `POST /v1/liquidity-pools/deposit` \| `withdraw` | Construisent des enveloppes non signées |
 | `POST /v1/liquidity-pools/operations/:id/submit` | Diffuse une enveloppe signée par l'appelant, sous les mêmes contrôles que le submit de swap ; limité en débit |
 | `GET /v1/liquidity-pools` \| `/:poolId` \| `/positions` | Données on-chain publiques lues depuis Horizon |
@@ -1268,7 +1472,7 @@ plateforme — la pièce qui tombe le plus — emportait chaque connexion avec e
 
 | Passait avant par la plateforme | Désormais |
 | --- | --- |
-| Envoyer le code de connexion du wallet | Ce service l'envoie (`MAIL_FROM` + `MAIL_RESEND_API_KEY` / `MAIL_SMTP_*`) |
+| Envoyer le code de connexion du wallet | Ce service l'envoie (`MAIL_FROM` + `MAIL_SMTP_*`) |
 | Émettre les clés API d'un compte wallet à la fin d'une connexion | Ce service les émet dans APISIX (`APISIX_ADMIN_URL`, `APISIX_ADMIN_KEY`) |
 | Le code envoyé par email d'un serveur de récupération | Chaque serveur de récupération envoie le sien (`RECOVERY_EMAIL_CODES=true` + son propre `MAIL_*`) |
 | La clé publique partagée (`/api/public-key`) | `GET /v1/public-key` |
@@ -1757,6 +1961,67 @@ appeler toutes les routes sauf la liste ; lire ou soumettre un transfert précis
 | `GET /v1/usdt0/transfers` | `swaps:read` | Les transferts du consommateur (pas avec la clé publique partagée) |
 | `GET /v1/usdt0/transfers/{id}` | `swaps:read` | Un transfert, rafraîchi depuis le ledger et LayerZero Scan |
 | `POST /v1/usdt0/transfers/{id}/submit` | `swaps:write` | Relayer la transaction signée et attendre le ledger : `SUBMITTED`, avec le guid |
+
+## USDC depuis Stellar (le pont USDC, Circle CCTP)
+
+`/v1/cctp` envoie de l'USDC depuis Stellar vers de l'**USDC natif** sur Ethereum,
+Arbitrum, Avalanche, Base, Monad, Optimism, Polygon et Solana via le Cross-Chain Transfer
+Protocol de Circle (CCTP V2) et son Forwarding Service : l'USDC est brûlé sur Stellar,
+Circle atteste la combustion, et le relayer de Circle frappe sur la destination et prélève
+ses frais sur ce qu'il frappe, si bien que rien n'y est signé ni payé. Le détenteur signe
+une seule transaction Soroban : le routeur immuable de Creit Tech
+(`CBZV3HBP672BV7FF3ZILVT4CNPW3N5V2WTJ2LAGOAYW5R7L2D5SLUDFZ`) exécute `exec` avec le
+`USDC.transfer` de la commission du plan, un `approve` d'exactement le montant brûlé au
+TokenMessengerMinter (`CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL`) et
+`deposit_for_burn_with_hook`. L'autorisation que la simulation enregistre doit être
+exactement cet arbre, sinon rien n'est remis. Il n'y a rien à enregistrer chez Circle ni
+de clé : l'API d'attestation (Iris, `CCTP_IRIS_API_URL`) est publique.
+
+```
+routes → quote → create (unsigned XDR + submitToken) → the holder signs
+       → POST /transfers/submit → GET /transfers/{hash}: attesting → forwarding → complete
+```
+
+**Mainnet uniquement**, comme USDT0 : une clé `dev` lit les routes avec
+`available: false` et reçoit `400 network_unsupported` partout ailleurs. **Frais :** la
+commission du plan en USDC (comme pour les swaps, versée à `STELLAR_SWAP_FEE_WALLET`, qui
+doit faire confiance à USDC), le `maxFee` de Circle sur le montant brûlé (ses frais de
+relais plus ceux du protocole ; Circle peut le prélever en entier, donc `amountReceived`
+est le pire cas), et les frais de réseau Stellar en XLM. L'USDC de Stellar a 7 décimales
+et CCTP en transporte 6, donc une 7e décimale reste sur le compte comme `dust`. Un
+destinataire Solana est une adresse de wallet : l'USDC est frappé sur son compte de jeton
+USDC, et quand ce compte n'existe pas encore, le hook demande au relayer de l'ouvrir
+(`recipientSetup`, qui coûte plus cher).
+
+**Sans état.** Aucune table : un transfert se suit par le hash de sa transaction
+Stellar, depuis Iris et le ledger. La soumission ne relaie qu'une transaction que ce
+service a construite pour le même consommateur : la création répond `submitToken`, un
+HMAC du consommateur et du hash sous une clé dérivée de `APISIX_GATEWAY_SECRET`, et la
+soumission refuse toute autre. Changer ce secret invalide les jetons des transactions
+pas encore soumises. Iris bloque une adresse au-delà de 35 requêtes par seconde, donc
+ses réponses sont réutilisées quelques secondes.
+
+### Routes du pont USDC
+
+| Route | Scope | Rôle |
+| --- | --- | --- |
+| `GET /v1/cctp/routes` | `swaps:read` | Les réseaux que l'USDC atteint depuis Stellar, avec leurs domaines et jetons |
+| `POST /v1/cctp/quote` | `swaps:read` | La commission, le montant brûlé, le plafond de frais de Circle et ce qui arrive au pire ; ne persiste rien |
+| `POST /v1/cctp/transfers` | `swaps:write` | La transaction de routeur non signée et son `submitToken` ; `maxFee` refuse des frais qui ont augmenté (`quote_expired`) |
+| `POST /v1/cctp/transfers/submit` | `swaps:write` | Relayer la transaction signée avec son `submitToken` et attendre le ledger jusqu'à 30 secondes |
+| `GET /v1/cctp/transfers/{hash}` | `swaps:read` | Où en est un transfert, d'après l'API d'attestation de Circle et le ledger |
+
+### Routes chaînées : une seule commission
+
+Une route qui enchaîne des étapes prélève la commission du plan une seule fois, sur l'étape qui s'exécute en premier : un swap Stellar vers USDC, puis le pont USDC ; un swap Stellar vers USDT0, puis le pont USDT0 et le swap cross-chain qu'il paie ; ou, depuis de l'USDT0 déjà sur Stellar, le swap cross-chain, puis le pont USDT0 qui paie son adresse de dépôt. Une étape suivante est cotée avec `routeLeg: true` (sans commission et sans rien vérifier : une cotation ne déplace rien) et créée avec `routeAfter`, qui nomme l'étape qui a payé. Elle est alors construite sans commission, une fois que `src/route-legs/` a vérifié qu'elle prolonge cette étape :
+
+- l'étape appartient à l'appelant, sur mainnet, et avec la clé publique partagée elle est nommée avec son jeton d'enregistrement (`routeAfter.recordToken`) ;
+- un swap a atteint le ledger, a prélevé une commission, a acheté l'actif que l'étape suivante envoie, a crédité le compte qui la signe et a livré au moins ce qu'elle envoie ; un swap cross-chain attend encore son dépôt, a prélevé une commission, et le pont USDT0 paie exactement son adresse de dépôt en livrant au plus ce qu'il reçoit ;
+- l'étape qui a payé a au plus 30 minutes (`ROUTE_LEG_WINDOW_MS`) ;
+- chaque étape qui a payé est prolongée une fois par type d'étape (`route_leg`) : un pont reconstruit depuis le même compte avec le même numéro de séquence remplace son enregistrement, car une seule des deux transactions peut atteindre le ledger.
+- après un swap vers USDT0, le pont USDT0 et le swap cross-chain ne sont exonérés ensemble que comme une seule route : une fois le swap cross-chain ouvert, le pont doit payer son adresse de dépôt, et un swap cross-chain ouvert après le pont paie sa propre commission.
+
+Tout le reste est `route_leg_refused` (400, ou 409 quand une autre étape l'a déjà prolongée), jamais un prélèvement à la place : l'appelant a affiché une seule commission. Un swap cross-chain remboursé après que le pont USDT0 a payé son dépôt laisse cette route sans commission.
 
 ## Paiements privés (montants confidentiels sur Stellar)
 
@@ -2467,6 +2732,43 @@ Un payeur en Argentine règle un encaissement par QR en pesos par virement banca
 - **Le webhook.** `POST /v1/onramp/transfer/webhooks` est `@Public()` et absent du contrat OpenAPI. Une livraison n'est acceptée que si `Koywe-Signature` est le HMAC-SHA256 en hexadécimal minuscule du corps brut sous `KOYWE_WEBHOOK_SECRET` ou `KOYWE_SANDBOX_WEBHOOK_SECRET`, comparé en temps constant ; le secret qui vérifie décide du réseau. Tout le reste est `401 webhook_signature_invalid`. L'id de chaque enveloppe est conservé avant toute application (une relivraison ne change rien), la réponse part tout de suite et les appels au partenaire s'exécutent ensuite ; seul un échec de conservation répond `5xx`, pour que le partenaire relivre.
 - **Conversions bloquées.** La politique d'approbation du partenaire doit autoriser, pour l'utilisateur d'API, la création de marchands, le déclenchement du KYB, la création de comptes virtuels, de comptes CRYPTO et d'ordres ONRAMP sur tous les marchands. Un ordre ou un compte retenu par la politique laisse le virement en `converting` avec le motif, journalisé en erreur. Un balayage (chaque minute, avec `OBSERVER_ENABLED`) relance les conversions sans ordre (à partir d'une minute, en doublant, au plus une heure), relit les ordres non terminés après dix minutes et les KYB en attente toutes les dix minutes. Un ordre échoué laisse l'encaissement en `processing` avec les pesos sur le solde du marchand : opérations.
 - **Étapes de l'opérateur.** Enregistrer le webhook une fois par environnement avec `npm run bank-transfer:webhook -- register --network testnet` (et `public`) ; il signe avec le secret de webhook de cet environnement, et `list` et `ping --id <id>` le vérifient. Le gateway a besoin d'une route sans clé exactement pour `POST /v1/onramp/transfer/webhooks` qui transmet le corps inchangé ; `/v1/payment-links/*` est déjà sans clé. Dans le sandbox, `npm run bank-transfer:simulate -- --merchant <id> --amount 6000 --document 20123456786` déclenche un dépôt de bout en bout. Les scripts n'affichent aucun secret.
+## Paiements locaux en Amérique latine
+
+> **Un plugin natif.** Tout ce qui est dans cette section est le plugin `manteca`
+> (`src/native-plugins/manteca/`), servi seulement quand `PLUGINS_ENABLED` contient `manteca`.
+> Ses routes, ses erreurs et le contrat publié appellent le fournisseur « le partenaire de
+> paiements régionaux » ; seuls ses variables et son slug portent son nom.
+
+Le partenaire de paiements régionaux fait circuler la monnaie locale en Amérique latine : rampes entre monnaie locale et stablecoins, paiements par QR locaux (QR 3.0, PIX, Yape, Bre-B et d'autres) et comptes virtuels. Chacun exige d'abord un titulaire vérifié ; cette version sert donc cette étape : la personne est enregistrée chez le partenaire, qui mène le KYC (son modèle utilisateur final), et le webhook du partenaire signale chaque tâche à mesure qu'elle avance. Sur cette vérification, elle sert les rampes : achats (la monnaie locale entre, l'USDC ou l'USDT sort vers l'adresse de la personne) et ventes (le stablecoin entre, la monnaie locale sort vers le compte de la personne). Elle paie aussi les QR et les clés de paiement locaux des commerçants avec le stablecoin de la personne. Et elle ouvre des comptes bancaires propres à la personne en monnaie locale, sur lesquels chacun peut la payer.
+
+| Méthode | Chemin | Scope | Rôle |
+| ------- | ------ | ----- | ---- |
+| GET | `/v1/local-payments/verification` | `onramp:read` | Où en est la vérification : statut, tâches, ce qui reste à faire |
+| POST | `/v1/local-payments/verification` | `onramp:write` | La démarrer : pays, identifiant fiscal, e-mail et, en option, données personnelles |
+| POST | `/v1/local-payments/verification/documents` | `onramp:write` | Un lien à usage unique pour téléverser une face de la pièce d'identité |
+| GET | `/v1/local-payments/ramps/quote` | `onramp:read` | Le prix actuel d'un ordre et son autre côté (indicatif) |
+| POST | `/v1/local-payments/ramps` | `onramp:write` | Ouvrir un achat ou une vente (respecte `Idempotency-Key`) ; exige une vérification `active` |
+| GET | `/v1/local-payments/ramps` | `onramp:read` | Les rampes de l'appelant sur le réseau de la clé, la plus récente d'abord |
+| GET | `/v1/local-payments/ramps/{id}` | `onramp:read` | Une rampe, rafraîchie auprès du partenaire tant qu'elle est ouverte |
+| POST | `/v1/local-payments/qr-payments/preview` | `offramp:write` | Décoder et coter le QR ou la clé de paiement d'un commerçant (le verrou du partenaire) |
+| POST | `/v1/local-payments/qr-payments/{id}/pay` | `offramp:write` | Payer un aperçu, une seule fois |
+| GET | `/v1/local-payments/qr-payments` | `offramp:read` | Les paiements par QR de l'appelant sur le réseau de la clé, le plus récent d'abord |
+| GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | Un paiement par QR, rafraîchi auprès du partenaire tant qu'il est en cours |
+| POST | `/v1/local-payments/accounts` | `onramp:write` | Ouvrir un compte bancaire propre à la personne dans une monnaie, ou renvoyer celui qu'elle détient |
+| GET | `/v1/local-payments/accounts` | `onramp:read` | Les comptes locaux de l'appelant sur le réseau de la clé |
+| GET | `/v1/local-payments/accounts/{id}` | `onramp:read` | Un compte local, rafraîchi auprès du partenaire tant qu'il est `pending` |
+| GET | `/v1/local-payments/accounts/{id}/transfers` | `onramp:read` | L'argent qui y entre et en sort, le plus récent d'abord |
+| POST | `/v1/local-payments/webhooks` | aucun (`@Public()`, signé) | Les changements de statut et d'onboarding des utilisateurs du partenaire |
+
+- **Une personne par compte et par réseau.** Une clé de production vérifie dans la production du partenaire, une clé sandbox dans sa sandbox. La clé publique partagée est refusée avec `403 account_required` : chaque wallet anonyme est ce même consommateur. Un identifiant fiscal ou un e-mail déjà vérifiés sous un autre compte donnent `409 identity_in_use` ; une personne que le partenaire ne peut pas vérifier donne `400 identity_refused`, sans le motif.
+- **Ce qui est conservé.** Le numéro d'utilisateur du partenaire, le statut, chaque tâche publiée, le pays et les trois derniers chiffres de l'identifiant fiscal (`local_payments_verification`). L'identifiant fiscal, l'e-mail, les données personnelles et la pièce vont au partenaire et nulle part ailleurs : la pièce est téléversée directement vers le lien à usage unique du partenaire (90 secondes), jamais par ce service, et le texte d'erreur du partenaire n'est jamais journalisé ni relayé.
+- **Rampes.** Chaque rampe est une opération que le partenaire mène de bout en bout : il attend l'argent sur `deposit` (la monnaie locale vers un compte bancaire, un alias ou un code de paiement pour un achat ; le stablecoin vers l'adresse de dépôt de la personne sur `network` pour une vente), passe l'ordre et paie. Un achat livre de l'USDC ou de l'USDT sur Stellar, Solana, Ethereum, Polygon, Base, Arbitrum, BNB Chain ou Tron (chaque réseau ne porte que les stablecoins que le partenaire y liste) à l'`address` demandée ; une vente paie des ARS, BRL, MXN, CLP, PEN ou COP sur le compte de la personne, dont seuls les quatre derniers caractères sont conservés. Une vente ne peut pas encore être financée sur Stellar, tant que le partenaire n'a pas confirmé comment il y distingue un dépôt. Statuts : `creating`, `awaiting_deposit`, `processing`, `completed`, `cancelled`, mis à jour par le `SYNTHETIC_STATUS_UPDATE` du partenaire et par les lectures (au plus toutes les 15 secondes tant qu'elle est ouverte). L'id de la rampe est l'`externalId` de l'opération chez le partenaire : une création restée sans réponse est donc retrouvée par lui ; la même `Idempotency-Key` avec les mêmes termes renvoie la même rampe, et avec d'autres termes donne `409 idempotency_conflict`. Les cotations sont indicatives : l'ordre est recoté quand il s'exécute.
+- **Paiements par QR.** Le QR ou la clé de paiement d'un commerçant (QR 3.0, PIX, Bre-B, Yape et Plin, QR paraguayens et boliviens) est d'abord prévisualisé : le partenaire le décode et verrouille son prix, et le payeur voit jusqu'à `expiresAt` le nom du commerçant, ce que le commerçant reçoit et ce que cela coûte en USDC ou en USDT. Un QR sans montant propre donne `422 amount_required` tant que `amount` n'est pas envoyé ; un QR que le partenaire ne peut pas payer donne `400 payment_destination_invalid`. Payer un aperçu lance une opération du partenaire, une seule fois (un second appel la renvoie telle qu'elle est ; passé le verrou, `409 payment_lock_expired`). Le partenaire débite le solde de la personne en stablecoin ; là où sa configuration d'entreprise fait attendre un dépôt au paiement, celui-ci est en `awaiting_deposit` avec l'adresse de dépôt de la personne sur le réseau choisi, et le wallet y envoie le stablecoin : l'argent reste donc dans le wallet jusqu'à ce moment. De la destination, seul un SHA-256 est conservé (une clé peut être un téléphone, un e-mail ou un identifiant fiscal), et de l'identifiant fiscal du commerçant, trois chiffres. `PAYMENT_REFUND` s'ajoute à `refundedAmount` ; un remboursement total est `cancelled`.
+- **Comptes locaux.** Une personne vérifiée ouvre un compte bancaire à elle en monnaie locale : un CVU (ARS, Argentine), une clé PIX (BRL, Brésil), une CLABE (MXN, Mexique) ou une clé Bre-B (COP, Colombie). Chacun peut y payer depuis une banque ou une application de paiement. Le partenaire l'ouvre pour la personne déjà vérifiée (un par personne et par monnaie ; le redemander renvoie celui qu'elle détient, un compte `failed` est rouvert sous le même id). Il est `pending` pendant que la banque l'enregistre, et ses `details` (numéro, alias et, au Brésil, un code PIX statique) apparaissent une fois qu'il est `active`. Un compte que la personne a ouvert en dehors de ce compte Cosmos Pay donne `409 local_account_exists`. Le `VIRTUAL_ACCOUNT_STATUS_UPDATE` du partenaire ne fait avancer un compte que vers l'avant (l'événement ne porte pas d'heure), `VIRTUAL_ACCOUNT_TRANSFER_STATUS` enregistre chaque virement sur le compte qu'il a mouvementé, et `VIRTUAL_ACCOUNT_TRANSFER_REVERTED` ne fait que baisser `filledAmount` (plus rien : `cancelled`). D'un virement, seuls les montants, le statut et les quatre derniers caractères du compte de l'autre partie sont conservés : ni nom ni identifiant fiscal. Convertir la monnaie locale en stablecoin n'est pas encore proposé : cela attend la réponse du partenaire sur la façon dont le solde d'un compte entre dans un achat.
+- **Une création interrompue en chemin n'est pas perdue.** L'id de la ligne est l'`externalId` de la personne chez le partenaire. Quand le partenaire ne répond pas à une création, la ligne est gardée et la tentative suivante reprend la personne qu'il a peut-être créée ; un refus supprime la ligne pour qu'on puisse réessayer.
+- **Le webhook.** `POST /v1/local-payments/webhooks` est `@Public()` et absent du contrat OpenAPI. Une livraison n'est acceptée que si `md-webhook-signature` est le HMAC-SHA256 en hexadécimal, sous `MANTECA_WEBHOOK_SECRET` ou `MANTECA_SANDBOX_WEBHOOK_SECRET`, du corps ou de sa sérialisation aux clés triées (le partenaire documente les deux) ; le secret qui vérifie décide du réseau. Tout le reste est `401 webhook_signature_invalid`, que le partenaire ne réessaie pas. L'enveloppe ne porte pas d'id : chaque livraison est donc enregistrée sous le SHA-256 de son corps avant d'être appliquée, et une nouvelle tentative n'est appliquée qu'une fois. Un rapport plus ancien n'écrase jamais un état plus récent (l'`updatedAt` du partenaire), et un événement qui ne porte qu'une partie de l'utilisateur n'efface jamais le reste. Les lectures se rafraîchissent auprès du partenaire au plus toutes les 30 secondes et servent le dernier état connu tant qu'il est injoignable.
+- **Étapes pour l'opérateur.** Définir `MANTECA_SANDBOX_API_KEY` et `MANTECA_SANDBOX_WEBHOOK_SECRET` (et la paire de production), ajouter `manteca` à `PLUGINS_ENABLED`, et enregistrer `<gateway>/v1/local-payments/webhooks` chez le partenaire avec le secret de cet environnement (son `PATCH /crypto/v2/company`, `notificationInfo`). La passerelle a besoin d'une route sans clé exactement pour `POST /v1/local-payments/webhooks` qui transmet le corps tel quel ; elle peut n'admettre que les quatre adresses de webhook du partenaire (`18.229.68.94`, `15.229.180.233`, `177.71.146.43`, `18.230.111.80`).
+
 ## Plugins — des extensions sous un slug
 
 D'autres équipes intègrent leur technologie à ce service sous forme de **plugin** : un
@@ -2702,6 +3004,7 @@ plugins isolés.
 | `defindex` | `/v1/defindex` — les vaults DeFindex sur Stellar |
 | `eldorado` | `/v1/onramp/p2p` et `/v1/offramp/p2p` : tokens sur toutes les chaînes que liste le marché P2P d'El Dorado, achetés et vendus contre de la monnaie locale ; encaissements par QR, payés via le `/v1/payment-links/fiat/{id}` sans clé ; le webhook d'ordres du marché |
 | `koywe` | `/v1/onramp/transfer/account` et le `/v1/payment-links/fiat/{id}/transfers` sans clé : demandes de paiement payées par virement bancaire en ARS sur le compte propre du vendeur chez le partenaire de virements, converties vers le token de la demande ; le webhook du partenaire. Nécessite `eldorado` |
+| `manteca` | `/v1/local-payments/verification` et `/v1/local-payments/ramps` : la vérification d'identité du titulaire chez le partenaire de paiements régionaux, les achats et ventes d'USDC et d'USDT contre monnaie locale en Amérique latine, et `/v1/local-payments/qr-payments`, les QR de commerçants payés avec le stablecoin, et `/v1/local-payments/accounts`, des comptes bancaires propres à la personne en monnaie locale ; le webhook du partenaire |
 | `trustless-work` | `/v1/protected-payments`, le `/v1/protected-payment-links` sans clé et `/v1/admin/protected-payments` : les paiements protégés sur Trustless Work (Stellar) |
 
 - **Non listé, absent.** Un plugin natif que `PLUGINS_ENABLED` ne nomme pas n'est
@@ -2743,6 +3046,63 @@ plugins isolés.
 - **Nouvelle route `GET /v1/explorer/account`** (`@Public()`, budget `explorer:account` : 300 par minute par adresse client) pour le serveur du Cosmos Explorer. Elle ne prend aucune clé d'API : son autorité est le jeton d'accès OIDC propre à l'explorer dans `Authorization: Bearer`, vérifié ici (RS256 uniquement, une clé que publie le JWKS de l'issuer, `iss` exact, `aud` égal à `EXPLORER_OIDC_CLIENT_ID`, `exp` et `nbf` avec 30 s de tolérance). Elle répond `Cache-Control: no-store` avec `wallets` (les portefeuilles du compte Cosmos Wallet, un par réseau et adresse) et `activity` (ses 50 derniers événements). Nouveaux codes d'erreur : `invalid_token` (401, pour tout problème de jeton, sans détail) et `explorer_link_disabled` (503).
 - **Le compte est trouvé par l'e-mail du jeton, et seulement quand le jeton dit `email_verified: true`.** Tout autre jeton, aussi authentique soit-il, reçoit des listes vides ; il n'y a aucun repli. L'activité n'est que ce qu'a écrit le consumer propre au compte (`cosmos_wallet_<id>`) : swaps sur toutes les chaînes, swaps cross-chain, transferts USDT0, payment intents, opérations de liquidité, les sessions P2P qu'il a ouvertes et ses paiements protégés. Les lignes d'autres consumers qui ne font que nommer une de ses adresses sont exclues, car n'importe qui peut saisir une adresse.
 - **Désactivé tant que non configuré :** définir `EXPLORER_OIDC_ISSUER` et `EXPLORER_OIDC_CLIENT_ID` ensemble. Le serveur de l'explorer appelle le service directement, donc aucune route de gateway n'est ajoutée ; il devrait envoyer l'adresse du visiteur dans `X-Forwarded-For`, sinon tous les visiteurs partagent le budget de l'hôte de l'explorer. Aucune migration.
+
+### Routes chaînées : une seule commission, une nouvelle table
+
+- **La migration `20261208000000_route_leg`** crée `route_leg`. Lancez `migrate deploy` avant que le nouveau build ne serve.
+- **Nouveaux champs optionnels, rien ne change sans eux :** `routeLeg` sur `POST /v1/cctp/quote`, `POST /v1/usdt0/quote` et `POST /v1/cross-chain-swaps/quote` ; `routeAfter` sur `POST /v1/cctp/transfers`, `POST /v1/usdt0/transfers` et `POST /v1/cross-chain-swaps`, qui ne prélèvent alors aucune commission (voir *Routes chaînées : une seule commission*). Nouveau code d'erreur `route_leg_refused` (400, 409).
+
+### Pont USDC : un nouveau module, sans table
+
+- **Nouvelles routes** (`swaps:read` / `swaps:write`, la clé publique partagée est admise) : `GET /v1/cctp/routes`, `POST /v1/cctp/quote`, `POST /v1/cctp/transfers`, `POST /v1/cctp/transfers/submit` et `GET /v1/cctp/transfers/{hash}`. Nouveaux budgets : `cctp:quote` (60 par minute), `cctp:create` et `cctp:submit` (20 par minute), `cctp:status` (120 par minute).
+- **Aucune migration, rien à configurer :** `CCTP_IRIS_API_URL` et `CCTP_IRIS_TIMEOUT_MS` sont facultatives, et la route existante de la passerelle sert déjà `/v1/cctp/*`. La commission du plan est versée à `STELLAR_SWAP_FEE_WALLET`, qui doit faire confiance à USDC ; sinon un transfert avec commission répond `503 misconfigured`.
+
+### Applications de portefeuille : un nouveau module, quatre tables, des comptes par realm et deux nouveaux scopes
+
+- **La migration `20261206200000_wallet_apps`** crée `wallet_app` et `wallet_app_user`, ajoute `realm` (par défaut `cosmos`) à `wallet_account`, `wallet_auth_handshake` et `wallet_login_code`, et remplace l'e-mail unique de `wallet_account` par un `(realm, email)` unique. Chaque ligne existante rejoint le realm du Cosmos Pay Wallet ; rien d'autre n'est réécrit. **La migration `20261206230000_wallet_app_review_keys_oauth`** ajoute les colonnes de revue à `wallet_app`, crée `wallet_app_key` (au plus une clé active par application, un index unique partiel) et `wallet_app_oauth_client`, et passe chaque application `shared` existante en `pending`. **La migration `20261207000000_wallet_app_chains`** ajoute `chains` à `wallet_app` (par défaut `{stellar}`, donc chaque application existante garde les portefeuilles Stellar qu'elle avait). Lancez `migrate deploy` avant de servir la nouvelle version.
+- **Rien ne change pour le Cosmos Pay Wallet :** sans `X-Cosmos-App`, chaque route, défi et réponse reste identique.
+- **Nouvelles routes :** `POST` et `GET /v1/wallet-apps`, `GET`, `PATCH` et `DELETE /v1/wallet-apps/{id}`, `GET /v1/wallet-apps/{id}/users`, `POST /v1/wallet-apps/{id}/review`, `GET /v1/wallet-apps/{id}/keys`, `POST /v1/wallet-apps/{id}/keys/rotate` et `PUT` et `DELETE /v1/wallet-apps/{id}/oauth/{method}` (`wallet-apps:*`), la route sans clé `GET /v1/wallet-apps/jwks/{id}` (budget `wallet-app-jwks`, 120 par minute par adresse client) et `POST /v1/wallet/auth/token` (`payments:write`, clé publique partagée, budget `wallet-app-token`, 30 toutes les dix minutes). Les routes de connexion acceptent un en-tête `X-Cosmos-App` facultatif, et `finish` dans une application répond `userId` et `identityToken` au lieu de clés. Nouveaux codes d'erreur : `wallet_app_unavailable` et `wallet_app_chain_not_allowed` (400), `wallet_app_origin_not_allowed`, `wallet_app_organization_required` et `wallet_app_not_approved` (403), `wallet_app_limit` (409).
+- **Les applications `shared` attendent un opérateur.** La console de la plateforme les examine sous `GET /v1/admin/wallet-apps`, `POST /v1/admin/wallet-apps/{id}/approve` et `POST /v1/admin/wallet-apps/{id}/reject` (audités comme `walletApps.approve` / `walletApps.reject`) ; tant qu'elles ne sont pas approuvées, les routes de connexion répondent `403 wallet_app_not_approved`.
+- **Les scopes `wallet-apps:read` et `wallet-apps:write` sont nouveaux.** Les clés existantes ne les ont pas et reçoivent `insufficient_scope` ; accordez-les depuis la plateforme développeurs. Le registre a aussi besoin de `X-Consumer-Org`, que la passerelle renseigne à partir des métadonnées d'une clé d'organisation.
+- **Des clés par application, scellées avec `WALLET_BACKUP_ENCRYPTION_KEY` :** la clé de signature de chaque application est aléatoire et stockée scellée sous cette clé, et `iss` vaut `WALLET_AUTH_PUBLIC_BASE_URL` ; sans l'une ou l'autre, le jeu de clés ainsi que le `finish` et le renouvellement de jeton d'une application répondent `503 misconfigured`. Après une rotation de `WALLET_BACKUP_ENCRYPTION_KEY`, `npm run backups:reencrypt` rescelle les clés des applications en même temps que les sauvegardes ; ne retirez l'ancienne clé de `WALLET_BACKUP_ENCRYPTION_PREVIOUS_KEYS` qu'une fois que la commande ne signale aucun échec, sinon aucune application ne peut signer de jeton d'identité.
+- **Nouvelle variable `WALLET_AUTH_AUTHENTIK_API_TOKEN` :** un jeton d'API Authentik autorisé à gérer les sources, les flows et les étapes, nécessaire pour la connexion Google et GitHub propre à une application (il a besoin de `WALLET_AUTH_OIDC_ISSUER`, et un serveur de récupération le refuse). Sans lui, enregistrer le client OAuth d'une application répond `503 misconfigured` et les applications connectent leurs utilisateurs via les sources Google et GitHub du déploiement ; tout le reste fonctionne.
+- **Passerelle :** ajoutez une route de préfixe sans clé pour `GET /v1/wallet-apps/jwks/*`, et servez `/v1/wallet/*` avec une politique CORS qui admet les origines des applications (toute origine, sans identifiants) et autorise les en-têtes `X-Cosmos-App` et `X-Wallet-Session` (voir *Applications de portefeuille : la connexion pour vos propres utilisateurs*).
+
+### Mail : SMTP uniquement, l'API Resend disparaît
+
+- **`MAIL_RESEND_API_KEY` n'est plus lue.** Tout e-mail envoyé par ce service (codes de connexion du wallet, codes de récupération, récupération d'alias, reçus de paiement) part en SMTP (`MAIL_SMTP_HOST`, `MAIL_SMTP_PORT`, `MAIL_SMTP_SECURE`, `MAIL_SMTP_USER`, `MAIL_SMTP_PASS`). En production, c'est le serveur de mail de Cosmos, en envoi seul (Postfix avec DKIM), sur le même hôte : pas de quota d'envoi d'un tiers ; les limites propres à chaque porte restent.
+- **Changez l'environnement avant de déployer.** La version en service aujourd'hui envoie déjà en SMTP quand `MAIL_RESEND_API_KEY` n'est pas définie : définissez `MAIL_SMTP_*` et le nouveau `MAIL_FROM`, retirez `MAIL_RESEND_API_KEY` sur le déploiement principal et sur les deux serveurs de récupération, redémarrez-les, puis seulement déployez celle-ci. Un déploiement qui a encore `MAIL_FROM` avec seulement `MAIL_RESEND_API_KEY` refuse de démarrer et nomme la variable.
+- **Les envois en échec ne sont journalisés que sous la forme `smtp failed: <code> <reply code>`** : le texte du serveur SMTP peut contenir l'adresse du destinataire.
+
+### Checkout sessions : un nouveau module, une table et deux événements de webhook
+
+- **La migration `20261203230000_checkout_sessions`** crée `checkout_session` et ajoute `CHECKOUT_SESSION_COMPLETED` et `CHECKOUT_SESSION_EXPIRED` à `WebhookEventType`.
+- **Nouvelles routes :** `POST /v1/checkout/sessions`, `GET /v1/checkout/sessions`, `GET /v1/checkout/sessions/{id}` et `POST /v1/checkout/sessions/{id}/expire` (`payments:*`), et la route sans clé `GET /v1/payment-links/checkout-sessions/{id}` (budget `payment-links-checkout:read`, 60 par minute), servie par la route sans clé `/v1/payment-links/*` qui existe déjà.
+- **Rien à configurer** : le balayage tourne au rythme de l'observateur (`OBSERVER_ENABLED`, `OBSERVER_INTERVAL_MS`).
+
+### Paiements locaux : comptes locaux, et deux tables
+
+- **La migration `20261203210000_local_payments_accounts`** crée `local_payments_account` et `local_payments_account_transfer`. Uniquement de nouvelles tables.
+- **Nouvelles routes** (plugin `manteca`) : `POST /v1/local-payments/accounts`, `GET /v1/local-payments/accounts`, `GET /v1/local-payments/accounts/{id}` et `GET /v1/local-payments/accounts/{id}/transfers`, sous les scopes `onramp:*`. Nouveau code d'erreur : `local_account_exists` (409). Nouveau budget : `local-payments:accounts` (5 par minute).
+- **Demandez au partenaire d'envoyer les événements des comptes** (`VIRTUAL_ACCOUNT_STATUS_UPDATE`, `VIRTUAL_ACCOUNT_TRANSFER_STATUS`, `VIRTUAL_ACCOUNT_TRANSFER_REVERTED`) au webhook déjà enregistré, sous le même secret. Sans eux, un compte s'active quand même à la lecture, mais aucun virement n'est listé.
+
+### Paiements locaux : paiements par QR, et une table
+
+- **La migration `20261203180000_local_payments_qr_payments`** crée `local_payments_qr_payment`. Uniquement une nouvelle table.
+- **Nouvelles routes** (plugin `manteca`) : `POST /v1/local-payments/qr-payments/preview`, `POST /v1/local-payments/qr-payments/{id}/pay`, `GET /v1/local-payments/qr-payments` et `GET /v1/local-payments/qr-payments/{id}`, sous les scopes `offramp:*`. Nouveaux codes d'erreur : `payment_destination_invalid` (400), `payment_lock_expired` (409), `amount_required` (422). Nouveaux budgets : `local-payments:qr-preview` (20 par minute) et `local-payments:qr-pay` (10).
+- **Rien à configurer** ; le `PAYMENT_REFUND` du partenaire arrive sur le webhook déjà enregistré. Qu'un paiement attende un dépôt dépend d'un réglage du partenaire pour l'entreprise : demandez-lui d'activer l'étape de dépôt pour les wallets en auto-garde.
+
+### Paiements locaux : achats et ventes, et une table
+
+- **La migration `20261203150000_local_payments_ramps`** crée `local_payments_ramp`. Uniquement une nouvelle table.
+- **Nouvelles routes** (plugin `manteca`) : `GET /v1/local-payments/ramps/quote`, `POST` et `GET /v1/local-payments/ramps`, `GET /v1/local-payments/ramps/{id}`. Aucun nouveau code d'erreur : une rampe avant que la vérification soit `active` donne `409 verification_required`. Nouveaux budgets : `local-payments:ramps` (10 par minute) et `local-payments:ramp-quotes` (60).
+- **Rien à configurer** au-delà des variables existantes du plugin ; le `SYNTHETIC_STATUS_UPDATE` du partenaire arrive sur le webhook déjà enregistré.
+
+### Paiements locaux : un nouveau plugin natif et deux tables
+
+- **La migration `20261203120000_local_payments_verification`** crée `local_payments_verification` et `local_payments_webhook_event`. Uniquement de nouvelles tables.
+- **Nouvelles routes** (plugin `manteca`) : `GET` et `POST /v1/local-payments/verification`, `POST /v1/local-payments/verification/documents` et `POST /v1/local-payments/webhooks`. Nouveaux codes d'erreur : `identity_refused` (400), `verification_exists`, `verification_required` et `identity_in_use` (409), `local_payments_unavailable` (503). Nouveaux budgets : `local-payments:verification` (5 par minute) et `local-payments:documents` (10).
+- **Désactivé tant qu'il n'est pas configuré :** ajouter `manteca` à `PLUGINS_ENABLED`, définir les variables `MANTECA_*` de chaque environnement, ajouter la route de la passerelle et enregistrer le webhook (voir *Paiements locaux en Amérique latine*).
 
 ### Demandes réglées depuis la page du payeur via le marché P2P (direct)
 
@@ -3912,22 +4272,23 @@ Chaque variable lue depuis `process.env` dans `src/` est validée au démarrage 
 | `APISIX_ADMIN_KEY` | pour la connexion du wallet | — | Clé admin d'APISIX. Vaut pour toute la passerelle — voir [Aucune requête ne dépend de la plateforme développeur](#aucune-requête-ne-dépend-de-la-plateforme-développeur). Refusée sur un serveur de récupération |
 | `APISIX_ADMIN_TIMEOUT_MS` | non | `10000` | Budget d'un appel à l'Admin API (ms) |
 | `WALLET_KEY_SWAP_FEE_BPS` | non | `65` | Commission de swap intégrée aux clés des comptes wallet (le taux du plan `community`) |
-| `MAIL_RESEND_API_KEY` | pour la porte email | — | Clé API Resend avec laquelle ce service envoie les codes de connexion et de récupération |
-| `MAIL_FROM` | avec la clé Resend / SMTP | — | Expéditeur vérifié, p. ex. `Cosmos Pay <no-reply@example.com>` |
-| `MAIL_SMTP_HOST` | non | — | Serveur SMTP, utilisé quand `MAIL_RESEND_API_KEY` n'est pas définie |
+| `MAIL_FROM` | avec `MAIL_SMTP_HOST` | — | Expéditeur sur le domaine que le serveur de mail signe (DKIM), p. ex. `Cosmos Pay <no-reply@mailing.example.com>` |
+| `MAIL_SMTP_HOST` | pour la porte email | — | Serveur SMTP par lequel ce service envoie les e-mails de connexion, de récupération et les reçus (en production, le Postfix auto-hébergé sur `127.0.0.1`) |
 | `MAIL_SMTP_PORT` | non | `587` | Port SMTP |
 | `MAIL_SMTP_SECURE` | non | `false` | `true` pour le TLS implicite (465), `false` pour STARTTLS (587) |
 | `MAIL_SMTP_USER` | non | — | Utilisateur SMTP |
 | `MAIL_SMTP_PASS` | non | — | Mot de passe SMTP |
 | `MAIL_TIMEOUT_MS` | non | `15000` | Budget d'un envoi (ms) |
 | `RECOVERY_EMAIL_CODES` | non | `false` | Sur un serveur de récupération : envoie ses propres codes via son `MAIL_*` |
-| `WALLET_BACKUP_ENCRYPTION_KEY` | avec toute porte de connexion | — | Chiffre au repos chaque sauvegarde de wallet stockée (AES-256-GCM, 32 octets base64/hex). Ne vit que dans l'environnement : une copie de la base contient le chiffré du chiffré de l'appareil. La perdre signifie que les sauvegardes stockées ne peuvent plus être servies |
+| `WALLET_BACKUP_ENCRYPTION_KEY` | avec toute porte de connexion | — | Chiffre au repos chaque sauvegarde de wallet stockée (AES-256-GCM, 32 octets base64/hex), ainsi que la clé de signature de chaque application de portefeuille. Ne vit que dans l'environnement : une copie de la base contient le chiffré du chiffré de l'appareil. La perdre signifie que les sauvegardes stockées ne peuvent plus être servies et qu'aucune application ne peut signer de jeton d'identité |
 | `WALLET_BACKUP_ENCRYPTION_PREVIOUS_KEYS` | non | — | Clés retirées séparées par des virgules, en lecture seule, pour une rotation ; à retirer après `npm run backups:reencrypt` |
 | `STELLAR_NETWORK` | non | `testnet` | Réseau Stellar de repli (`public` / `testnet`) |
 | `STELLAR_HORIZON_URL_PUBLIC` | non | `https://horizon.stellar.org` | URL de base d'Horizon sur le mainnet |
 | `STELLAR_HORIZON_URL_TESTNET` | non | `https://horizon-testnet.stellar.org` | URL de base d'Horizon sur le testnet |
 | `STELLAR_RPC_URL_MAINNET` | non | `https://soroban-rpc.mainnet.stellar.gateway.fm` | RPC Soroban du mainnet Stellar, pour les transferts USDT0 (passphrase vérifiée avant usage). Le point d'accès public est limité en débit : en production, utilisez celui d'un fournisseur |
 | `USDT0_FEE_WRAPPER` | pour les frais du marchand sur USDT0 | — | Un `contracts/soroban/usdt0-fee-wrapper` déployé et lié à l'OFT et au jeton USDT0. Sans elle, un transfert USDT0 avec des frais du marchand répond `merchant_fee_unsupported` ; un contrat qui n'exécute pas le wasm épinglé, ou lié à autre chose, répond `503 misconfigured`. Il porte aussi la commission du plan ; sans elle, les transferts USDT0 n'en prélèvent aucune. |
+| `CCTP_IRIS_API_URL` | non | `https://iris-api.circle.com` | L'API d'attestation de Circle (Iris), pour les frais du pont USDC et le statut des transferts. Publique, sans clé |
+| `CCTP_IRIS_TIMEOUT_MS` | non | `10000` | Délai d'attente de chaque requête à Iris, en millisecondes |
 | `SOLANA_RPC_URL_MAINNET` | non | `https://api.mainnet-beta.solana.com` | RPC Solana pour les clés `prod` (mainnet-beta ; le genesis hash est vérifié avant usage). Le point d'accès public est limité en débit : en production, utilisez celui d'un fournisseur |
 | `SOLANA_RPC_URL_DEVNET` | non | `https://api.devnet.solana.com` | RPC Solana pour les clés `dev` (devnet) |
 | `SOLANA_RPC_TIMEOUT_MS` | non | `10000` | Budget d'un appel RPC Solana (ms) |
@@ -4034,6 +4395,11 @@ Chaque variable lue depuis `process.env` dans `src/` est validée au démarrage 
 | `KOYWE_ACCOUNT_HOLDER` | non | — | Le titulaire affiché pour le compte mutualisé |
 | `KOYWE_ALIAS`, `KOYWE_CVU` | non | — | Remplacent l'alias et le CVU (22 chiffres) du compte mutualisé |
 | `KOYWE_MIN_ARS`, `KOYWE_MAX_ARS` | non | `1000`, `5000000` | Les montants qu'un encaissement peut demander par virement |
+| `MANTECA_API_URL` | non | `https://api.manteca.dev` | L'API de production du partenaire de paiements régionaux (le réseau `public`) |
+| `MANTECA_API_KEY` | pour les paiements locaux sur mainnet | — | La clé d'API du partenaire, valable pour tout le compte : gardée sur le serveur seulement. Avec `MANTECA_WEBHOOK_SECRET`, elle active les paiements locaux sur mainnet. Doit différer de celle de la sandbox |
+| `MANTECA_WEBHOOK_SECRET` | avec la clé d'API | — | Le secret enregistré chez le partenaire pour ses webhooks (32 caractères ou plus). Doit différer de celui de la sandbox |
+| `MANTECA_SANDBOX_API_URL` | non | `https://sandbox.manteca.dev` | La sandbox du partenaire (le réseau `testnet` ; aucun argent réel ne circule) |
+| `MANTECA_SANDBOX_API_KEY`, `MANTECA_SANDBOX_WEBHOOK_SECRET` | pour les paiements locaux sur testnet | — | La même paire pour la sandbox |
 | `TRUSTLESS_WORK_API_KEY_TESTNET` | pour les paiements protégés sur testnet | — | La clé API de Trustless Work pour testnet (clés `dev`). Les routes n'existent qu'avec `trustless-work` dans `PLUGINS_ENABLED` ; sans la clé, elles répondent `503 misconfigured` sur testnet. Exige `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` |
 | `TRUSTLESS_WORK_BASE_URL_TESTNET` | non | `https://dev.api.trustlesswork.com` | L'API V1 de Trustless Work pour testnet |
 | `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` | avec la clé API | — | Le compte de plateforme de Cosmos Pay (S...) : signe les déploiements et les litiges de la plateforme, en paie les XLM et reçoit les frais de plateforme. Doit faire confiance à USDC. Une clé chaude : retirez-en les frais |
@@ -4050,6 +4416,7 @@ Chaque variable lue depuis `process.env` dans `src/` est validée au démarrage 
 | `PLUGINS_TRUSTED_KEYS` | non | — | Signataires dont les plugins s'exécutent ici en plus du support Cosmos Pay : `<keyId>:<clé publique Ed25519 en base64url>` séparés par des virgules. Un plugin signé par quelqu'un d'autre, ou modifié après signature, bloque le démarrage |
 | `PLUGINS_ALLOW_UNSIGNED` | non | `false` | Exécuter des plugins sans `signature.json`, pour en écrire un en local. Accepté seulement avec `NODE_ENV` à `development` ou `test` et `STELLAR_NETWORK` différent de `public` |
 | `KYC_REDIRECT_URL_WHITELIST` | non | — | Liste d'autorisation, par consumer, des hôtes de redirection KYC |
+| `WALLET_AUTH_AUTHENTIK_API_TOKEN` | pour le Google / GitHub propre à une application | — | Un jeton d’API Authentik autorisé à gérer les sources, les flows et les étapes. Avec lui, le client OAuth enregistré d’une application de portefeuille devient une source Authentik de cette seule application (`PUT /v1/wallet-apps/{id}/oauth/{method}`). Nécessite `WALLET_AUTH_OIDC_ISSUER` (l’API d’Authentik est sur son origine) et est refusé sur un serveur de récupération. Non défini : enregistrer un client donne `503 misconfigured`, et les applications n’utilisent que les sources Google et GitHub du déploiement |
 | `WALLET_AUTH_RETURN_URLS` | non | — | URL de l’application, séparées par des virgules, vers lesquelles le callback de connexion du wallet peut rediriger (`returnTo` sur `POST /v1/wallet/auth/oauth/authorize`) : un schéma propre, un universal/app link, ou `http://127.0.0.1/…` (n’importe quel port). Correspondance exacte ; une entrée en http simple hors loopback, avec une query ou en `javascript:`/`data:`/`file:` est refusée au démarrage. Non définie, chaque callback affiche la page et un `returnTo` est `400 wallet_return_url_not_allowed` |
 | `WALLET_AUTH_SIGNERS_HORIZON_URL` | non | le Horizon de `STELLAR_NETWORK` | Liste qui peut signer pour un compte ; lu quand un portefeuille récupéré signe avec la clé qui a remplacé sa clé maîtresse. Doit être le ledger des portefeuilles : un autre répond 404 et la connexion est `400 wallet_signature_invalid` |
 | `WALLET_RECOVERY_SPONSOR_NETWORK_PASSPHRASE` | non | la passphrase de `STELLAR_NETWORK` | Réseau pour lequel la mise en place de récupération sponsorisée (`POST /v1/wallet/recovery/setup`) est construite |

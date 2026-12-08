@@ -16,7 +16,7 @@ Conventions for this repo. They are enforced by `npm run lint`, which CI gates o
 | `npm run readme:check` | the seven READMEs exist, share a skeleton, and index every route |
 | `npx tsc --noEmit -p tsconfig.json` | the only typecheck that covers the spec files; CI does not run it (see the gate in **Tests ship with the change**) |
 | `npm run db:migrate` | `prisma migrate dev`. A schema change ships its migration: CI applies every migration to a real Postgres and runs `prisma migrate diff --exit-code` against `schema.prisma` |
-| `npm run backups:reencrypt` | re-seals stored wallet backups under the current `WALLET_BACKUP_ENCRYPTION_KEY` — run it after turning the seal on and after every rotation, then drop the old key from `WALLET_BACKUP_ENCRYPTION_PREVIOUS_KEYS` (`-- --dry-run` only counts) |
+| `npm run backups:reencrypt` | re-seals stored wallet backups AND every wallet app's signing key under the current `WALLET_BACKUP_ENCRYPTION_KEY` — run it after turning the seal on and after every rotation, then drop the old key from `WALLET_BACKUP_ENCRYPTION_PREVIOUS_KEYS` (`-- --dry-run` only counts). Dropping it before the app keys are resealed leaves every app unable to sign |
 | `npm run plugins -- <cmd>` | third-party plugin folders: `new`, `check`, `sign`, `verify`, `keygen`, `publish`, `install` (`scripts/plugins.ts`) |
 | `npm run zk:deploy-testnet` | deploys the private payments token, auditor registry and fee account on TESTNET (Friendbot, no real funds). `-- --env-file .env --secrets-file .zk-secrets/testnet.json` writes the values instead of printing secrets; run again it only verifies; `-- --redeploy` strands every payment on the old token |
 | `npm run zk:e2e-testnet` | the real-chain check of private payments on testnet: registers, proves, transfers and confirms through the module's own services. Slow (UltraHonk proofs in Node), needs the deployed set in `.env` |
@@ -676,6 +676,16 @@ Each of these was a real finding in this codebase, not a hypothetical:
   `502 provider_error`.
 - **A guard that refuses logs the refusal.** Interceptors run after guards, so
   the access log never sees a request a guard turned away.
+- **A chained route charges the plan commission once, and only `RouteLegsService`
+  waives it** (`src/route-legs/`, product owner 2026-12-07). A later leg is free only
+  when created with `routeAfter` naming the leg that paid, checked by consumer and
+  network (record token on the shared public key), bound to that leg's asset, account
+  or deposit address and amount, inside `ROUTE_LEG_WINDOW_MS`, and claimed once per
+  anchor and kind of leg (`route_leg`, unique); the relay's bridge and last leg after
+  one swap are one route (`siblingRefusal`: the bridge pays that leg's deposit
+  address). `routeLeg` on a quote changes only the price shown. Never waive a
+  commission from a request flag alone, and never answer a
+  refused anchor by charging instead: the wallet holds the envelope to one commission.
 - **A plan commission with nowhere to be paid is a misconfiguration, not a free
   swap.** `commissionWithRecipient` (`src/common/plan-commission.ts`) answers
   `503 misconfigured` when `NEAR_INTENTS_FEE_RECIPIENT`, `SOLANA_SWAP_FEE_WALLET`
@@ -754,6 +764,64 @@ that breaks two boundaries.
   contract**, pinned as literals in `src/wallet-auth/wallet-auth-core.spec.ts` and
   in the wallet's `tests/unit/signIn.test.ts` / `tests/unit/recovery.test.ts`.
   Change one side and no sign-in or setup can finish.
+- **Wallet apps are realms** (`src/wallet-apps/`). `wallet_account`,
+  `wallet_auth_handshake` and `wallet_login_code` carry `realm`: `cosmos` for the
+  Cosmos Pay Wallet, the app id for an `isolated` app. Accounts are unique on
+  `(realm, email)`, so every lookup by email names the realm (`realm_email`), and a
+  handshake, code or session token from one realm is refused in another (the token
+  carries `app`). An app's challenges add `app: {appId}` right after the first
+  line, before `chain:`; with no app they stay byte for byte what they were, which
+  is the contract above. App routes resolve the app from `X-Cosmos-App` AND the
+  browser `Origin` (exact match on `allowedOrigins`): never trust one without the
+  other. In an app, `finish` mints no gateway keys: it answers an identity token
+  (Ed25519 JWT) whose `sub` is the pairwise `wallet_app_user.id`, never the account
+  id.
+- **Every app has signing keys of its own** (product owner, 2026-12-06: "keys
+  separated per app, as in Authentik"): random Ed25519 keys in `wallet_app_key`,
+  never derived from a deployment secret, so one leaked key signs for one app only.
+  The seed is sealed with `sealAtRest` under `WALLET_BACKUP_ENCRYPTION_KEY`, its
+  associated data `WALLET_APP_KEY_SEAL_CONTEXT` + `appKeySealAddress(appId, kid)`
+  (one helper, read by the service and `backups:reencrypt`). At most one `ACTIVE`
+  key per app is a partial unique index in the migration (Prisma cannot express
+  it), and `activeKey` re-reads on P2002 when two first sign-ins race. A rotation
+  keeps the retired key published for `WALLET_APP_KEY_RETIRED_GRACE_S` (token TTL +
+  key set cache) unless `revokePrevious`; the key set is
+  `/v1/wallet-apps/jwks/{appId}`, one per app.
+- **A `shared` app reaches people's own Cosmos Pay Wallet, so Cosmos approves it
+  first** (product owner, 2026-12-06). It is created `review: PENDING` with a
+  `reviewRequest`; only the platform console decides (`/v1/admin/wallet-apps`,
+  `WalletAppsAdminService`: a conditional `updateMany` on id, review and
+  `updatedAt`, audited in the same transaction). Sign-in answers
+  `403 wallet_app_not_approved` before any other check for an active shared app that
+  is not `APPROVED`, and a PATCH that changes an approved app's name, logo or origins
+  sends it back to `PENDING`: what was approved is what people see.
+- **An app picks the chains its users hold wallets on** (`wallet_app.chains`,
+  product owner, 2026-12-06: "not only Stellar"). `finish` in an app refuses a NEW
+  wallet on any other chain (`400 wallet_app_chain_not_allowed`) but never one the
+  account already has, so removing a chain locks nobody out; `walletsOf` filters the
+  identity token and the users list to the app's chains. `providers` answers
+  `chains` with `X-Cosmos-App`. A create that names none gets Stellar
+  (`DEFAULT_CHAIN`), as every request that names no chain does.
+- **An app signs in with Cosmos's own sources unless it brings its own Google or
+  GitHub client** (product owner, 2026-12-06: "simplemente usa la de cosmos", and no
+  pool of secondary clients). With nothing saved, Google, GitHub, X and Discord are
+  the deployment's sources of that name, so an app works with nothing to set up; its
+  realm still keeps its accounts and tokens apart. A saved client replaces Cosmos's
+  for that method: `WalletAppSourcesService` creates, through Authentik's API
+  (`WALLET_AUTH_AUTHENTIK_API_TOKEN`), an OAuth source per app and method
+  (`wa-<app hex>-<method>`, identifier matching: it never links to an existing
+  account by email), its identification stage and its `wallet-source-<slug>` flow,
+  the same shape `deploy/authentik/wallet-sign-in.yaml` gives the deployment's
+  sources. The client secret goes to Authentik only: `wallet_app_oauth_client` keeps
+  the client id. An app is never sent to a direct OAuth provider (`startOauth`
+  refuses it): Google and GitHub are the app's own source when it has one, else the
+  deployment's, and X and Discord always the deployment's. Deleting an app removes its sources first and
+  keeps the app if Authentik fails, so no developer secret is left behind with
+  nothing pointing at it. The sponsored recovery setup and
+  Authentik's own login page are refused in apps. Deleting an app
+  (`WalletAppsService.remove`) deletes its realm in the same transaction (login
+  codes, handshakes, accounts, which cascade to backups and app users): a new table
+  keyed by `realm` joins that transaction, or a deleted app leaves rows behind.
 - **Easy recovery (`/v1/wallet/easy-recovery`, `src/easy-recovery/`) is a mailbox
   this service cannot open.** It stores the wallet sealed on the old device to the
   new device's X25519 key (a low-order key is refused, `isReceiverKey`) and SHA-256
@@ -940,6 +1008,41 @@ refreshes it (ledger first, then LayerZero Scan), throttled per row by `lastChec
   before handing a holder the transaction. `cargo test` in the crate runs its tests;
   rebuilding it is a new wasm, a new hash and a new deployment.
 
+## USDC bridge (`src/cctp/`): Circle's CCTP V2 from Stellar, stateless
+
+`/v1/cctp` sends Stellar USDC as native USDC to the EVM networks and Solana in
+`CCTP_ROUTES`, through CCTP V2 and Circle's Forwarding Service: the holder signs ONE
+Soroban transaction, Creit Tech's immutable router (`CCTP_ROUTER`) `exec` making the
+plan commission's `USDC.transfer`, an `approve` of exactly the burn to the
+TokenMessengerMinter, and `deposit_for_burn_with_hook` with the forwarding hook. The
+relayer mints on the destination and takes its fee out of the mint. Mainnet only, like
+USDT0. Circle needs no registration and no key: Iris (`IrisClient`, `CCTP_IRIS_API_URL`)
+is public. Every id in `cctp.constants.ts` was read from mainnet on 2026-12-07, and
+`cctp-burn.spec.ts` pins the builder against a real transfer (117f0dc0…, minted on Base).
+
+- **No table.** A transfer is followed by its Stellar transaction hash (Iris first, then
+  the ledger); a hash that is not a router `exec` that burns is a 404. The relay rule
+  holds through `submitToken` (`cctp-submit-token.ts`): the create answers an HMAC of
+  the consumer and the transaction hash under HKDF(`APISIX_GATEWAY_SECRET`,
+  `cctp-submit-token v1`), and submit relays nothing else. Never add a submit path
+  without it.
+- **The authorization is checked node by node** (`authMatches`): exactly one
+  source-account entry, rooted at the router's `exec`, with exactly the calls built and
+  nothing beneath them. A simulation that records anything else is a 502 and no
+  transaction is handed out.
+- **`max_fee` is not buffered.** The bridge charged the whole `max_fee` on mainnet
+  (`feeExecuted == maxFee`), so the fee is the forwarding fee's `med` plus the protocol
+  fee (`minimumFee` bps of the burn, rounded up), and `amountReceived` is the worst case.
+  A caller's `maxFee` below it is `quote_expired`.
+- **7 decimals on Stellar, 6 in the message**: a burn is a multiple of 10 stroops and the
+  7th decimal stays in the account (`dust`).
+- **Solana mints to the wallet's USDC token account** (its ATA under SPL Token), never to
+  the wallet; a token account given as the recipient is refused, and a missing ATA is
+  opened by the relayer (the 65-byte setup hook, `includeRecipientSetup=true`, a higher
+  fee).
+- **Iris blocks an address past 35 requests a second**, so `IrisClient` reuses answers
+  (`CCTP_FEE_TABLE_TTL_MS`, `CCTP_MESSAGE_TTL_MS`), never a failure.
+
 ## Dashboard analytics read other modules' tables, in Postgres
 
 `src/analytics/` serves the dashboard (`GET /v1/summary`, `/v1/summary/series`,
@@ -1059,7 +1162,7 @@ How failures get documented — use these, never a hand-written
 | validates input, is gated, takes a `{param}`, or can throw at all | nothing | 400 / 401 + 403 / 404 / 500, attached by `swagger.ts` |
 | is `@Public()` | nothing — the decorator does it | `security: []`, no 401/403 |
 | is `@RateLimit(...)` | nothing — the decorator does it | 429 + `Retry-After`, `ratelimit-*` on 2xx |
-| calls a third party while serving: any `UpstreamProvider`, by what it is: `Fiat partner`, `Horizon`, `Solana`, `Monad`, `Arc`, `Cross-chain route`, `Solana swap route`, `Monad swap route`, `Soroban RPC`, `Vault protocol`, `Protected-payments service`, `P2P marketplace` | `@ApiUpstream('Fiat partner', …)` on **that handler**, naming each one it reaches | 502/503/504 per provider (Horizon: 503 only, `UPSTREAM_FAILURES` in `src/swagger.ts`) |
+| calls a third party while serving: any `UpstreamProvider`, by what it is: `Fiat partner`, `Horizon`, `Solana`, `Monad`, `Arc`, `Cross-chain route`, `Solana swap route`, `Monad swap route`, `Soroban RPC`, `Vault protocol`, `Protected-payments service`, `P2P marketplace`, `USDC bridge` | `@ApiUpstream('Fiat partner', …)` on **that handler**, naming each one it reaches | 502/503/504 per provider (Horizon: 503 only, `UPSTREAM_FAILURES` in `src/swagger.ts`) |
 | throws a code of its own (409, a domain 400, a kill-switch 403) | `@ApiErrorResponse({ status, codes })` | that status with one real example per code |
 
 - **A new `ApiErrorCode` needs an entry in `API_ERROR_CASES`**

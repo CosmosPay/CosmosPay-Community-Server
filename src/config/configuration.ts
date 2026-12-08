@@ -1,5 +1,7 @@
 import {
   DEFAULT_ANALYTICS_CACHE_TTL_MS,
+  DEFAULT_CCTP_IRIS_API_URL,
+  DEFAULT_CCTP_IRIS_TIMEOUT_MS,
   DEFAULT_DEFINDEX_BASE_URL,
   DEFAULT_DEFINDEX_MAX_FEE_STROOPS,
   DEFAULT_DEFINDEX_TIMEOUT_MS,
@@ -17,6 +19,7 @@ import {
   DEFAULT_KOYWE_MIN_ARS,
   DEFAULT_KOYWE_SANDBOX_NETWORK,
   DEFAULT_KOYWE_SANDBOX_TOKEN,
+  DEFAULT_MANTECA_API_URL,
   DEFAULT_KURU_BASE_URL,
   DEFAULT_ARC_LOG_BLOCK_RANGE,
   DEFAULT_ARC_RPC,
@@ -147,6 +150,20 @@ export interface KoyweEnvironmentConfig {
   organizationId: string;
   merchantId: string;
   /** The secret the webhook endpoint was registered with: deliveries are HMAC-SHA256 of the raw body under it. */
+  webhookSecret: string;
+}
+
+/**
+ * One environment of the regional payments partner (native plugin `manteca`):
+ * production (`MANTECA_*`) for the `public` network, the sandbox
+ * (`MANTECA_SANDBOX_*`) for `testnet`. An environment without its API key or
+ * its webhook secret serves nothing (`isMantecaEnvironmentComplete`).
+ */
+export interface MantecaEnvironmentConfig {
+  apiUrl: string;
+  /** Account-wide: kept only here, sent only in the provider's `md-api-key` header. */
+  apiKey: string;
+  /** The secret registered with the provider for webhooks: deliveries are HMAC-SHA256 under it. */
   webhookSecret: string;
 }
 
@@ -290,11 +307,11 @@ export interface AppConfig {
     requiredOnLegacy: boolean;
   };
   /**
-   * This service's own sender: Resend when `resendApiKey` is set, otherwise SMTP.
-   * No `from`, or neither transport, disables every email door.
+   * This service's own sender, over SMTP (on the production server, the
+   * self-hosted Postfix on loopback). No `from`, or no SMTP host, disables every
+   * email door.
    */
   mail: {
-    resendApiKey: string;
     smtp: {
       host: string;
       port: number;
@@ -353,6 +370,17 @@ export interface AppConfig {
    * Solana, per network tier: `public` is mainnet-beta, `testnet` is devnet —
    * the tier the caller's API key picks, exactly as for Stellar.
    */
+  /**
+   * The USDC bridge out of Stellar (`src/cctp/`): the public attestation API
+   * that prices a transfer's forwarding fee and reports its message. Mainnet
+   * only; it takes no key.
+   */
+  cctp: {
+    /** `CCTP_IRIS_API_URL`, no trailing slash. */
+    irisApiUrl: string;
+    /** `CCTP_IRIS_TIMEOUT_MS`: budget for one call. */
+    irisTimeoutMs: number;
+  };
   solana: {
     rpcUrls: Record<StellarNetwork, string>;
     timeoutMs: number;
@@ -577,6 +605,15 @@ export interface AppConfig {
     sandboxNetwork: string;
     sandboxToken: string;
   };
+  /**
+   * The `manteca` native plugin: local payments in Latin America through the
+   * regional payments partner. This release verifies the account holder (the
+   * provider runs the KYC); every value is optional, and a network whose
+   * environment is incomplete serves nothing.
+   */
+  manteca: {
+    environments: Record<StellarNetwork, MantecaEnvironmentConfig>;
+  };
   /** The `trustless-work` native plugin: protected payments on Trustless Work V1. */
   trustlessWork: {
     networks: Record<StellarNetwork, TrustlessWorkNetworkConfig>;
@@ -675,6 +712,13 @@ export interface AppConfig {
       clientSecret: string;
       sources: OidcSource[];
     };
+    /**
+     * An Authentik API token allowed to manage sources, flows and stages: wallet
+     * apps' own Google and GitHub clients become Authentik sources of their own
+     * (`WalletAppSourcesService`). Empty: apps use the deployment's sources only.
+     * Never on a recovery server (`identity-env.ts`).
+     */
+    authentikApiToken: string;
     /**
      * The app URLs a provider callback may send the browser back to, for a
      * native wallet whose auth session (`ASWebAuthenticationSession`, a Custom
@@ -937,6 +981,25 @@ function koyweEnvironment(network: StellarNetwork): KoyweEnvironmentConfig {
   };
 }
 
+/**
+ * One environment of the regional payments partner: `MANTECA_<name>` for
+ * production (`public`), `MANTECA_SANDBOX_<name>` for the sandbox (`testnet`).
+ * Relations between the values are checked when the plugin boots
+ * (`assertMantecaConfigConsistent`), not here.
+ */
+function mantecaEnvironment(network: StellarNetwork): MantecaEnvironmentConfig {
+  const prefix = network === 'public' ? 'MANTECA_' : 'MANTECA_SANDBOX_';
+  const env = (name: string) => process.env[`${prefix}${name}`]?.trim() ?? '';
+  return {
+    apiUrl: (env('API_URL') || DEFAULT_MANTECA_API_URL[network]).replace(
+      /\/+$/,
+      '',
+    ),
+    apiKey: env('API_KEY'),
+    webhookSecret: env('WEBHOOK_SECRET'),
+  };
+}
+
 function zkNetwork(network: StellarNetwork): ZkNetworkConfig | null {
   const env = (field: Parameters<typeof zkPaymentsEnvName>[1]) =>
     process.env[zkPaymentsEnvName(network, field)]?.trim() ?? '';
@@ -1026,7 +1089,6 @@ export default (): AppConfig => ({
       ).toLowerCase() === 'true',
   },
   mail: {
-    resendApiKey: process.env.MAIL_RESEND_API_KEY?.trim() ?? '',
     smtp: {
       host: process.env.MAIL_SMTP_HOST?.trim() ?? '',
       port: parseInt(
@@ -1072,6 +1134,15 @@ export default (): AppConfig => ({
         (process.env.STELLAR_SWAP_SINGLE_INFLIGHT ?? 'false').toLowerCase() ===
         'true',
     },
+  },
+  cctp: {
+    irisApiUrl: trimSlash(
+      process.env.CCTP_IRIS_API_URL?.trim() || DEFAULT_CCTP_IRIS_API_URL,
+    ),
+    irisTimeoutMs: parseInt(
+      process.env.CCTP_IRIS_TIMEOUT_MS ?? String(DEFAULT_CCTP_IRIS_TIMEOUT_MS),
+      10,
+    ),
   },
   solana: {
     rpcUrls: {
@@ -1385,6 +1456,12 @@ export default (): AppConfig => ({
       process.env.KOYWE_SANDBOX_TOKEN?.trim() || DEFAULT_KOYWE_SANDBOX_TOKEN
     ).toUpperCase(),
   },
+  manteca: {
+    environments: {
+      public: mantecaEnvironment('public'),
+      testnet: mantecaEnvironment('testnet'),
+    },
+  },
   trustlessWork: {
     networks: {
       testnet: trustlessWorkNetwork('TESTNET', 'testnet'),
@@ -1443,6 +1520,8 @@ export default (): AppConfig => ({
       // Each entry was checked at boot by `identity-env.ts`.
       sources: parseOidcSources(process.env.WALLET_AUTH_OIDC_SOURCES),
     },
+    authentikApiToken:
+      process.env.WALLET_AUTH_AUTHENTIK_API_TOKEN?.trim() ?? '',
     // Each entry was checked at boot by `identity-env.ts`.
     returnUrls: parseReturnUrls(process.env.WALLET_AUTH_RETURN_URLS),
     // One Horizon per ledger, and the request picks which ledger — never a URL.

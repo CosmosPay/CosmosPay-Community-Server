@@ -219,6 +219,10 @@ const API_DOCS = {
  */
 const TAG_DESCRIPTIONS: Record<string, string> = {
   'payment-intents': 'Request a Stellar payment, then watch it settle.',
+  'checkout-sessions':
+    'A purchase paid to your wallet, offered to the buyer in every way you can be paid, reported with one webhook.',
+  'checkout-pages':
+    'A checkout session as its buyer sees it, read without an API key (for the hosted checkout page).',
   'payment-links':
     'A payment link as its payer sees it, read without an API key (for hosted checkout pages).',
   swaps: 'Path payments between assets: quote, build, submit.',
@@ -226,6 +230,7 @@ const TAG_DESCRIPTIONS: Record<string, string> = {
     'Swaps between Stellar, Solana and Monad, settled by the cross-chain route.',
   usdt0:
     'USDT0 from Stellar to EVM networks through the bridge (native USDT on Ethereum), mainnet only.',
+  cctp: 'USDC from Stellar to native USDC on other networks through the USDC bridge, mainnet only.',
   'liquidity-pools': 'Non-custodial AMM deposits and withdrawals.',
   aliases: 'Claimable payment handles, resolved to Stellar addresses.',
   customers: 'End users a payment intent can be attributed to.',
@@ -237,6 +242,8 @@ const TAG_DESCRIPTIONS: Record<string, string> = {
     'Stablecoins bought with local money from P2P sellers: the market, a firm quote, and sessions that open a hosted purchase delivered to the address you name.',
   'bank-transfers':
     'Charges in pesos paid by bank transfer: your bank transfer account, opened in your name and verified on a hosted form, which payers of your QR charges transfer to.',
+  'local-payments':
+    'Local money in Latin America through the regional payments partner. Verify the account holder once (their country, tax id and identity document) and read where the verification stands.',
   offramp: 'Fiat out: quotes and payouts.',
   'p2p-offramp':
     'Stablecoins sold for local money to P2P buyers: the market, a firm quote, and sessions that open a hosted sale paid with the method you choose.',
@@ -254,6 +261,8 @@ const TAG_DESCRIPTIONS: Record<string, string> = {
     'The shared public API key, served without a key to wallets that have no account yet.',
   'wallet-auth':
     'The wallet’s sign-in (a provider or an emailed code) and the sealed seed backup stored for an account.',
+  'wallet-apps':
+    'Apps that sign their own users in with Cosmos wallet sign-in: register them, list their users, and verify their identity tokens.',
   recovery:
     'SEP-1 discovery, SEP-10 web authentication and SEP-30 account recovery, served only by a recovery deployment.',
   explorer:
@@ -386,6 +395,10 @@ const UPSTREAM_FAILURES: Record<
   // SDK's client), wrapped like Horizon: a refusal, an outage and a timeout
   // all answer 503.
   'Soroban RPC': ['UpstreamUnavailable'],
+  // Reached through `requestUpstreamJson` (`IrisClient`): a 5xx, a refusal of
+  // a request this service composed or an answer in another shape is 502, its
+  // rate limit 503, a timeout 504.
+  'USDC bridge': ['UpstreamError', 'UpstreamUnavailable', 'UpstreamTimeout'],
   // Reached through `@defindex/sdk` (axios), which rejects with DeFindex's body
   // or axios' error and never says which: every failure is a 502
   // `provider_error`, and a deployment without its API key a 503.
@@ -404,6 +417,9 @@ const UPSTREAM_FAILURES: Record<
     'UpstreamUnavailable',
     'UpstreamTimeout',
   ],
+  // Reached through `requestUpstreamJson` with personal data: a refusal it does
+  // not map is 503 `local_payments_unavailable`, a dead socket 502, a timeout 504.
+  'Regional payments partner': ['UpstreamError', 'UpstreamTimeout'],
 };
 
 const RESPONSE_STATUS: Record<SharedErrorResponse, number> = {

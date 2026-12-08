@@ -54,6 +54,8 @@ src/
   payment-intents/                payment intents on Stellar, Solana and Monad: controller, service, DTOs,
                                   per-chain link builders and verifiers, the observer — emits events
                                   + GET /v1/payment-links/{id}: the payer's view, read with no API key
+  checkout-sessions/              checkout sessions：一笔购买，以商户能收款的所有方式提供，
+                                  一个 webhook；GET /v1/payment-links/checkout-sessions/{id}：买家视图，无需密钥
   chains/                         chain list, per-chain address rules, units, message signatures, JSON-RPC
   solana/                         Solana RPC client (cluster-checked), Solana Pay links
   evm/                            EVM RPC client for Monad (chain-id-checked), EIP-681 links
@@ -69,6 +71,10 @@ src/
                                   a treasury, cUSD and treasury-setup script support
   usdt0/                          USDT0 from Stellar to EVM networks through LayerZero's OFT: routes, quote,
                                   build + relay the Soroban `send`, status from the ledger and LayerZero Scan
+  cctp/                           USDC from Stellar through Circle CCTP V2 + Forwarding Service: routes, quote,
+                                  build + relay the router `exec` (commission, approve, burn), status from Iris
+  route-legs/                     chained routes charge the plan commission once: a later leg names the leg that
+                                  paid (`routeAfter`), checked against it and claimed once (`route_leg`)
   zk-payments/                    private payments: confidential transfers on Cosmos Pay's token, verified on-chain;
                                   the confidential token SDK is loaded only by confidential-sdk.ts
   liquidity-pools/                AMM deposit/withdraw, pool + position reads, cost basis + commission on gain
@@ -83,7 +89,9 @@ src/
                                   to the new device's key, released once to the code on the old device's screen
   explorer/                       GET /v1/explorer/account: the Cosmos Wallet wallets and latest activity of the
                                   person signed in to the Cosmos Explorer, behind the explorer's own access token
-  mailer/                         this service's own sender (Resend): sign-in and recovery codes
+  wallet-apps/                    钱包应用：组织自己的应用用钱包登录让其用户登录
+                                  （注册表、来源、每个应用的用户、身份 token 及其密钥集）
+  mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
   gateway-keys/                   mints wallet accounts' keys in APISIX (admin client, consumer forwarder)
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
@@ -98,6 +106,8 @@ src/
     eldorado/                     P2P 入金与出金：在 El Dorado 上用本地货币买卖稳定币（Arbitrum）
     koywe/                        二维码收款的 ARS 银行转账：卖家账户（托管 KYB）、存款说明、
                                   合作方的签名 webhook、兑换为代币、清扫任务
+    manteca/                      拉丁美洲本地支付：在区域支付合作方处进行账户持有人身份验证、
+                                  合作方的签名 webhook
     trustless-work/               protected payments on Trustless Work (Stellar): client, envelope checks,
                                   sync / expiry / deadline jobs, the keyless buyer routes, admin/
   health/                         liveness/readiness probes (@Public)
@@ -109,6 +119,7 @@ prisma/schema.prisma              Consumer, PaymentIntent, Swap, ChainSwap, Cros
                                   AdminAuditLog, Alias, AliasAddress,
                                   AliasChallenge, AliasRecovery, ZkPayment, Usdt0Transfer,
                                   EasyRecoverySession
+                                  WalletApp, WalletAppUser
                                   PluginInstallation, PluginRecord
                                   ProtectedPayment, ProtectedPaymentTransaction
                                   OnrampP2pSession
@@ -136,9 +147,11 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | ----------------- | ------------------------ | -------------------------------------------------------- |
 | 支付意图          | `/v1/payment-intents`    | Stellar（SEP-7）、Solana（Solana Pay）和 Monad（EIP-681）上的 `pay` 意图、SEP-7 `tx`、校验、链上观察器 |
 | 支付链接          | `/v1/payment-links`      | 付款方所见的单个支付意图，供托管收银页使用，以及一笔以本地货币计的 P2P 收款（`/fiat/{id}`）——无需 API key（`@Public`） |
+| Checkout sessions | `/v1/checkout/sessions` | 一笔购买，以你能收款的所有方式提供，一个 webhook；买家页面读取 `/v1/payment-links/checkout-sessions/{id}`（`@Public`） |
 | Swap | `/v1/swaps` | 路径支付报价、构建未签名 XDR、提交已签名交易 · Solana 经由 Jupiter，Monad 经由 Kuru Flow |
 | 跨链 swap | `/v1/cross-chain-swaps` | 通过 NEAR Intents 在 35 个网络之间（Stellar、Solana、Monad、EVM 链、Bitcoin 与 UTXO 币等）：报价、充值地址、状态 |
 | USDT0 | `/v1/usdt0` | 通过 LayerZero 把 USDT0 从 Stellar 发送到 21 个 EVM 网络（在 Ethereum 上到账为原生 USDT），仅限主网：报价、构建、提交、状态 |
+| USDC 桥 | `/v1/cctp` | 通过 Circle CCTP V2 把 USDC 从 Stellar 发送为 8 个网络（EVM 与 Solana）上的原生 USDC，仅限主网：报价、构建、提交、状态 |
 | 隐私支付 | `/v1/zk-payments` | 基于 Cosmos Pay 保密代币的保密支付（金额在链上隐藏，0.18% 佣金），目前仅限测试网 |
 | 隐私收银 | `/v1/zk-checkout` | 隐私支付中付款方的那一半：读取、确认，以及网络配置（`@Public`） |
 | 流动性池 | `/v1/liquidity-pools` | AMM 存入 / 取出、持仓、按收益收取佣金 |
@@ -154,6 +167,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | 钱包登录 | `/v1/wallet` | Google / GitHub / 邮件验证码，以及加密的助记词备份 |
 | 轻松恢复 | `/v1/wallet/easy-recovery` | 通过一个本服务无法打开、只存在五分钟的信箱，在两台设备之间迁移钱包 |
 | 浏览器 | `/v1/explorer` | 登录 Cosmos Explorer 的用户的 Cosmos Wallet 钱包和最近活动，凭 explorer 自己的访问令牌读取（`@Public`） |
+| 钱包应用 | `/v1/wallet-apps` | 你自己的应用用钱包登录（非托管）让其用户登录：注册表、用户、身份 token 的密钥 |
 | 资产 | `/v1/assets` | 按网络划分的精选资产注册表 |
 | 公共 key | `/v1/public-key` | 共享的公共 API key，无需 key 即可获取（`@Public`） |
 | 受保护付款 | `/v1/protected-payments` | 在交付之前由 Trustless Work 合约持有的付款（Stellar 上的 USDC，1.95%）：创建、发货、批准、放款、争议 |
@@ -192,6 +206,9 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | POST | `/v1/admin/receivers/{id}/tos` | 平台控制台 |  |
 | GET | `/v1/admin/summary` | 平台控制台 |  |
 | GET | `/v1/admin/swaps` | 平台控制台 |  |
+| GET | `/v1/admin/wallet-apps` | 平台控制台 |  |
+| POST | `/v1/admin/wallet-apps/{id}/approve` | 平台控制台 |  |
+| POST | `/v1/admin/wallet-apps/{id}/reject` | 平台控制台 |  |
 | GET | `/v1/aliases` | `payments:read` |  |
 | POST | `/v1/aliases` | `payments:write` |  |
 | GET | `/v1/aliases/availability/{name}` | `payments:read` | ✓ |
@@ -206,6 +223,10 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | GET | `/v1/assets` | — | ✓ |
 | GET | `/v1/balances` | `payments:read` |  |
 | POST | `/v1/blindpay/webhooks` | 无 — `@Public()`，Svix 签名 |  |
+| GET | `/v1/checkout/sessions` | `payments:read` |  |
+| POST | `/v1/checkout/sessions` | `payments:write` |  |
+| GET | `/v1/checkout/sessions/{id}` | `payments:read` |  |
+| POST | `/v1/checkout/sessions/{id}/expire` | `payments:write` |  |
 | GET | `/v1/cross-chain-swaps` | `swaps:read` |  |
 | POST | `/v1/cross-chain-swaps` | `swaps:write` | ✓ |
 | GET | `/v1/cross-chain-swaps/assets` | `swaps:read` | ✓ |
@@ -256,6 +277,22 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | POST | `/v1/defindex/vaults/{vault}/deposit` | `liquidity:write`、`swaps:write` 之一 |  |
 | POST | `/v1/defindex/vaults/{vault}/withdraw` | `liquidity:write`、`swaps:write` 之一 |  |
 | POST | `/v1/defindex/submit` | `liquidity:write`、`swaps:write` 之一 |  |
+| GET | `/v1/local-payments/accounts` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/accounts` | `onramp:write` | ✓ |
+| GET | `/v1/local-payments/accounts/{id}` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/accounts/{id}/transfers` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/qr-payments` | `offramp:read` | ✓ |
+| POST | `/v1/local-payments/qr-payments/preview` | `offramp:write` | ✓ |
+| GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | ✓ |
+| POST | `/v1/local-payments/qr-payments/{id}/pay` | `offramp:write` | ✓ |
+| GET | `/v1/local-payments/ramps` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/ramps` | `onramp:write` | ✓ |
+| GET | `/v1/local-payments/ramps/quote` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/ramps/{id}` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/verification` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/verification` | `onramp:write` | ✓ |
+| POST | `/v1/local-payments/verification/documents` | `onramp:write` | ✓ |
+| POST | `/v1/local-payments/webhooks` | 无：`@Public()`，由区域支付合作方签名；不在 OpenAPI 契约中 |  |
 | GET | `/v1/logs` | `payments:read` |  |
 | GET | `/v1/logs/webhooks` | `webhooks:read` |  |
 | GET | `/v1/offramp/p2p/market` | `offramp:read` | ✓ |
@@ -313,6 +350,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | POST | `/v1/payment-links/{id}/deposits` | 无：`@Public()`，按客户端地址计预算 |  |
 | GET | `/v1/payment-links/{id}/deposits/{depositId}` | 无：`@Public()`，按客户端地址计预算 |  |
 | POST | `/v1/payment-links/{id}/payer` | 无：`@Public()`，按客户端地址计预算 |  |
+| GET | `/v1/payment-links/checkout-sessions/{id}` | 无：`@Public()`，按客户端地址计预算 |  |
 | GET | `/v1/payment-links/fiat/{id}` | 无：`@Public()`，按客户端地址计预算 |  |
 | POST | `/v1/payment-links/fiat/{id}/sessions` | 无：`@Public()`，按客户端地址计预算 |  |
 | POST | `/v1/payment-links/fiat/{id}/direct/login` | 无：`@Public()`，按客户端地址计预算 |  |
@@ -382,6 +420,23 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | POST | `/v1/usdt0/transfers` | `swaps:write` | ✓ |
 | GET | `/v1/usdt0/transfers/{id}` | `swaps:read` | ✓ |
 | POST | `/v1/usdt0/transfers/{id}/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/routes` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/quote` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/transfers` | `swaps:write` | ✓ |
+| POST | `/v1/cctp/transfers/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/transfers/{hash}` | `swaps:read` | ✓ |
+| GET | `/v1/wallet-apps` | `wallet-apps:read` |  |
+| POST | `/v1/wallet-apps` | `wallet-apps:write` |  |
+| GET | `/v1/wallet-apps/jwks/{id}` | 无，`@Public()`，按客户端地址计预算 |  |
+| GET | `/v1/wallet-apps/{id}` | `wallet-apps:read` |  |
+| PATCH | `/v1/wallet-apps/{id}` | `wallet-apps:write` |  |
+| DELETE | `/v1/wallet-apps/{id}` | `wallet-apps:write` |  |
+| GET | `/v1/wallet-apps/{id}/users` | `wallet-apps:read` |  |
+| POST | `/v1/wallet-apps/{id}/review` | `wallet-apps:write` |  |
+| GET | `/v1/wallet-apps/{id}/keys` | `wallet-apps:read` |  |
+| POST | `/v1/wallet-apps/{id}/keys/rotate` | `wallet-apps:write` |  |
+| PUT | `/v1/wallet-apps/{id}/oauth/{method}` | `wallet-apps:write` |  |
+| DELETE | `/v1/wallet-apps/{id}/oauth/{method}` | `wallet-apps:write` |  |
 | GET | `/v1/wallet/auth/providers` | `payments:read` | ✓ |
 | POST | `/v1/wallet/auth/oauth/authorize` | `payments:write` | ✓ |
 | GET | `/v1/wallet/auth/oauth/callback/{provider}` | none — `@Public()`, a browser redirect |  |
@@ -390,6 +445,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | POST | `/v1/wallet/auth/email/start` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/email/verify` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/finish` | `payments:write` | ✓ |
+| POST | `/v1/wallet/auth/token` | `payments:write` | ✓ |
 | PUT | `/v1/wallet/backup` | `payments:write` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions` | `payments:write` | ✓ |
 | GET | `/v1/wallet/easy-recovery/sessions/{id}` | `payments:read` | ✓ |
@@ -519,7 +575,7 @@ platform 的 `COSMOS_API_URL`，用逗号分隔，然后在那里运行 `npm run
 
 每个集成方（APISIX 消费者）可以注册一个或多个 webhook 端点。当支付意图发生变化时，平台会触发一个领域事件；**分发器（dispatcher）**会将其扇出到该消费者所有已启用、且订阅了该事件类型的端点（订阅为空 = 全部），记录每次尝试以便追溯，并按线性退避进行重试（`WEBHOOK_*` 环境变量）。
 
-事件类型：`PAYMENT_INTENT_CREATED`、`PAYMENT_INTENT_UPDATED`、`PAYMENT_INTENT_SUCCEEDED`、`PAYMENT_INTENT_FAILED`、`PAYMENT_INTENT_CANCELLED`、`PAYMENT_INTENT_DELETED`、`SWAP_CREATED`、`SWAP_SUBMITTED`、`SWAP_SUCCEEDED`、`SWAP_FAILED`、`LIQUIDITY_CREATED`、`LIQUIDITY_SUBMITTED`、`LIQUIDITY_SUCCEEDED`、`LIQUIDITY_FAILED`、`CROSS_CHAIN_SWAP_CREATED`、`CROSS_CHAIN_SWAP_UPDATED`、`CROSS_CHAIN_SWAP_SUCCEEDED`、`CROSS_CHAIN_SWAP_REFUNDED`、`CROSS_CHAIN_SWAP_FAILED`、`CROSS_CHAIN_SWAP_EXPIRED`，以及来自 BlindPay 的 `RECEIVER_UPDATED`、`PAYIN_CREATED`、`PAYIN_UPDATED`、`PAYIN_COMPLETED`、`PAYOUT_CREATED`、`PAYOUT_UPDATED` 和 `PAYOUT_COMPLETED`，以及 `ZK_PAYMENT_SUCCEEDED`，还有受保护付款的 `PROTECTED_PAYMENT_CREATED`、`PROTECTED_PAYMENT_FUNDED`、`PROTECTED_PAYMENT_SHIPPED`、`PROTECTED_PAYMENT_APPROVED`、`PROTECTED_PAYMENT_RELEASED`、`PROTECTED_PAYMENT_DISPUTED`、`PROTECTED_PAYMENT_RESOLVED`、`PROTECTED_PAYMENT_DEADLINE_PASSED`、`PROTECTED_PAYMENT_EXPIRED` 和 `PROTECTED_PAYMENT_CANCELLED`。权威列表是 `prisma/schema.prisma` 中的 `WebhookEventType` 枚举。
+事件类型：`PAYMENT_INTENT_CREATED`、`PAYMENT_INTENT_UPDATED`、`PAYMENT_INTENT_SUCCEEDED`、`PAYMENT_INTENT_FAILED`、`PAYMENT_INTENT_CANCELLED`、`PAYMENT_INTENT_DELETED`、`SWAP_CREATED`、`SWAP_SUBMITTED`、`SWAP_SUCCEEDED`、`SWAP_FAILED`、`LIQUIDITY_CREATED`、`LIQUIDITY_SUBMITTED`、`LIQUIDITY_SUCCEEDED`、`LIQUIDITY_FAILED`、`CROSS_CHAIN_SWAP_CREATED`、`CROSS_CHAIN_SWAP_UPDATED`、`CROSS_CHAIN_SWAP_SUCCEEDED`、`CROSS_CHAIN_SWAP_REFUNDED`、`CROSS_CHAIN_SWAP_FAILED`、`CROSS_CHAIN_SWAP_EXPIRED`，以及来自 BlindPay 的 `RECEIVER_UPDATED`、`PAYIN_CREATED`、`PAYIN_UPDATED`、`PAYIN_COMPLETED`、`PAYOUT_CREATED`、`PAYOUT_UPDATED` 和 `PAYOUT_COMPLETED`，以及 `ZK_PAYMENT_SUCCEEDED`，还有受保护付款的 `PROTECTED_PAYMENT_CREATED`、`PROTECTED_PAYMENT_FUNDED`、`PROTECTED_PAYMENT_SHIPPED`、`PROTECTED_PAYMENT_APPROVED`、`PROTECTED_PAYMENT_RELEASED`、`PROTECTED_PAYMENT_DISPUTED`、`PROTECTED_PAYMENT_RESOLVED`、`PROTECTED_PAYMENT_DEADLINE_PASSED`、`PROTECTED_PAYMENT_EXPIRED` 和 `PROTECTED_PAYMENT_CANCELLED`，以及 checkout sessions 的 `CHECKOUT_SESSION_COMPLETED` 和 `CHECKOUT_SESSION_EXPIRED`。权威列表是 `prisma/schema.prisma` 中的 `WebhookEventType` 枚举。
 
 **来自 BlindPay 的事件体。** `RECEIVER_UPDATED` / `PAYIN_*` / `PAYOUT_*` 只携带标识和状态——id、状态、金额、支付通道——绝不包含个人数据。服务商对象不会被转发，因为 receiver 的 payload 是一份完整的 KYC 档案，而订阅事件只需要 `webhooks:write`。请使用持有 `kyc:read` / `onramp:read` / `offramp:read` 的 key 通过 API 获取详细信息。字段白名单见 `src/native-plugins/blindpay/blindpay-event-redaction.ts`。
 
@@ -788,6 +844,16 @@ Arc 也是一个支付网络，采用原生结算（见上文 Arc 一节）：`P
 - **运维。** 金库支付每一笔付款和退款，因此需要每个网络的 gas 币和测试稳定币；金库没有资金时，充值只会等待（金库暂时付不起的转账不会被签名）。在 EVM 网络上，金库是 `SANDBOX_TREASURY_PRIVATE_KEY` 对应的地址；在 XRP Ledger、NEAR、Sui 和 Aptos 上，金库是每个网络各自的密钥，由该密钥派生（以网络为标签的 HKDF-SHA256），因此不需要其他变量。`npm run sandbox:keys -- --out <file>` 在仓库之外的文件中生成种子、金库密钥和 cUSD 部署密钥，`npm run sandbox:status -- --secrets-file <file>` 打印每个网络上金库的地址和余额，`npm run sandbox:deploy-cusd -- --network bsc --secrets-file <file>` 部署 cUSD 并打印 `SANDBOX_CUSD_ADDRESSES` 的条目。未配置时沙盒关闭，所有通过充值地址付款的网络都对 `dev` 密钥返回 `available: false`。
 - **各网络说明。** XRP Ledger 和 NEAR 在金库持有其 gas 币后需要一次性设置：`npm run sandbox:prepare -- --secrets-file <file>` 在 XRP Ledger 上添加测试 USDC 的 trustline（在此之前，付款方向金库的付款会在其自己的钱包中失败，资金仍在其手中），并在 NEAR 上将金库注册到测试 USDC。在 XRP Ledger 上，付款会一直等待，直到商户账户拥有测试 USDC 的 trustline（只有该账户自己能添加）并接受无需充值授权（deposit authorization）的付款。在 NEAR 上，账户必须先在代币上注册才能持有它：金库在等待付款方时为每个充值账户注册，每笔付款和退款都在同一笔交易中为其收款方注册。在 Sui 上，金库只花费 coin 对象：记入其地址余额（address balance）的测试 SUI 或 USDC 不会被花费，`sandbox:status` 会单独显示。Sui 通过其 GraphQL 服务读取，因为其公共节点已不再响应 JSON-RPC。付款方的充值留在各自的充值地址上，在 XRP Ledger 上则留在金库中（暂不归集）。
 
+### Checkout sessions：一笔购买，所有支付方式
+
+`POST /v1/checkout/sessions` 是托管收银台：商户说明收款内容（`chain` 上某资产的 `amount`，付到其自己的 `destination`）、买家之后去哪里（`successUrl`、`cancelUrl`）以及自己的 `reference`，然后把买家引导到 `url`。无论买家如何付款，会话都以 `completed`（`CHECKOUT_SESSION_COMPLETED`）或 `expired`（`CHECKOUT_SESSION_EXPIRED`）结束，各有一个持久的 webhook。
+
+- **支付方式。** 本版本提供 `crypto`：会话的 payment intent，可从其网络上的任意钱包支付，也可通过充值地址从其他网络支付。法币方式在后续版本中加入，会出现在 `methods` 中，商户侧无需改动。
+- **每个会话一个 intent。** intent 使用商户的密钥创建，memo 由会话 id 派生，即 intent 的幂等键，因此重试绝不会创建第二个。会话的有效期绝不超过它：`expiresAt` 是 intent 的截止时间，除非 `expiresInMinutes` 要求更短。
+- **完成。** 在 intent 的 `PAYMENT_INTENT_SUCCEEDED` 时、任何一次读取时，以及按观察器节奏（`OBSERVER_ENABLED`）运行的扫描时完成；该扫描也会让超过 `expiresAt` 的会话过期。之后到账的付款会完成一个 `expired` 会话：钱已到达商户。`POST /v1/checkout/sessions/{id}/expire` 会先取消 intent，因此已取消的订单无法被支付。
+- **页面。** `GET /v1/payment-links/checkout-sessions/{id}` 是买家视图，在无需密钥的 `/v1/payment-links/` 路由下无需密钥读取：会话的 uuid 就是访问凭证，不包含 `reference`、钱包或账户。
+- 相同的 `Idempotency-Key` 加相同条款返回同一会话；条款不同则返回 `409 idempotency_conflict`。共享公钥会被拒绝。
+
 ### Solana 与 Monad 上的钱包登录
 
 `POST /v1/wallet/auth/finish` 和 `PUT /v1/wallet/backup` 接受可选的 `chain`，账户以
@@ -830,6 +896,23 @@ Arc 账户的登录方式与 Monad 账户相同：一行 `chain: arc`、EIP-191 
 
 每个路由的预算（按客户端地址）见 `src/easy-recovery/easy-recovery.constants.ts`。
 
+### 钱包应用：为你自己的用户提供登录
+
+钱包应用是一个组织自己的产品，用钱包登录让它的用户登录：经由 Cosmos Pay 自己的 Authentik sources 的 Google、GitHub、X 或 Discord（应用自带 OAuth 客户端时，Google 和 GitHub 使用应用自己的客户端），或邮件验证码，最终得到一个只由用户设备持有的非托管钱包，助记词、备份和挑战都与 Cosmos Pay Wallet 相同。组织在 `/v1/wallet-apps` 下注册应用（`wallet-apps:read` / `wallet-apps:write`，按 key 的 `X-Consumer-Org` 限定范围；没有组织的 key 会得到 `403 wallet_app_organization_required`，一个组织最多 20 个应用）。应用的页面用共享公共 key 和 `X-Cosmos-App: {appId}` 调用同样的 `/v1/wallet/auth/*` 路由。
+
+- **两种模式，创建时确定。** `isolated`：应用是一个独立的 realm，因此一个人在每个应用里各有一个账户、一个钱包和一套备份，两个应用里的同一个邮箱是两个互不相识的人。`shared`：用户用自己的 Cosmos Pay Wallet 登录。目前只有 `isolated` 应用可以登录：在钱包那一侧上线之前，已获批准的 `shared` 应用在登录路由上会得到 `400 wallet_app_unavailable`。
+- **`shared` 应用需要先获得 Cosmos Pay 的批准。** 它会触及用户自己的钱包，因此并非每个组织都能拥有：创建时须附上 `reviewRequest`（说明应用是什么、为什么需要用户自己的钱包，20 到 1000 个字符），应用以 `review.status: pending` 开始。运营方在平台控制台中批准它，或附上一条开发者能读到的说明将其拒绝（`POST /v1/admin/wallet-apps/{id}/approve` 和 `/reject`，有审计记录；如果应用在审核人读取之后发生了变化，该操作会被拒绝）。在此之前，登录路由返回 `403 wallet_app_not_approved`。被拒绝的应用可以用 `POST /v1/wallet-apps/{id}/review` 再次申请；已批准的应用一旦更改名称、logo 或来源，就会回到 pending：用户看到的就是被批准的内容。`isolated` 应用无需审核。
+- **只接受来自应用页面的请求。** 每个接受 `X-Cosmos-App` 的路由都会把浏览器的 `Origin` 与应用的 `allowedOrigins` 精确比对（https，或 localhost 上的 http），对其他任何页面都返回 `403 wallet_app_origin_not_allowed`。应用的 `returnUrls` 在其 OAuth 回调中取代 `WALLET_AUTH_RETURN_URLS`。`status: disabled` 会停止所有登录和 token 续期，但保留用户。`DELETE` 会永久删除应用，并在同一个事务中删除它的 realm：`isolated` 应用的账户、这些账户的备份以及任何未完成的登录（钱包仍留在用户的设备上）；`shared` 应用的用户保留他们的 Cosmos Pay Wallet。
+- **登录方式取决于应用和本部署。** 带上 `X-Cosmos-App` 时，`GET /v1/wallet/auth/providers` 列出应用启用的（`methods`）且能够提供的方式，`oauth/authorize` 和 `email/start` 拒绝其他任何方式。Authentik 自己的登录页永远不会提供给应用，因为它列出运营方拥有的每一扇门；也永远不会把应用直接送往某个 OAuth 提供方：每种 OAuth 方式都经过一个 Authentik source。`x` 和 `discord` 是本部署的 sources（`WALLET_AUTH_OIDC_SOURCES`）。验证码邮件会写出应用的名称，并说明登录由 Cosmos Pay 提供。
+- **除非应用自带客户端，否则 Google 和 GitHub 使用 Cosmos Pay 的登录。** 没有任何设置的应用会通过本部署的 Google 和 GitHub sources 让用户登录，与 X 和 Discord 一样，因此创建后即可使用（但仍在它自己的 realm 中：它的账户、钱包和身份 token 都是它自己的）。`PUT /v1/wallet-apps/{id}/oauth/{method}`（`google` 或 `github`）接收开发者的 `clientId` 和 `clientSecret`，并通过 Authentik 的 API 创建一个只属于该应用的 source，其 flow 为 `wallet-source-wa-<app>-<method>`；它只会找到通过它自己注册进来的用户，绝不会找到恰好持有相同邮箱的账户。secret 交给 Authentik，本服务从不存储，也从不在响应中返回它。`GET /v1/wallet-apps/{id}` 返回每种方式的 `clientId`，以及要在提供方控制台中登记的 `redirectUri`（在保存客户端之前就已确定），`DELETE /v1/wallet-apps/{id}/oauth/{method}` 删除该 source。保存了客户端时，该方式使用它；没有客户端时，使用本部署同名的 source，且只在 `WALLET_AUTH_OIDC_SOURCES` 列出它时提供。保存需要 `WALLET_AUTH_AUTHENTIK_API_TOKEN`；没有它时该路由返回 `503 misconfigured`，Authentik 出错时返回 `502 provider_unavailable`（再次保存可以修复只完成了一半的保存）。删除应用时会先删除它的 sources，Authentik 无法访问时则保留该应用。
+- **每个应用选择其用户持有钱包的链。** `chains`（`stellar`、`solana`、`monad`、`arc`，至少一个；创建时未指定则为 Stellar）在创建时设定，之后可以更改。带上 `X-Cosmos-App` 时，`GET /v1/wallet/auth/providers` 会返回它，因此应用的页面会创建这些钱包，并用 `finish` 逐一关联。在其他任何链上的新钱包会得到 `400 wallet_app_chain_not_allowed`；账户已有的钱包永远不会被拒绝，因此移除一条链不会让任何人失去访问。身份 token 和用户列表只列出应用所选链上的钱包：其他钱包连同其备份仍留在账户中，该链恢复后它们也会回来。
+- **应用行。** 在应用中，设备签名的每个挑战（`finish`、`PUT /v1/wallet/backup`）都在第一行之后、`chain:` 之前带有 `app: {appId}`，因此为一个应用所做的签名既打不开另一个应用，也打不开 Cosmos Pay Wallet，而后者的挑战逐字节保持不变。会话 token 携带它的 realm，`finish` 会拒绝在别处开始的会话 token（`401 wallet_session_invalid`）。
+- **应用后端拿到什么。** 应用中的 `finish` 不签发网关 key：它返回 `userId` 和 `identityToken`，后者是一个 EdDSA（Ed25519）JWT，其中 `iss` = `WALLET_AUTH_PUBLIC_BASE_URL`，`aud` = 应用 id，`sub` = 用户在该应用中的 id（每个应用各不相同），以及 `email`、`email_verified`、`name`、`picture`、`auth_method` 和 `wallets`，有效期一小时。后端可用任何 JOSE 库根据应用自己的密钥集 `GET /v1/wallet-apps/jwks/{appId}`（无需 key，可缓存十分钟，作为应用的 `jwksUrl` 返回）验证它。设备用 `POST /v1/wallet/auth/token` 续期，用钱包密钥签名 `Cosmos Pay Wallet session` / `app:` / `account:` / `at:`；在该应用中没有账户的地址会得到 `404 wallet_account_mismatch`，且只在签名验证通过后才这样回答。
+- **每个应用都用自己的密钥签名。** 每个应用在创建时获得一个随机的 Ed25519 密钥，它从不由部署的秘密派生，也从不与其他应用共享，因此泄露的密钥只能为一个应用签名，轮换它也不会影响任何其他应用。它的种子用 `WALLET_BACKUP_ENCRYPTION_KEY` 封存后静态保存（绑定到该应用和密钥 id）；`kid` 是该密钥的 RFC 7638 指纹（thumbprint）。`GET /v1/wallet-apps/{id}/keys` 列出应用的密钥，`POST /v1/wallet-apps/{id}/keys/rotate` 生成一个新密钥：上一个密钥会在密钥集中保留 token 有效期加上缓存时间（70 分钟），因此没有人会被登出，除非 `revokePrevious: true` 立即将其移除，此时它签发的每个 token 都将无法再通过验证。没有 `WALLET_BACKUP_ENCRYPTION_KEY` 时，应用的 `finish`、token 续期和密钥集都返回 `503 misconfigured`。
+- **用户。** `GET /v1/wallet-apps/{id}/users` 分页列出应用的用户，最近出现的排在前面，附带邮箱、姓名、登录方式和钱包地址；`GET /v1/wallet-apps/{id}` 统计用户数（全部，以及最近 30 天）。
+- **应用中不提供：** 赞助的恢复设置（`POST /v1/wallet/recovery/setup` 对应用的会话返回 `409 wallet_recovery_setup_refused`）。
+- **网关。** 应用的页面从它们自己的来源发起调用，而带 key 路由的 CORS 列表并未列出这些来源：请用一个允许任意来源（不带凭据）并允许 `X-Cosmos-App` 和 `X-Wallet-Session` 请求头的 CORS 策略来提供 `/v1/wallet/*`（本服务会把来源与应用的列表比对），并为 `GET /v1/wallet-apps/jwks/*` 添加一条无需 key 的前缀路由。
+
 ## 共享公共 API key
 
 开源钱包内置了一个所有人共用的 API key，因此任何人无需注册即可进行 swap、添加流动性或创建支付链接。这些调用需要支付 `community` 套餐的佣金（65 bps，最高的费率，与 Starter 相同）；付费套餐可以获得更低的费率。网关注入费率的方式与私有 key 完全相同（见 `resolvePlanCommissionBps`）。
@@ -860,6 +943,9 @@ where: { id, consumer: { apisixUsername: consumer.username } }
 | `POST /v1/usdt0/transfers` | 构建一笔由调用方签名的未签名交易；重放的 `Idempotency-Key` 仅在请求一致时才会得到响应 |
 | `POST /v1/usdt0/transfers/:id/submit` | 广播调用方签名的交易，前提是先确认它属于该笔转账并携带签名；需要该笔转账的 `X-Record-Token`；带有速率限制 |
 | `GET /v1/usdt0/transfers/:id` | 凭 id 和记录 token 读取单笔转账，与 swap 相同 |
+| `GET /v1/cctp/routes` \| `POST /v1/cctp/quote` | 路由目录与基于 Circle 费用表的报价；是请求的纯函数 |
+| `POST /v1/cctp/transfers` \| `POST /v1/cctp/transfers/submit` | 构建由调用方签名的未签名交易；提交只转发为同一 consumer 构建的交易（凭其 `submitToken`）；有速率限制 |
+| `GET /v1/cctp/transfers/{hash}` | 公开的账本与证明数据，按交易哈希读取 |
 | `POST /v1/liquidity-pools/deposit` \| `withdraw` | 构建未签名信封 |
 | `POST /v1/liquidity-pools/operations/:id/submit` | 广播调用方签名的信封，遵循与 swap submit 相同的检查；带有速率限制 |
 | `GET /v1/liquidity-pools` \| `/:poolId` \| `/positions` | 从 Horizon 读取的公开链上数据 |
@@ -891,7 +977,7 @@ guard 通过**以下任一**信号识别公共消费者：转发的角色（`X-C
 
 | 以前经过平台 | 现在 |
 | --- | --- |
-| 发送钱包的登录验证码 | 由本服务发送（`MAIL_FROM` + `MAIL_RESEND_API_KEY` / `MAIL_SMTP_*`） |
+| 发送钱包的登录验证码 | 由本服务发送（`MAIL_FROM` + `MAIL_SMTP_*`） |
 | 在登录结束时为钱包账户签发 API key | 由本服务在 APISIX 中签发（`APISIX_ADMIN_URL`、`APISIX_ADMIN_KEY`） |
 | 恢复服务器通过邮件发送的验证码 | 每台恢复服务器自己发送（`RECOVERY_EMAIL_CODES=true` + 各自的 `MAIL_*`） |
 | 共享公共 key（`/api/public-key`） | `GET /v1/public-key` |
@@ -1178,6 +1264,58 @@ routes → quote → create (unsigned XDR + SEP-7 link) → the holder signs
 | `GET /v1/usdt0/transfers` | `swaps:read` | 该 consumer 的转账（共享公共 key 不可调用） |
 | `GET /v1/usdt0/transfers/{id}` | `swaps:read` | 单笔转账，从账本和 LayerZero Scan 刷新 |
 | `POST /v1/usdt0/transfers/{id}/submit` | `swaps:write` | 转发已签名交易并等待上账本：`SUBMITTED`，附 guid |
+
+## 从 Stellar 发送 USDC（USDC 桥，Circle CCTP）
+
+`/v1/cctp` 通过 Circle 的 Cross-Chain Transfer Protocol（CCTP V2）及其 Forwarding Service，
+把 Stellar 上的 USDC 发送为 Ethereum、Arbitrum、Avalanche、Base、Monad、Optimism、Polygon 和
+Solana 上的**原生 USDC**：USDC 在 Stellar 上销毁，Circle 证明这次销毁，Circle 的 relayer 在目标
+网络铸造并从铸造的金额中扣取费用，因此在目标网络无需签名或付费。持有人只签一笔 Soroban 交易：
+Creit Tech 的不可变路由合约（`CBZV3HBP672BV7FF3ZILVT4CNPW3N5V2WTJ2LAGOAYW5R7L2D5SLUDFZ`）执行
+`exec`，依次包含套餐佣金的 `USDC.transfer`、向 TokenMessengerMinter
+（`CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL`）恰好授权销毁金额的 `approve`，
+以及 `deposit_for_burn_with_hook`。模拟记录的授权必须恰好是这棵树，否则不交出任何交易。无需在
+Circle 注册，也无需密钥：证明 API（Iris，`CCTP_IRIS_API_URL`）是公开的。
+
+```
+routes → quote → create (unsigned XDR + submitToken) → the holder signs
+       → POST /transfers/submit → GET /transfers/{hash}: attesting → forwarding → complete
+```
+
+**仅限主网**，与 USDT0 相同：`dev` 密钥读取路由时得到 `available: false`，其他路由返回
+`400 network_unsupported`。**费用：**以 USDC 计的套餐佣金（与 swap 相同，付给
+`STELLAR_SWAP_FEE_WALLET`，它必须信任 USDC）；从销毁金额中扣除的 Circle `maxFee`（转发费加
+协议费；Circle 可能全额收取，所以 `amountReceived` 是最差情况）；以及以 XLM 计的 Stellar 网络费。
+Stellar 上的 USDC 有 7 位小数，CCTP 只承载 6 位，所以第 7 位留在账户中作为 `dust`。Solana
+收款人是钱包地址：USDC 铸造到其 USDC 代币账户；该账户尚不存在时，hook 会请 relayer 开立它
+（`recipientSetup`，费用更高）。
+
+**无状态。**没有数据表：转账按其 Stellar 交易哈希，从 Iris 和账本跟踪。提交只转发本服务为同一
+consumer 构建的交易：创建时返回 `submitToken`，即用从 `APISIX_GATEWAY_SECRET` 派生的密钥对
+consumer 和哈希计算的 HMAC，提交会拒绝其他任何交易。轮换该密钥会使尚未提交的交易的 token 失效。
+Iris 会封禁每秒超过 35 次请求的地址，所以其响应会复用几秒。
+
+### USDC 桥路由
+
+| 路由 | Scope | 用途 |
+| --- | --- | --- |
+| `GET /v1/cctp/routes` | `swaps:read` | USDC 从 Stellar 可到达的网络，及其 domain 和代币 |
+| `POST /v1/cctp/quote` | `swaps:read` | 佣金、销毁金额、Circle 的费用上限和最差情况下的到账金额；不持久化任何内容 |
+| `POST /v1/cctp/transfers` | `swaps:write` | 未签名的路由交易及其 `submitToken`；`maxFee` 会拒绝已上涨的费用（`quote_expired`） |
+| `POST /v1/cctp/transfers/submit` | `swaps:write` | 连同 `submitToken` 转发已签名交易，并最多等待账本 30 秒 |
+| `GET /v1/cctp/transfers/{hash}` | `swaps:read` | 转账进行到哪一步，依据 Circle 的证明 API 和账本 |
+
+### 串联路由：只收一次佣金
+
+串联多个环节的路由只收一次计划佣金，收在最先执行的环节上：先在 Stellar 上兑换成 USDC，再走 USDC 桥；先在 Stellar 上兑换成 USDT0，再走 USDT0 桥以及该桥付款的跨链兑换；或者从已在 Stellar 上的 USDT0 出发，先建跨链兑换，再由 USDT0 桥付款到它的存款地址。后续环节用 `routeLeg: true` 报价（不收佣金，也不做任何检查：报价不移动任何资金），并用 `routeAfter` 创建，指明已付款的那个环节。`src/route-legs/` 确认它确实接续那个环节后，它就以零佣金构建：
+
+- 该环节属于调用方本人，在主网上；使用共享公钥时，需带上它的记录令牌（`routeAfter.recordToken`）；
+- 兑换已上账、收过佣金、买入的正是下一环节发送的资产、入账到签署下一环节的账户，并且交付的数量不少于下一环节发送的数量；跨链兑换仍在等待存款、收过佣金，且 USDT0 桥恰好付款到它的存款地址，交付的数量不超过它接收的数量；
+- 付款的环节创建不超过 30 分钟（`ROUTE_LEG_WINDOW_MS`）；
+- 每个付款的环节对每种环节只能被接续一次（`route_leg`）：从同一账户、以同一序列号重建的桥会替换原记录，因为两笔交易中只有一笔能上账。
+- 在一笔兑换成 USDT0 之后，USDT0 桥和跨链兑换只有作为同一条路由才一起免佣金：跨链兑换一旦开启，桥必须付款到它的存款地址；在桥之后开启的跨链兑换自付佣金。
+
+其他情况一律返回 `route_leg_refused`（400；若已有其他环节接续则为 409），绝不改为收费：调用方展示的是一次佣金。USDT0 桥付款到存款地址后跨链兑换被退款时，该路由不收任何佣金。
 
 ## 隐私支付（Stellar 上的保密金额）
 
@@ -1591,6 +1729,42 @@ CREATED | AWAITING_FUNDING --merchant cancels--> CANCELLED
 - **Webhook。** `POST /v1/onramp/transfer/webhooks` 是 `@Public()`，不在 OpenAPI 契约中。只有当 `Koywe-Signature` 是原始请求体在 `KOYWE_WEBHOOK_SECRET` 或 `KOYWE_SANDBOX_WEBHOOK_SECRET` 下的小写十六进制 HMAC-SHA256（以恒定时间比较）时才接受投递；验证成功的密钥决定网络。其他一律为 `401 webhook_signature_invalid`。在应用任何内容之前先保存每个信封 id（重复投递不会改变任何东西），立即返回响应，对合作方的调用随后执行；只有保存失败时才返回 `5xx`，以便合作方重新投递。
 - **卡住的兑换。** 合作方的审批策略必须允许 API 用户在所有商户上创建商户、触发 KYB、创建虚拟账户、CRYPTO 账户和 ONRAMP 订单。被策略挂起的订单或账户会使转账保持 `converting` 并附原因，并记录为错误。清扫任务（每分钟一次，需 `OBSERVER_ENABLED`）重试没有订单的兑换（从一分钟开始，加倍，最多一小时），重新读取十分钟后仍未完成的订单，并每十分钟重新读取待处理的 KYB。失败的订单会让收款停留在 `processing`，比索留在商户余额中：交由运维。
 - **运维步骤。** 每个环境用 `npm run bank-transfer:webhook -- register --network testnet`（以及 `public`）注册一次 webhook；它使用该环境的 webhook 密钥签名，`list` 和 `ping --id <id>` 用于检查。网关需要一条恰好针对 `POST /v1/onramp/transfer/webhooks` 的免密钥路由，原样转发请求体；`/v1/payment-links/*` 已经免密钥。在沙盒中，`npm run bank-transfer:simulate -- --merchant <id> --amount 6000 --document 20123456786` 会端到端触发一笔存款。脚本不打印任何密钥。
+## 拉丁美洲本地支付
+
+> **原生插件。** 本节的一切都属于 `manteca` 插件
+> （`src/native-plugins/manteca/`），只有当 `PLUGINS_ENABLED` 列出 `manteca` 时才会提供。
+> 它的路由、错误和发布的契约都把该提供方称为“区域支付合作方”；只有它的变量和 slug 带有其名称。
+
+区域支付合作方在整个拉丁美洲流转本地货币：本地货币与稳定币之间的出入金通道、本地二维码支付（QR 3.0、PIX、Yape、Bre-B 等）以及虚拟账户。每一项都需要先验证账户持有人，因此本版本提供的正是这一步：在合作方处登记此人，由合作方执行 KYC（其终端用户模式），合作方的 webhook 会在每项任务推进时发出通知。基于该验证，本插件提供出入金：买入（本地货币入，USDC 或 USDT 发往此人自己的地址）和卖出（稳定币入，本地货币付至此人自己的账户）。它还可以用此人的稳定币支付商户的本地二维码和支付密钥。它还会为此人开立本地货币的自有银行账户，任何人都可以向其付款。
+
+| 方法 | 路径 | Scope | 用途 |
+| ---- | ---- | ----- | ---- |
+| GET | `/v1/local-payments/verification` | `onramp:read` | 验证进展：状态、任务、尚未完成的部分 |
+| POST | `/v1/local-payments/verification` | `onramp:write` | 发起验证：国家、税号、邮箱，以及可选的个人资料 |
+| POST | `/v1/local-payments/verification/documents` | `onramp:write` | 用于上传身份证件某一面的一次性链接 |
+| GET | `/v1/local-payments/ramps/quote` | `onramp:read` | 订单的当前价格及另一侧金额（仅供参考） |
+| POST | `/v1/local-payments/ramps` | `onramp:write` | 发起买入或卖出（遵循 `Idempotency-Key`）；需要 `active` 的验证 |
+| GET | `/v1/local-payments/ramps` | `onramp:read` | 调用方在密钥所属网络上的出入金，最新的在前 |
+| GET | `/v1/local-payments/ramps/{id}` | `onramp:read` | 单笔出入金，未结束时会从合作方刷新 |
+| POST | `/v1/local-payments/qr-payments/preview` | `offramp:write` | 解码商户的二维码或支付密钥并定价（合作方的锁定） |
+| POST | `/v1/local-payments/qr-payments/{id}/pay` | `offramp:write` | 支付一个预览，只付一次 |
+| GET | `/v1/local-payments/qr-payments` | `offramp:read` | 调用方在密钥所属网络上的二维码支付，最新的在前 |
+| GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | 单笔二维码支付，进行中时会从合作方刷新 |
+| POST | `/v1/local-payments/accounts` | `onramp:write` | 以某种货币为此人开立自有银行账户，或返回其已有账户 |
+| GET | `/v1/local-payments/accounts` | `onramp:read` | 调用方在密钥所属网络上的本地账户 |
+| GET | `/v1/local-payments/accounts/{id}` | `onramp:read` | 单个本地账户，`pending` 期间会从合作方刷新 |
+| GET | `/v1/local-payments/accounts/{id}/transfers` | `onramp:read` | 进出该账户的资金，最新的在前 |
+| POST | `/v1/local-payments/webhooks` | 无（`@Public()`，已签名） | 合作方用户的状态与开户进度变化 |
+
+- **每个账户、每个网络一个人。** 生产密钥在合作方的生产环境中验证，沙箱密钥在其沙箱中验证。共享公钥会被以 `403 account_required` 拒绝：所有匿名钱包都是同一个使用方。已在另一个账户下验证过的税号或邮箱返回 `409 identity_in_use`；合作方无法验证的人返回 `400 identity_refused`，不说明原因。
+- **保留哪些数据。** 合作方的用户编号、状态、每项已发布的任务、国家和税号的最后三位（`local_payments_verification`）。税号、邮箱、个人资料和证件只发往合作方，不去任何别处：证件直接上传到合作方的一次性链接（90 秒），从不经过本服务，合作方的错误文本也从不记录或转发。
+- **出入金。** 每笔出入金都是合作方端到端执行的一个操作：在 `deposit` 等待资金（买入时为转入银行账户、别名或支付码的本地货币；卖出时为在 `network` 上转入此人自己存款地址的稳定币），下单并付款。买入会在 Stellar、Solana、Ethereum、Polygon、Base、Arbitrum、BNB Chain 或 Tron 上把 USDC 或 USDT 交付到指定的 `address`（每个网络只承载合作方为其列出的稳定币）；卖出会把 ARS、BRL、MXN、CLP、PEN 或 COP 付至此人自己的账户，只保留账户的最后四个字符。在合作方确认如何区分 Stellar 上的存款之前，卖出暂不能用 Stellar 注资。状态：`creating`、`awaiting_deposit`、`processing`、`completed`、`cancelled`，由合作方的 `SYNTHETIC_STATUS_UPDATE` 和读取推动（未结束时最多每 15 秒一次）。出入金的 id 就是该操作在合作方处的 `externalId`，因此未获响应的创建可以凭它重新找到；相同的 `Idempotency-Key` 搭配相同条件返回同一笔出入金，搭配不同条件则为 `409 idempotency_conflict`。报价仅供参考：订单执行时会重新定价。
+- **二维码支付。** 商户的二维码或支付密钥（QR 3.0、PIX、Bre-B、Yape 与 Plin、巴拉圭和玻利维亚二维码）先做预览：合作方解码并锁定价格，付款人在 `expiresAt` 之前可以看到商户名称、商户收到的金额以及以 USDC 或 USDT 计的成本。没有自带金额的二维码在发送 `amount` 之前返回 `422 amount_required`；合作方无法支付的返回 `400 payment_destination_invalid`。支付预览会在合作方处执行一次操作，且只执行一次（再次调用会按当前状态返回；锁定过期后返回 `409 payment_lock_expired`）。合作方从此人的余额中扣除稳定币；若其公司设置让支付等待存款，支付会处于 `awaiting_deposit`，并给出此人在所选网络上自己的存款地址，由钱包把稳定币发到那里，因此在那一刻之前资金都留在钱包里。目的地只保留 SHA-256（密钥可能是电话、邮箱或税号），商户税号只保留三位。`PAYMENT_REFUND` 会累加到 `refundedAmount`；全额退款显示为 `cancelled`。
+- **本地账户。** 已验证的个人可开立本地货币的自有银行账户：CVU（ARS，阿根廷）、PIX 密钥（BRL，巴西）、CLABE（MXN，墨西哥）或 Bre-B 密钥（COP，哥伦比亚）。任何人都可以从银行或支付应用向其付款。合作方为已验证的个人开立（每人每种货币一个；再次请求会返回已有的账户，`failed` 的账户会以同一 id 重新开立）。银行登记期间为 `pending`，变为 `active` 后才显示其 `details`（账号、别名，巴西还有静态 PIX 码）。此人在本 Cosmos Pay 账户之外开立的账户返回 `409 local_account_exists`。合作方的 `VIRTUAL_ACCOUNT_STATUS_UPDATE` 只会让账户状态向前推进（该事件不带时间），`VIRTUAL_ACCOUNT_TRANSFER_STATUS` 按其变动的账户记录每笔转账，`VIRTUAL_ACCOUNT_TRANSFER_REVERTED` 只会降低 `filledAmount`（降为零即 `cancelled`）。转账只保留金额、状态和对方账户的最后四个字符：不保留姓名或税号。将本地货币兑换为稳定币尚未提供：需等待合作方答复账户余额如何用于购买。
+- **中途中断的创建不会丢失。** 该行的 id 就是此人在合作方处的 `externalId`。合作方未响应某次创建时，该行会保留，下一次尝试会接管合作方可能已创建的那个人；被拒绝时则删除该行，以便调用方重试。
+- **Webhook。** `POST /v1/local-payments/webhooks` 是 `@Public()`，且不在 OpenAPI 契约中。只有当 `md-webhook-signature` 是在 `MANTECA_WEBHOOK_SECRET` 或 `MANTECA_SANDBOX_WEBHOOK_SECRET` 下、对请求体或其按键排序的序列化计算出的十六进制 HMAC-SHA256 时（合作方两种都有文档说明），投递才会被接受；能验证通过的密钥决定网络。其他一律为 `401 webhook_signature_invalid`，合作方不会重试。信封没有 id，因此每次投递在应用前按其请求体的 SHA-256 存储，重试只应用一次。较旧的报告绝不会覆盖较新的状态（合作方的 `updatedAt`），只携带部分用户信息的事件也绝不会抹掉其余部分。读取最多每 30 秒从合作方刷新一次，在无法连接合作方时返回最后已知的状态。
+- **运维步骤。** 设置 `MANTECA_SANDBOX_API_KEY` 和 `MANTECA_SANDBOX_WEBHOOK_SECRET`（以及生产环境的一对），把 `manteca` 加入 `PLUGINS_ENABLED`，并用该环境的密钥在合作方处登记 `<gateway>/v1/local-payments/webhooks`（其 `PATCH /crypto/v2/company`，`notificationInfo`）。网关需要一条专门针对 `POST /v1/local-payments/webhooks` 的免密钥路由，并原样透传请求体；它可以只允许合作方的四个 webhook 地址（`18.229.68.94`、`15.229.180.233`、`177.71.146.43`、`18.230.111.80`）。
+
 ## 插件 — 以 slug 命名的扩展
 
 其他团队以**插件**的形式把自己的技术集成到本服务：`plugins/` 下的一个目录，在
@@ -1787,6 +1961,7 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 | `defindex` | `/v1/defindex`——Stellar 上的 DeFindex vaults |
 | `eldorado` | `/v1/onramp/p2p` 和 `/v1/offramp/p2p`：El Dorado 的 P2P 市场所列每条链上的代币，用本地货币买入和卖出；二维码收款，经由无需 key 的 `/v1/payment-links/fiat/{id}` 支付；市场的订单 webhook |
 | `koywe` | `/v1/onramp/transfer/account` 和免密钥的 `/v1/payment-links/fiat/{id}/transfers`：通过 ARS 银行转账付入卖家在银行转账合作方处自有账户的付款请求，兑换为请求的代币；合作方的 webhook。需要 `eldorado` |
+| `manteca` | `/v1/local-payments/verification` 和 `/v1/local-payments/ramps`：在区域支付合作方处进行账户持有人身份验证，在拉丁美洲用本地货币买入和卖出 USDC 与 USDT，以及 `/v1/local-payments/qr-payments`：用稳定币支付商户二维码，以及 `/v1/local-payments/accounts`：此人本地货币的自有银行账户；合作方的 webhook |
 | `trustless-work` | `/v1/protected-payments`、无需 key 的 `/v1/protected-payment-links` 以及 `/v1/admin/protected-payments`：Stellar 上基于 Trustless Work 的受保护付款 |
 
 - **未列出即不存在。** `PLUGINS_ENABLED` 未列出的原生插件永远不会被实例化：其路由返回
@@ -1814,6 +1989,63 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 - **新路由 `GET /v1/explorer/account`**（`@Public()`，预算 `explorer:account`：每个客户端地址每分钟 300 次），供 Cosmos Explorer 的服务器调用。它不接受 API key：它的授权来自 `Authorization: Bearer` 中 explorer 自己的 OIDC 访问令牌，并在本服务内校验（仅 RS256，签名密钥须由 issuer 的 JWKS 发布，`iss` 完全一致，`aud` 等于 `EXPLORER_OIDC_CLIENT_ID`，`exp` 和 `nbf` 允许 30 s 偏差）。它以 `Cache-Control: no-store` 返回 `wallets`（该 Cosmos Wallet 账户的钱包，每个网络和地址一条）和 `activity`（最近 50 个事件）。新增错误码：`invalid_token`（401，任何令牌问题都返回它，不带细节）和 `explorer_link_disabled`（503）。
 - **账户只按令牌中的 email 查找，且仅当令牌写明 `email_verified: true` 时。** 其他任何令牌，无论多么真实，都只得到空列表；没有任何回退。活动只包括该账户自己的 consumer（`cosmos_wallet_<id>`）写下的记录：所有链上的 swap、跨链 swap、USDT0 转账、payment intent、流动性操作、它发起的 P2P 会话以及它的受保护付款。其他 consumer 的记录即使写着它的某个地址也不包括在内，因为任何人都能输入一个地址。
 - **配置前保持关闭：** 同时设置 `EXPLORER_OIDC_ISSUER` 和 `EXPLORER_OIDC_CLIENT_ID`。explorer 的服务器直接调用本服务，因此不新增网关路由；它应在 `X-Forwarded-For` 中带上访问者的地址，否则所有访问者共用 explorer 主机的预算。无需迁移。
+
+### 串联路由：只收一次佣金，一张新表
+
+- **迁移 `20261208000000_route_leg`** 创建 `route_leg`。在新构建提供服务前运行 `migrate deploy`。
+- **新增可选字段，不使用时一切照旧：** `POST /v1/cctp/quote`、`POST /v1/usdt0/quote` 和 `POST /v1/cross-chain-swaps/quote` 上的 `routeLeg`；`POST /v1/cctp/transfers`、`POST /v1/usdt0/transfers` 和 `POST /v1/cross-chain-swaps` 上的 `routeAfter`，此时不收佣金（见 *串联路由：只收一次佣金*）。新错误码 `route_leg_refused`（400、409）。
+
+### USDC 桥：新模块，无数据表
+
+- **新路由**（`swaps:read` / `swaps:write`，接受共享公钥）：`GET /v1/cctp/routes`、`POST /v1/cctp/quote`、`POST /v1/cctp/transfers`、`POST /v1/cctp/transfers/submit` 和 `GET /v1/cctp/transfers/{hash}`。新预算：`cctp:quote`（每分钟 60 次）、`cctp:create` 和 `cctp:submit`（每分钟 20 次）、`cctp:status`（每分钟 120 次）。
+- **无需迁移，无需配置：**`CCTP_IRIS_API_URL` 和 `CCTP_IRIS_TIMEOUT_MS` 均为可选，网关现有的路由已覆盖 `/v1/cctp/*`。套餐佣金付给 `STELLAR_SWAP_FEE_WALLET`，它必须信任 USDC；否则带佣金的转账返回 `503 misconfigured`。
+
+### 钱包应用：一个新模块、四张表、按 realm 划分的账户和两个新 scope
+
+- **迁移 `20261206200000_wallet_apps`** 创建 `wallet_app` 和 `wallet_app_user`，为 `wallet_account`、`wallet_auth_handshake` 和 `wallet_login_code` 添加 `realm`（默认 `cosmos`），并把 `wallet_account` 的唯一邮箱替换为唯一的 `(realm, email)`。所有现有行都归入 Cosmos Pay Wallet 的 realm；其他数据不做改写。**迁移 `20261206230000_wallet_app_review_keys_oauth`** 为 `wallet_app` 添加审核相关的列，创建 `wallet_app_key`（每个应用最多一个有效密钥，由部分唯一索引保证）和 `wallet_app_oauth_client`，并把所有现有的 `shared` 应用置为 `pending`。**迁移 `20261207000000_wallet_app_chains`** 为 `wallet_app` 添加 `chains`（默认 `{stellar}`，因此每个现有应用都保留它原有的 Stellar 钱包）。新版本上线前请运行 `migrate deploy`。
+- **Cosmos Pay Wallet 没有任何变化：** 不带 `X-Cosmos-App` 时，每个路由、挑战和响应都与以前相同。
+- **新路由：** `POST` 和 `GET /v1/wallet-apps`，`GET`、`PATCH` 和 `DELETE /v1/wallet-apps/{id}`，`GET /v1/wallet-apps/{id}/users`，`POST /v1/wallet-apps/{id}/review`，`GET /v1/wallet-apps/{id}/keys`，`POST /v1/wallet-apps/{id}/keys/rotate`，以及 `PUT` 和 `DELETE /v1/wallet-apps/{id}/oauth/{method}`（`wallet-apps:*`），无需密钥的 `GET /v1/wallet-apps/jwks/{id}`（预算 `wallet-app-jwks`，每个客户端地址每分钟 120 次），以及 `POST /v1/wallet/auth/token`（`payments:write`，共享公共 key，预算 `wallet-app-token`，每十分钟 30 次）。登录路由接受可选的 `X-Cosmos-App` 请求头，应用中的 `finish` 返回 `userId` 和 `identityToken` 而不是 key。新错误码：`wallet_app_unavailable` 和 `wallet_app_chain_not_allowed`（400），`wallet_app_origin_not_allowed`、`wallet_app_organization_required` 和 `wallet_app_not_approved`（403），`wallet_app_limit`（409）。
+- **共享应用需等待运营方处理。** 平台控制台通过 `GET /v1/admin/wallet-apps`、`POST /v1/admin/wallet-apps/{id}/approve` 和 `POST /v1/admin/wallet-apps/{id}/reject` 审核它们（审计记录为 `walletApps.approve` / `walletApps.reject`）；在获得批准之前，登录路由返回 `403 wallet_app_not_approved`。
+- **scope `wallet-apps:read` 和 `wallet-apps:write` 是新增的。** 现有 key 没有它们，会收到 `insufficient_scope`；请在开发者平台上授予。注册表还需要 `X-Consumer-Org`，由网关根据组织 key 的元数据设置。
+- **每个应用各有密钥，用 `WALLET_BACKUP_ENCRYPTION_KEY` 封存：** 每个应用的签名密钥随机生成，并用它封存后存储，`iss` 是 `WALLET_AUTH_PUBLIC_BASE_URL`；缺少其中任何一个，密钥集以及应用的 `finish` 和 token 续期都会返回 `503 misconfigured`。轮换 `WALLET_BACKUP_ENCRYPTION_KEY` 之后，`npm run backups:reencrypt` 会连同备份一起重新封存应用密钥；只有在它报告没有任何失败之后，才能把旧密钥从 `WALLET_BACKUP_ENCRYPTION_PREVIOUS_KEYS` 中移除，否则任何应用都无法签发身份 token。
+- **新变量 `WALLET_AUTH_AUTHENTIK_API_TOKEN`：** 一个有权管理 sources、flows 和 stages 的 Authentik API token，应用自己的 Google 和 GitHub 登录需要它（它需要 `WALLET_AUTH_OIDC_ISSUER`，且恢复服务器会拒绝它）。没有它时，保存应用的 OAuth 客户端会返回 `503 misconfigured`，应用通过本部署的 Google 和 GitHub sources 登录；其他一切照常工作。
+- **网关：** 为 `GET /v1/wallet-apps/jwks/*` 添加一条无需密钥的前缀路由，并用一个接纳各应用来源（任意来源、不带凭据）且允许 `X-Cosmos-App` 和 `X-Wallet-Session` 请求头的 CORS 策略来提供 `/v1/wallet/*`（见*钱包应用：为你自己的用户提供登录*）。
+
+### 邮件：仅 SMTP，Resend API 已移除
+
+- **不再读取 `MAIL_RESEND_API_KEY`。** 本服务发送的所有邮件（钱包登录验证码、恢复验证码、别名恢复、付款收据）都通过 SMTP 发出（`MAIL_SMTP_HOST`、`MAIL_SMTP_PORT`、`MAIL_SMTP_SECURE`、`MAIL_SMTP_USER`、`MAIL_SMTP_PASS`）。生产环境中是同一台主机上 Cosmos 自己的仅发送邮件服务器（带 DKIM 的 Postfix），因此没有第三方的发送配额；各入口自身的限制保持不变。
+- **部署前先切换环境变量。** 当前运行的版本在未设置 `MAIL_RESEND_API_KEY` 时已经通过 SMTP 发送：设置 `MAIL_SMTP_*` 和新的 `MAIL_FROM`，在主部署和两台恢复服务器上删除 `MAIL_RESEND_API_KEY`，重启它们，然后再部署本版本。仍然只有 `MAIL_FROM` 加 `MAIL_RESEND_API_KEY` 的部署会拒绝启动，并指出该变量。
+- **发送失败只记录为 `smtp failed: <code> <reply code>`**：SMTP 服务器的文本可能包含收件人地址。
+
+### Checkout sessions：一个新模块、一张表和两个 webhook 事件
+
+- **迁移 `20261203230000_checkout_sessions`** 创建 `checkout_session`，并向 `WebhookEventType` 追加 `CHECKOUT_SESSION_COMPLETED` 和 `CHECKOUT_SESSION_EXPIRED`。
+- **新路由：** `POST /v1/checkout/sessions`、`GET /v1/checkout/sessions`、`GET /v1/checkout/sessions/{id}` 和 `POST /v1/checkout/sessions/{id}/expire`（`payments:*`），以及无需密钥的 `GET /v1/payment-links/checkout-sessions/{id}`（预算 `payment-links-checkout:read`，每分钟 60 次），由已存在的无需密钥 `/v1/payment-links/*` 路由提供服务。
+- **无需配置**：扫描按观察器节奏运行（`OBSERVER_ENABLED`、`OBSERVER_INTERVAL_MS`）。
+
+### 本地支付：本地账户，以及两张表
+
+- **迁移 `20261203210000_local_payments_accounts`** 创建 `local_payments_account` 和 `local_payments_account_transfer`。仅新增表。
+- **新路由**（插件 `manteca`）：`POST /v1/local-payments/accounts`、`GET /v1/local-payments/accounts`、`GET /v1/local-payments/accounts/{id}` 和 `GET /v1/local-payments/accounts/{id}/transfers`，使用 `onramp:*` scope。新错误码：`local_account_exists`（409）。新预算：`local-payments:accounts`（每分钟 5 次）。
+- **请合作方将账户事件**（`VIRTUAL_ACCOUNT_STATUS_UPDATE`、`VIRTUAL_ACCOUNT_TRANSFER_STATUS`、`VIRTUAL_ACCOUNT_TRANSFER_REVERTED`）发送到已登记的 webhook，使用同一密钥。没有这些事件时，账户在读取时仍会激活，但不会列出任何转账。
+
+### 本地支付：二维码支付，以及一张表
+
+- **迁移 `20261203180000_local_payments_qr_payments`** 创建 `local_payments_qr_payment`。仅新增一张表。
+- **新路由**（插件 `manteca`）：`POST /v1/local-payments/qr-payments/preview`、`POST /v1/local-payments/qr-payments/{id}/pay`、`GET /v1/local-payments/qr-payments` 和 `GET /v1/local-payments/qr-payments/{id}`，使用 `offramp:*` scope。新错误码：`payment_destination_invalid`（400）、`payment_lock_expired`（409）、`amount_required`（422）。新预算：`local-payments:qr-preview`（每分钟 20 次）和 `local-payments:qr-pay`（10 次）。
+- **无需配置**；合作方的 `PAYMENT_REFUND` 会送达已登记的 webhook。支付是否等待存款是合作方对公司的设置：请其为自托管钱包开启存款阶段。
+
+### 本地支付：买入和卖出，以及一张表
+
+- **迁移 `20261203150000_local_payments_ramps`** 创建 `local_payments_ramp`。仅新增一张表。
+- **新路由**（插件 `manteca`）：`GET /v1/local-payments/ramps/quote`、`POST` 和 `GET /v1/local-payments/ramps`、`GET /v1/local-payments/ramps/{id}`。没有新错误码：验证尚未 `active` 时发起出入金返回 `409 verification_required`。新预算：`local-payments:ramps`（每分钟 10 次）和 `local-payments:ramp-quotes`（60 次）。
+- **无需额外配置**，沿用插件已有的变量；合作方的 `SYNTHETIC_STATUS_UPDATE` 会送达已登记的 webhook。
+
+### 本地支付：一个新的原生插件和两张表
+
+- **迁移 `20261203120000_local_payments_verification`** 创建 `local_payments_verification` 和 `local_payments_webhook_event`。仅新增表。
+- **新路由**（插件 `manteca`）：`GET` 和 `POST /v1/local-payments/verification`、`POST /v1/local-payments/verification/documents` 以及 `POST /v1/local-payments/webhooks`。新错误码：`identity_refused`（400），`verification_exists`、`verification_required` 和 `identity_in_use`（409），`local_payments_unavailable`（503）。新预算：`local-payments:verification`（每分钟 5 次）和 `local-payments:documents`（10 次）。
+- **配置前保持关闭：** 把 `manteca` 加入 `PLUGINS_ENABLED`，设置每个环境的 `MANTECA_*` 变量，添加网关路由并登记 webhook（见 *拉丁美洲本地支付*）。
 
 ### 通过 P2P 市场在付款方页面上支付的收款（直接）
 
@@ -2536,22 +2768,23 @@ curl -H "X-Gateway-Secret: $APISIX_GATEWAY_SECRET" -H "X-Consumer-Username: ops"
 | `APISIX_ADMIN_KEY` | 钱包登录需要 | — | APISIX admin key。作用于整个网关——见[没有任何请求依赖开发者平台](#没有任何请求依赖开发者平台)。在恢复服务器上会被拒绝 |
 | `APISIX_ADMIN_TIMEOUT_MS` | 否 | `10000` | 一次 Admin API 调用的时间预算（ms） |
 | `WALLET_KEY_SWAP_FEE_BPS` | 否 | `65` | 写入钱包账户 key 的兑换佣金（`community` 套餐的费率） |
-| `MAIL_RESEND_API_KEY` | 邮件入口需要 | — | 本服务发送登录与恢复验证码所用的 Resend API key |
-| `MAIL_FROM` | 与 Resend / SMTP key 一起 | — | 已验证的发件人，如 `Cosmos Pay <no-reply@example.com>` |
-| `MAIL_SMTP_HOST` | 否 | — | SMTP 服务器，在未设置 `MAIL_RESEND_API_KEY` 时使用 |
+| `MAIL_FROM` | 与 `MAIL_SMTP_HOST` 一起 | — | 邮件服务器签名（DKIM）域名下的发件人，如 `Cosmos Pay <no-reply@mailing.example.com>` |
+| `MAIL_SMTP_HOST` | 邮件入口需要 | — | 本服务发送登录、恢复与收据邮件所用的 SMTP 服务器（生产环境为 `127.0.0.1` 上自托管的 Postfix） |
 | `MAIL_SMTP_PORT` | 否 | `587` | SMTP 端口 |
 | `MAIL_SMTP_SECURE` | 否 | `false` | 隐式 TLS（465）用 `true`，STARTTLS（587）用 `false` |
 | `MAIL_SMTP_USER` | 否 | — | SMTP 用户名 |
 | `MAIL_SMTP_PASS` | 否 | — | SMTP 密码 |
 | `MAIL_TIMEOUT_MS` | 否 | `15000` | 一次发送的时间预算（ms） |
 | `RECOVERY_EMAIL_CODES` | 否 | `false` | 在恢复服务器上：通过自己的 `MAIL_*` 发送自己的验证码 |
-| `WALLET_BACKUP_ENCRYPTION_KEY` | 配置任一登录入口时 | — | 对每个已存储的钱包备份进行静态加密（AES-256-GCM，32 字节 base64/hex）。只存在于环境变量中：数据库副本里只有设备密文的密文。丢失它意味着已存储的备份无法再被提供 |
+| `WALLET_BACKUP_ENCRYPTION_KEY` | 配置任一登录入口时 | — | 对每个已存储的钱包备份进行静态加密（AES-256-GCM，32 字节 base64/hex），每个钱包应用的签名密钥也用它封存。只存在于环境变量中：数据库副本里只有设备密文的密文。丢失它意味着已存储的备份无法再被提供，任何应用也都无法签发身份 token |
 | `WALLET_BACKUP_ENCRYPTION_PREVIOUS_KEYS` | 否 | — | 以逗号分隔的已停用密钥，只读，用于轮换；运行 `npm run backups:reencrypt` 后移除 |
 | `STELLAR_NETWORK` | 否 | `testnet` | 回退使用的 Stellar 网络（`public` / `testnet`） |
 | `STELLAR_HORIZON_URL_PUBLIC` | 否 | `https://horizon.stellar.org` | 主网 Horizon 基础 URL |
 | `STELLAR_HORIZON_URL_TESTNET` | 否 | `https://horizon-testnet.stellar.org` | 测试网 Horizon 基础 URL |
 | `STELLAR_RPC_URL_MAINNET` | 否 | `https://soroban-rpc.mainnet.stellar.gateway.fm` | USDT0 转账使用的 Stellar 主网 Soroban RPC（使用前校验 passphrase）。公共端点有速率限制：生产环境请使用服务商的端点 |
 | `USDT0_FEE_WRAPPER` | USDT0 上的商户手续费需要 | — | 已部署并绑定到 USDT0 的 OFT 与代币的 `contracts/soroban/usdt0-fee-wrapper`。未设置时，带商户手续费的 USDT0 转账返回 `merchant_fee_unsupported`；未运行固定 wasm 或绑定到其他合约的地址返回 `503 misconfigured`。它也承载套餐佣金；未设置时 USDT0 转账不收取佣金。 |
+| `CCTP_IRIS_API_URL` | 否 | `https://iris-api.circle.com` | Circle 的证明 API（Iris），用于 USDC 桥的费用和转账状态。公开，无需密钥 |
+| `CCTP_IRIS_TIMEOUT_MS` | 否 | `10000` | 每次 Iris 请求的超时，单位毫秒 |
 | `SOLANA_RPC_URL_MAINNET` | 否 | `https://api.mainnet-beta.solana.com` | `prod` 密钥使用的 Solana RPC（mainnet-beta；使用前校验 genesis hash）。公共端点有速率限制：生产环境请使用服务商的端点 |
 | `SOLANA_RPC_URL_DEVNET` | 否 | `https://api.devnet.solana.com` | `dev` 密钥使用的 Solana RPC（devnet） |
 | `SOLANA_RPC_TIMEOUT_MS` | 否 | `10000` | 单次 Solana RPC 调用的时间预算（毫秒） |
@@ -2658,6 +2891,11 @@ curl -H "X-Gateway-Secret: $APISIX_GATEWAY_SECRET" -H "X-Consumer-Username: ops"
 | `KOYWE_ACCOUNT_HOLDER` | 否 | — | 资金池账户显示的户名 |
 | `KOYWE_ALIAS`, `KOYWE_CVU` | 否 | — | 替换资金池账户的别名和 CVU（22 位） |
 | `KOYWE_MIN_ARS`, `KOYWE_MAX_ARS` | 否 | `1000`, `5000000` | 收款可通过银行转账要求的金额范围 |
+| `MANTECA_API_URL` | 否 | `https://api.manteca.dev` | 区域支付合作方的生产 API（`public` 网络） |
+| `MANTECA_API_KEY` | 主网本地支付需要 | — | 合作方的 API 密钥，作用于整个账户：只放在服务器上。与 `MANTECA_WEBHOOK_SECRET` 一起开启主网本地支付。必须与沙箱的不同 |
+| `MANTECA_WEBHOOK_SECRET` | 与 API 密钥一起 | — | 在合作方处为其 webhook 登记的密钥（32 个字符或以上）。必须与沙箱的不同 |
+| `MANTECA_SANDBOX_API_URL` | 否 | `https://sandbox.manteca.dev` | 合作方的沙箱（`testnet` 网络；不涉及真实资金） |
+| `MANTECA_SANDBOX_API_KEY`, `MANTECA_SANDBOX_WEBHOOK_SECRET` | 测试网本地支付需要 | — | 沙箱的同一对 |
 | `TRUSTLESS_WORK_API_KEY_TESTNET` | 测试网上的受保护付款需要 | — | Trustless Work 的测试网 API key（供 `dev` key 使用）。仅当 `PLUGINS_ENABLED` 包含 `trustless-work` 时路由才存在；没有该 key 时，它们在测试网上返回 `503 misconfigured`。需要同时设置 `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` |
 | `TRUSTLESS_WORK_BASE_URL_TESTNET` | 否 | `https://dev.api.trustlesswork.com` | 测试网的 Trustless Work V1 API |
 | `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` | 与 API key 一起 | — | Cosmos Pay 的平台账户（S...）：为部署和平台发起的争议签名，支付其 XLM，并接收平台手续费。必须信任 USDC。这是热密钥：请归集其上的手续费 |
@@ -2674,6 +2912,7 @@ curl -H "X-Gateway-Secret: $APISIX_GATEWAY_SECRET" -H "X-Consumer-Username: ops"
 | `PLUGINS_TRUSTED_KEYS` | 否 | — | 除 Cosmos Pay 支持团队之外，其插件可在此运行的签名者：逗号分隔的 `<keyId>:<base64url Ed25519 公钥>`。由其他人签名、或签名后被修改的插件会使启动失败 |
 | `PLUGINS_ALLOW_UNSIGNED` | 否 | `false` | 运行没有 `signature.json` 的插件，用于在本地编写插件。仅在 `NODE_ENV` 设为 `development` 或 `test` 且 `STELLAR_NETWORK` 不是 `public` 时接受 |
 | `KYC_REDIRECT_URL_WHITELIST` | 否 | — | 按消费者划分的 KYC 重定向主机白名单 |
+| `WALLET_AUTH_AUTHENTIK_API_TOKEN` | 应用使用自己的 Google / GitHub 时 | — | 一个有权管理 sources、flows 和 stages 的 Authentik API token。有了它，钱包应用保存的 OAuth 客户端会成为只属于该应用的 Authentik source（`PUT /v1/wallet-apps/{id}/oauth/{method}`）。需要 `WALLET_AUTH_OIDC_ISSUER`（Authentik 的 API 位于它的 origin 上），在恢复服务器上会被拒绝。未设置时，保存客户端返回 `503 misconfigured`，应用只使用本部署的 Google 和 GitHub sources |
 | `WALLET_AUTH_RETURN_URLS` | 否 | — | 以逗号分隔的应用 URL，钱包登录回调可以重定向到这些地址（`POST /v1/wallet/auth/oauth/authorize` 的 `returnTo`）：自定义 scheme、universal/app link，或 `http://127.0.0.1/…`（任意端口）。精确匹配；回环地址之外的纯 http、带 query 或使用 `javascript:`/`data:`/`file:` 的条目在启动时被拒绝。未设置时，每个回调都渲染页面，`returnTo` 返回 `400 wallet_return_url_not_allowed` |
 | `WALLET_AUTH_SIGNERS_HORIZON_URL` | 否 | `STELLAR_NETWORK` 的 Horizon | 列出谁可以为账户签名；当已恢复的钱包用替换其主密钥的密钥签名时读取。必须是钱包所在的账本：其他账本返回 404，登录结果为 `400 wallet_signature_invalid` |
 | `WALLET_RECOVERY_SPONSOR_NETWORK_PASSPHRASE` | 否 | `STELLAR_NETWORK` 的 passphrase | 赞助的恢复设置（`POST /v1/wallet/recovery/setup`）所针对的网络 |

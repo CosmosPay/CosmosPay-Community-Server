@@ -10,6 +10,10 @@ import {
 import { MerchantFeeDto } from '@/common/merchant-fee/merchant-fee.dto';
 import { IsDecimalAmount } from '@/common/validators/is-decimal-amount.validator';
 import { IsStellarAddress } from '@/common/validators/is-stellar-address.validator';
+import {
+  RouteAfterDto,
+  RouteAfterField,
+} from '@/route-legs/dto/route-after.dto';
 import { USDT0_CHAIN_IDS, type Usdt0ChainId } from '@/usdt0/usdt0.constants';
 
 /**
@@ -93,4 +97,12 @@ export class CreateUsdt0TransferDto {
   @ValidateNested()
   @Type(() => MerchantFeeDto)
   merchantFee?: MerchantFeeDto;
+
+  @RouteAfterField(
+    'A `swap` into USDT0 that credited `source`, finished within the last 30 ' +
+      'minutes, for at least `amount`; or a `cross-chain-swap` opened within ' +
+      'the last 30 minutes, still waiting for its deposit, whose deposit ' +
+      'address on `to` is `recipient` and which takes at least what arrives.',
+  )
+  routeAfter?: RouteAfterDto;
 }

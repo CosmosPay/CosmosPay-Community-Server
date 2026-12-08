@@ -126,6 +126,16 @@ export enum ApiErrorCode {
    */
   MerchantFeeUnsupported = 'merchant_fee_unsupported',
 
+  // --- chained routes ---------------------------------------------------------
+  /**
+   * `routeAfter` names a leg this one does not continue: not this account's, not
+   * finished or no longer open, another asset or account, more than it delivers,
+   * past the window, one that paid no commission (400); or another leg of the
+   * same kind already continued it (409). Refused, never charged instead: the
+   * caller showed a price with one commission.
+   */
+  RouteLegRefused = 'route_leg_refused',
+
   // --- provider / upstream --------------------------------------------------
   ProviderError = 'provider_error',
   ProviderUnavailable = 'provider_unavailable',
@@ -232,6 +242,34 @@ export enum ApiErrorCode {
    */
   WalletRecoverySetupRefused = 'wallet_recovery_setup_refused',
 
+  // --- wallet apps (a developer's app signing its users in) -----------------
+  /**
+   * No active isolated app by the `X-Cosmos-App` id: unknown, disabled, or a
+   * shared app, whose users sign in inside the Cosmos Pay Wallet itself.
+   */
+  WalletAppUnavailable = 'wallet_app_unavailable',
+  /** The request's `Origin` is not one of the app's `allowedOrigins`. */
+  WalletAppOriginNotAllowed = 'wallet_app_origin_not_allowed',
+  /**
+   * A shared app Cosmos has not approved: its review is pending, or Cosmos
+   * rejected it. A shared app reaches people's own Cosmos Pay Wallet, so it signs
+   * nobody in before the approval.
+   */
+  WalletAppNotApproved = 'wallet_app_not_approved',
+  /**
+   * A sign-in tried to attach a new wallet on a chain the app does not offer.
+   * The app's own chains are in `GET /v1/wallet/auth/providers` with its header;
+   * a wallet the account already has is never refused, whatever its chain.
+   */
+  WalletAppChainNotAllowed = 'wallet_app_chain_not_allowed',
+  /** The organization already has as many wallet apps as it may. */
+  WalletAppLimit = 'wallet_app_limit',
+  /**
+   * The API key belongs to no organization, and wallet apps are an
+   * organization's: there is nothing to list or create them under.
+   */
+  WalletAppOrganizationRequired = 'wallet_app_organization_required',
+
   // --- easy recovery (moving a wallet between two devices) ------------------
   /**
    * No session by that id, or one that expired, was claimed, or was burned by
@@ -324,6 +362,39 @@ export enum ApiErrorCode {
    * account's type can have (a company's CUIT, a person's CUIL or CUIT).
    */
   InvalidTaxId = 'invalid_tax_id',
+
+  // --- local payments: identity verification (native plugin `manteca`) -----
+  /** This consumer already started a verification on the key's network: read it, or continue it. */
+  VerificationExists = 'verification_exists',
+  /** The action needs a verification started first (`POST /v1/local-payments/verification`). */
+  VerificationRequired = 'verification_required',
+  /**
+   * The tax id or the email already belongs to a person verified under
+   * another account of this deployment: one person, one account.
+   */
+  IdentityInUse = 'identity_in_use',
+  /**
+   * The regional payments partner cannot verify this person. The reason is
+   * not given: it may be a compliance screening result the person is not to be told.
+   */
+  IdentityRefused = 'identity_refused',
+  /** The regional payments partner could not be reached or did not answer as expected. Retry shortly. */
+  LocalPaymentsUnavailable = 'local_payments_unavailable',
+  /** The QR or payment key has no amount of its own: send it again with `amount`. */
+  AmountRequired = 'amount_required',
+  /**
+   * The QR or payment key cannot be paid: unknown, expired or inactive, over
+   * the rail's cap for one payment, or (Brazil) the payer's name does not
+   * match their tax id.
+   */
+  PaymentDestinationInvalid = 'payment_destination_invalid',
+  /** The preview's price lock lapsed before it was paid: preview the QR again. */
+  PaymentLockExpired = 'payment_lock_expired',
+  /**
+   * The person already holds a local account in this currency at the
+   * regional payments partner, opened outside this account of Cosmos Pay.
+   */
+  LocalAccountExists = 'local_account_exists',
 
   // --- payment requests paid from the payer's page, P2P (direct, `eldorado`) --
   /**

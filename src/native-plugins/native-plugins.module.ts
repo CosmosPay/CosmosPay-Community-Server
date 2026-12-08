@@ -5,6 +5,7 @@ import { BlindpayPluginModule } from '@/native-plugins/blindpay/blindpay-plugin.
 import { DefindexModule } from '@/native-plugins/defindex/defindex.module';
 import { EldoradoModule } from '@/native-plugins/eldorado/eldorado.module';
 import { KoyweModule } from '@/native-plugins/koywe/koywe.module';
+import { MantecaModule } from '@/native-plugins/manteca/manteca.module';
 import { TrustlessWorkModule } from '@/native-plugins/trustless-work/trustless-work.module';
 import {
   NATIVE_PLUGIN_SLUGS,
@@ -21,6 +22,7 @@ const NATIVE_PLUGIN_MODULES: Record<NativePluginSlug, Type<unknown>> = {
   defindex: DefindexModule,
   eldorado: EldoradoModule,
   koywe: KoyweModule,
+  manteca: MantecaModule,
   'trustless-work': TrustlessWorkModule,
 };
 
@@ -56,6 +58,9 @@ export class NativePluginsModule {
       eldorado: config.get('eldorado.clientId', { infer: true }) !== '',
       koywe: Object.values(
         config.get('koywe.environments', { infer: true }),
+      ).some((environment) => environment.apiKey !== ''),
+      manteca: Object.values(
+        config.get('manteca.environments', { infer: true }),
       ).some((environment) => environment.apiKey !== ''),
       'trustless-work': Object.values(
         config.get('trustlessWork.networks', { infer: true }),

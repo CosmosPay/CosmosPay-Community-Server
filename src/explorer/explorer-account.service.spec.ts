@@ -184,9 +184,10 @@ describe('ExplorerAccountService', () => {
 
       const result = await service.read(BEARER(token));
 
-      // Found by the proven email, normalized; nothing but chain and address.
+      // Found by the proven email, normalized, in the Cosmos Pay Wallet's own realm
+      // (never a wallet app's users); nothing but chain and address.
       expect(prisma.walletAccount.findUnique).toHaveBeenCalledWith({
-        where: { email: 'ada@example.com' },
+        where: { realm_email: { realm: 'cosmos', email: 'ada@example.com' } },
         select: {
           id: true,
           chain: true,

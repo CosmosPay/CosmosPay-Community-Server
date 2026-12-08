@@ -1,18 +1,15 @@
 /**
- * Resend's send endpoint. HTTPS on 443 rather than SMTP, because the hosts this
- * runs on routinely block outbound 25/465/587 (OVH does) and an email door that
- * only works on some providers is one nobody can rely on.
- */
-export const RESEND_ENDPOINT = 'https://api.resend.com/emails';
-
-/**
  * Budget for one send. The person is watching a "sending code" spinner, and the
  * caller turns a failure into a refused sign-in they can retry — a slow answer
  * is worse than a fast no.
  */
 export const DEFAULT_MAIL_TIMEOUT_MS = 15_000;
 
-/** SMTP submission port with STARTTLS — the one providers expect by default. */
+/**
+ * SMTP submission port. With `MAIL_SMTP_SECURE=false` the session starts in
+ * plain text and upgrades with STARTTLS when the server offers it; the
+ * self-hosted Postfix is reached on loopback and offers none.
+ */
 export const DEFAULT_MAIL_SMTP_PORT = 587;
 
 /**

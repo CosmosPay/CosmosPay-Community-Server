@@ -211,6 +211,14 @@ export const API_ERROR_CASES: Readonly<Record<ApiErrorCode, ApiErrorCase>> = {
       'A merchant fee is not available on monad swaps on this deployment: the Monad swap route takes one referrer fee per swap and the plan commission uses it, and this deployment has no merchant fee router configured.',
     path: '/v1/swaps',
   },
+  [ApiErrorCode.RouteLegRefused]: {
+    statuses: [400, 409],
+    summary:
+      'routeAfter names no earlier leg of this route that paid the commission',
+    message:
+      'routeAfter does not name a leg this one continues: the swap must be a finished swap of this account into USDC.',
+    path: '/v1/cctp/transfers',
+  },
   [ApiErrorCode.TransactionRejected]: {
     statuses: [400],
     summary: 'The submitted transaction does not do what the route needs',
@@ -490,6 +498,47 @@ export const API_ERROR_CASES: Readonly<Record<ApiErrorCode, ApiErrorCase>> = {
       'returnTo is not one of this deployment’s wallet return URLs (WALLET_AUTH_RETURN_URLS).',
     path: '/v1/wallet/auth/oauth/authorize',
   },
+  [ApiErrorCode.WalletAppUnavailable]: {
+    statuses: [400],
+    summary: 'No active isolated wallet app by that id',
+    message:
+      'No active isolated wallet app by that id. Check X-Cosmos-App, and that the app is not disabled or in shared mode.',
+    path: '/v1/wallet/auth/oauth/authorize',
+  },
+  [ApiErrorCode.WalletAppOriginNotAllowed]: {
+    statuses: [403],
+    summary: 'The page calling is not one of the app’s origins',
+    message:
+      'This page’s origin is not one of the app’s allowed origins. Add it to the app on the developer platform.',
+    path: '/v1/wallet/auth/oauth/authorize',
+  },
+  [ApiErrorCode.WalletAppNotApproved]: {
+    statuses: [403],
+    summary: 'A shared app Cosmos has not approved',
+    message:
+      'This shared app is waiting for Cosmos to approve it, or was not approved. Its status is on the developer platform.',
+    path: '/v1/wallet/auth/oauth/authorize',
+  },
+  [ApiErrorCode.WalletAppChainNotAllowed]: {
+    statuses: [400],
+    summary: 'A new wallet on a chain the app does not offer',
+    message:
+      'This app’s users hold wallets on stellar only. Make the wallet on one of those chains.',
+    path: '/v1/wallet/auth/finish',
+  },
+  [ApiErrorCode.WalletAppLimit]: {
+    statuses: [409],
+    summary: 'The organization already has as many wallet apps as it may',
+    message: 'This organization already has 20 wallet apps.',
+    path: '/v1/wallet-apps',
+  },
+  [ApiErrorCode.WalletAppOrganizationRequired]: {
+    statuses: [403],
+    summary: 'The API key belongs to no organization',
+    message:
+      'Wallet apps belong to an organization, and this key belongs to none. Use a key created in an organization.',
+    path: '/v1/wallet-apps',
+  },
 
   // --- easy recovery ---------------------------------------------------------
   [ApiErrorCode.EasyRecoveryNotFound]: {
@@ -640,6 +689,66 @@ export const API_ERROR_CASES: Readonly<Record<ApiErrorCode, ApiErrorCase>> = {
     message:
       'taxId must be a CUIT or CUIL: 11 digits whose check digit verifies (a company: a CUIT starting 30, 33 or 34)',
     path: '/v1/onramp/transfer/account',
+  },
+  [ApiErrorCode.VerificationExists]: {
+    statuses: [409],
+    summary: 'A verification already exists on this network',
+    message:
+      'This account already started a verification on this network: read it with GET /v1/local-payments/verification.',
+    path: '/v1/local-payments/verification',
+  },
+  [ApiErrorCode.VerificationRequired]: {
+    statuses: [409],
+    summary: 'No verification has been started yet',
+    message:
+      'Start a verification first: POST /v1/local-payments/verification.',
+    path: '/v1/local-payments/verification/documents',
+  },
+  [ApiErrorCode.IdentityInUse]: {
+    statuses: [409],
+    summary: 'The tax id or email belongs to another account',
+    message:
+      'This tax id or email is already verified under another account. Sign in with that account.',
+    path: '/v1/local-payments/verification',
+  },
+  [ApiErrorCode.IdentityRefused]: {
+    statuses: [400],
+    summary: 'The person cannot be verified',
+    message: 'This person cannot be verified for local payments.',
+    path: '/v1/local-payments/verification',
+  },
+  [ApiErrorCode.AmountRequired]: {
+    statuses: [422],
+    summary: 'The QR or key has no amount of its own',
+    message: 'This QR has no amount of its own: preview it again with amount.',
+    path: '/v1/local-payments/qr-payments/preview',
+  },
+  [ApiErrorCode.PaymentDestinationInvalid]: {
+    statuses: [400],
+    summary: 'The QR or payment key cannot be paid',
+    message:
+      'This QR or payment key cannot be paid: it is unknown, expired or over the amount one payment may carry.',
+    path: '/v1/local-payments/qr-payments/preview',
+  },
+  [ApiErrorCode.PaymentLockExpired]: {
+    statuses: [409],
+    summary: 'The preview lapsed before it was paid',
+    message: 'This preview has expired: preview the QR again to pay it.',
+    path: '/v1/local-payments/qr-payments/cmi9a1b2c0001l70g3h4j5k6m/pay',
+  },
+  [ApiErrorCode.LocalAccountExists]: {
+    statuses: [409],
+    summary:
+      'The person already holds a local account in this currency elsewhere',
+    message:
+      'You already hold a local account in this currency, opened outside this Cosmos Pay account.',
+    path: '/v1/local-payments/accounts',
+  },
+  [ApiErrorCode.LocalPaymentsUnavailable]: {
+    statuses: [503],
+    summary: 'Local payments cannot be served right now',
+    message: 'Local payments are not available right now: retry shortly.',
+    path: '/v1/local-payments/verification',
   },
 
   // --- payment requests paid from the payer's page, P2P (direct, `eldorado`) --

@@ -9,6 +9,7 @@ import {
   Put,
   Query,
   Res,
+  applyDecorators,
 } from '@nestjs/common';
 import { Response } from 'express';
 import {
@@ -36,9 +37,11 @@ import {
   WALLET_AUTH_FINISH_RATE_LIMIT,
   WALLET_AUTH_POLL_RATE_LIMIT,
   WALLET_RECOVERY_SETUP_GLOBAL_RATE_LIMIT,
+  WALLET_APP_HEADER,
   WALLET_RECOVERY_SETUP_RATE_LIMIT,
   WALLET_SESSION_HEADER,
 } from '@/wallet-auth/wallet-auth.constants';
+import { WALLET_APP_TOKEN_RATE_LIMIT } from '@/wallet-apps/wallet-apps.constants';
 import { WalletAuthService } from '@/wallet-auth/wallet-auth.service';
 import {
   CALLBACK_PAGE_CSP,
@@ -47,6 +50,7 @@ import {
 import {
   ClaimWalletOauthDto,
   FinishWalletSignInDto,
+  RenewWalletAppTokenDto,
   ReplaceWalletBackupDto,
   SponsorRecoverySetupDto,
   StartWalletEmailDto,
@@ -54,6 +58,8 @@ import {
   VerifyWalletEmailDto,
 } from '@/wallet-auth/dto/wallet-auth.dto';
 import {
+  WalletAppSignInFinishedEntity,
+  WalletAppTokenEntity,
   WalletAuthProvidersEntity,
   WalletAuthReadyEntity,
   WalletAuthStatusEntity,
@@ -72,6 +78,38 @@ import {
  */
 const oneOf = (...models: Parameters<typeof getSchemaPath>[0][]) => ({
   schema: { oneOf: models.map((m) => ({ $ref: getSchemaPath(m) })) },
+});
+
+/**
+ * A route a wallet app's page calls with `X-Cosmos-App`. Documents the header and
+ * the 403 of a page that is not one of the app's origins, listed with the shared
+ * 403 codes because a route's own 403 replaces the shared one in the spec. The
+ * app's 400 goes in each route's own 400 list, for the same reason.
+ */
+const WalletAppAware = () =>
+  applyDecorators(
+    ApiHeader({
+      name: 'X-Cosmos-App',
+      required: false,
+      description:
+        'A wallet app’s id, sent from the app’s own pages: the sign-in then runs in ' +
+        'that app, with its own accounts and backups, and only from one of its ' +
+        '`allowedOrigins` (the browser’s `Origin`). Omit it for the Cosmos Pay Wallet.',
+    }),
+    ApiErrorResponse({
+      status: 403,
+      codes: [
+        ApiErrorCode.WalletAppOriginNotAllowed,
+        ApiErrorCode.InsufficientScope,
+        ApiErrorCode.GatewayRequired,
+      ],
+    }),
+  );
+
+/** The app a request names, as the service resolves it. */
+const appRequest = (appId: string | undefined, origin: string | undefined) => ({
+  appId,
+  origin,
 });
 
 /**
@@ -103,6 +141,7 @@ const oneOf = (...models: Parameters<typeof getSchemaPath>[0][]) => ({
   WalletAuthVerifyEmailEntity,
   WalletCodeInvalidEntity,
   WalletSignInFinishedEntity,
+  WalletAppSignInFinishedEntity,
 )
 @Controller({ path: 'wallet/auth', version: '1' })
 export class WalletAuthController {
@@ -116,11 +155,21 @@ export class WalletAuthController {
     description:
       'Render buttons from this rather than from a compiled-in list. A ' +
       'deployment with no Google credentials should not show a Google button ' +
-      'that dies at the consent screen.',
+      'that dies at the consent screen. With `X-Cosmos-App`, only the methods ' +
+      'the app enabled: `providers` lists the direct ones, and each of `sources` ' +
+      'starts with `provider: authentik` and that `source`.',
   })
   @ApiOkResponse({ type: WalletAuthProvidersEntity })
-  providers(): WalletAuthProvidersEntity {
-    return this.walletAuth.providers();
+  @WalletAppAware()
+  @ApiErrorResponse({
+    status: 400,
+    codes: [ApiErrorCode.WalletAppUnavailable],
+  })
+  providers(
+    @Headers(WALLET_APP_HEADER) appId: string | undefined,
+    @Headers('origin') origin: string | undefined,
+  ): Promise<WalletAuthProvidersEntity> {
+    return this.walletAuth.providers(appRequest(appId, origin));
   }
 
   /* --------------------------------- OAuth -------------------------------- */
@@ -135,22 +184,29 @@ export class WalletAuthController {
     description:
       'Returns the URL to open in a browser. Keep the PKCE verifier on the ' +
       'device: the `state` travels through the browser and buys only polling, ' +
-      'while the verifier is what redeems the handshake.',
+      'while the verifier is what redeems the handshake. In a wallet app, ' +
+      '`returnTo` must be one of the app’s return URLs.',
   })
   @ApiOkResponse({ type: WalletOauthStartedEntity })
+  @WalletAppAware()
   @ApiErrorResponse({
     status: 400,
     codes: [
       ApiErrorCode.WalletProviderUnavailable,
       ApiErrorCode.WalletReturnUrlNotAllowed,
+      ApiErrorCode.WalletAppUnavailable,
     ],
   })
   @ApiErrorResponse({
     status: 503,
     codes: [ApiErrorCode.WalletProviderUnavailable],
   })
-  startOauth(@Body() dto: StartWalletOauthDto) {
-    return this.walletAuth.startOauth(dto);
+  startOauth(
+    @Headers(WALLET_APP_HEADER) appId: string | undefined,
+    @Headers('origin') origin: string | undefined,
+    @Body() dto: StartWalletOauthDto,
+  ) {
+    return this.walletAuth.startOauth(dto, appRequest(appId, origin));
   }
 
   /**
@@ -283,15 +339,21 @@ export class WalletAuthController {
       'backups and the `idToken`.',
   })
   @ApiOkResponse(oneOf(WalletAuthReadyEntity, WalletAuthVerifyEmailEntity))
+  @WalletAppAware()
   @ApiErrorResponse({
     status: 400,
     codes: [
       ApiErrorCode.WalletVerifierInvalid,
       ApiErrorCode.WalletLoginCodeCooldown,
+      ApiErrorCode.WalletAppUnavailable,
     ],
   })
-  claimOauth(@Body() dto: ClaimWalletOauthDto) {
-    return this.walletAuth.claimOauth(dto);
+  claimOauth(
+    @Headers(WALLET_APP_HEADER) appId: string | undefined,
+    @Headers('origin') origin: string | undefined,
+    @Body() dto: ClaimWalletOauthDto,
+  ) {
+    return this.walletAuth.claimOauth(dto, appRequest(appId, origin));
   }
 
   /* --------------------------------- email -------------------------------- */
@@ -314,12 +376,21 @@ export class WalletAuthController {
       'the claim token are stored.',
   })
   @ApiOkResponse({ type: WalletEmailStartedEntity })
+  @WalletAppAware()
   @ApiErrorResponse({
     status: 400,
-    codes: [ApiErrorCode.WalletLoginCodeCooldown],
+    codes: [
+      ApiErrorCode.WalletLoginCodeCooldown,
+      ApiErrorCode.WalletAppUnavailable,
+      ApiErrorCode.WalletProviderUnavailable,
+    ],
   })
-  startEmail(@Body() dto: StartWalletEmailDto) {
-    return this.walletAuth.startEmail(dto);
+  startEmail(
+    @Headers(WALLET_APP_HEADER) appId: string | undefined,
+    @Headers('origin') origin: string | undefined,
+    @Body() dto: StartWalletEmailDto,
+  ) {
+    return this.walletAuth.startEmail(dto, appRequest(appId, origin));
   }
 
   @Post('email/verify')
@@ -333,8 +404,17 @@ export class WalletAuthController {
       'and a burned code is replaced by asking for another.',
   })
   @ApiOkResponse(oneOf(WalletAuthReadyEntity, WalletCodeInvalidEntity))
-  verifyEmail(@Body() dto: VerifyWalletEmailDto) {
-    return this.walletAuth.verifyEmail(dto);
+  @WalletAppAware()
+  @ApiErrorResponse({
+    status: 400,
+    codes: [ApiErrorCode.WalletAppUnavailable],
+  })
+  verifyEmail(
+    @Headers(WALLET_APP_HEADER) appId: string | undefined,
+    @Headers('origin') origin: string | undefined,
+    @Body() dto: VerifyWalletEmailDto,
+  ) {
+    return this.walletAuth.verifyEmail(dto, appRequest(appId, origin));
   }
 
   /* --------------------------------- finish ------------------------------- */
@@ -365,7 +445,11 @@ export class WalletAuthController {
       'is what makes signing it safe.\n\n' +
       'On Solana, Monad and Arc (`chain`), a `chain: {chain}` line follows the ' +
       'first one. Solana signs the bytes with ed25519 (`signMessage`; base64 ' +
-      'or base58); Monad and Arc with EIP-191 `personal_sign` (0x-hex).',
+      'or base58); Monad and Arc with EIP-191 `personal_sign` (0x-hex).\n\n' +
+      'In a wallet app (`X-Cosmos-App`), an `app: {appId}` line comes right ' +
+      'after the first one (before `chain:`), the session must come from a ' +
+      'sign-in in that app, and the answer is the user’s id in the app and an ' +
+      'identity token for its backend instead of gateway keys.',
   })
   @ApiHeader({
     name: 'X-Wallet-Session',
@@ -375,7 +459,10 @@ export class WalletAuthController {
       'direct call: APISIX strips it.',
     required: true,
   })
-  @ApiOkResponse({ type: WalletSignInFinishedEntity })
+  @ApiOkResponse(
+    oneOf(WalletSignInFinishedEntity, WalletAppSignInFinishedEntity),
+  )
+  @WalletAppAware()
   @ApiErrorResponse({
     status: 401,
     codes: [ApiErrorCode.WalletSessionInvalid],
@@ -386,14 +473,64 @@ export class WalletAuthController {
       ApiErrorCode.WalletSignatureInvalid,
       ApiErrorCode.WalletBackupInvalid,
       ApiErrorCode.WalletBackupLimit,
+      ApiErrorCode.WalletAppUnavailable,
     ],
   })
   finish(
     @Headers(WALLET_SESSION_HEADER) session: string | undefined,
     @Headers('authorization') authorization: string | undefined,
+    @Headers(WALLET_APP_HEADER) appId: string | undefined,
+    @Headers('origin') origin: string | undefined,
     @Body() dto: FinishWalletSignInDto,
   ) {
-    return this.walletAuth.finish(sessionToken(session, authorization), dto);
+    return this.walletAuth.finish(
+      sessionToken(session, authorization),
+      dto,
+      appRequest(appId, origin),
+    );
+  }
+
+  @Post('token')
+  @HttpCode(200)
+  @AllowPublicKey()
+  @RequirePermissions('payments:write')
+  @RateLimit(WALLET_APP_TOKEN_RATE_LIMIT)
+  // A recovered Stellar account signs with a key Horizon lists, as on `finish`.
+  @ApiUpstream('Horizon')
+  @ApiOperation({
+    summary: 'Renew a wallet app user’s identity token',
+    description:
+      'Needs `X-Cosmos-App`. No session and no email: the wallet the account is ' +
+      'attached to signs exactly:\n\n' +
+      '```\n' +
+      'Cosmos Pay Wallet session\n' +
+      'app: {appId}\n' +
+      'account: {address}\n' +
+      'at: {signedAt}\n' +
+      '```\n\n' +
+      'with a `chain: {chain}` line after `app:` on Solana, Monad and Arc, signed ' +
+      'as for sign-in. Answers a new identity token; an address with no account in ' +
+      'the app is `404 wallet_account_mismatch`.',
+  })
+  @ApiOkResponse({ type: WalletAppTokenEntity })
+  @WalletAppAware()
+  @ApiErrorResponse({
+    status: 400,
+    codes: [
+      ApiErrorCode.WalletSignatureInvalid,
+      ApiErrorCode.WalletAppUnavailable,
+    ],
+  })
+  @ApiErrorResponse({
+    status: 404,
+    codes: [ApiErrorCode.WalletAccountMismatch],
+  })
+  renewAppToken(
+    @Headers(WALLET_APP_HEADER) appId: string | undefined,
+    @Headers('origin') origin: string | undefined,
+    @Body() dto: RenewWalletAppTokenDto,
+  ) {
+    return this.walletAuth.renewAppToken(dto, appRequest(appId, origin));
   }
 }
 
@@ -427,22 +564,30 @@ export class WalletBackupController {
       'at: {signedAt}\n' +
       '```\n\n' +
       'On Solana, Monad and Arc a `chain: {chain}` line follows the first one, and ' +
-      'the bytes are signed as for sign-in.',
+      'the bytes are signed as for sign-in. In a wallet app (`X-Cosmos-App`) an ' +
+      '`app: {appId}` line comes right after the first one, and only that app’s ' +
+      'box for the address is replaced.',
   })
   @ApiOkResponse({ type: WalletBackupUpdatedEntity })
+  @WalletAppAware()
   @ApiErrorResponse({
     status: 400,
     codes: [
       ApiErrorCode.WalletSignatureInvalid,
       ApiErrorCode.WalletBackupInvalid,
+      ApiErrorCode.WalletAppUnavailable,
     ],
   })
   @ApiErrorResponse({
     status: 404,
     codes: [ApiErrorCode.WalletAccountMismatch],
   })
-  replaceBackup(@Body() dto: ReplaceWalletBackupDto) {
-    return this.walletAuth.replaceBackupBox(dto);
+  replaceBackup(
+    @Headers(WALLET_APP_HEADER) appId: string | undefined,
+    @Headers('origin') origin: string | undefined,
+    @Body() dto: ReplaceWalletBackupDto,
+  ) {
+    return this.walletAuth.replaceBackupBox(dto, appRequest(appId, origin));
   }
 
   /**
@@ -476,7 +621,8 @@ export class WalletBackupController {
       'at: {signedAt}\n' +
       '```\n\n' +
       'The envelope comes back signed by the sponsor only. Once per account: ' +
-      'refused when the account already has a signer besides its master key.',
+      'refused when the account already has a signer besides its master key, ' +
+      'and for a session from a wallet app.',
   })
   @ApiHeader({
     name: 'X-Wallet-Session',

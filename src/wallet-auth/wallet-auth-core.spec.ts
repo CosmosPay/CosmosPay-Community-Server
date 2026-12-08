@@ -5,6 +5,7 @@ import {
   authorizationUrl,
   bindingMatches,
   sha256Hex,
+  appSessionMessage,
   backupMessage,
   callbackUrl,
   finishMessage,
@@ -157,6 +158,78 @@ describe('wallet-auth-core', () => {
         '\n',
       )[0];
       expect(a).not.toBe(b);
+    });
+
+    /* A wallet app's device builds these from the SDK, so they are a contract
+       too. The `app:` line sits right after the first one, before `chain:`. */
+    const APP = 'app_0123456789abcdef01234567';
+
+    it('pins the sign-in challenge inside a wallet app', () => {
+      expect(
+        finishMessage(
+          'Person@Example.COM',
+          'So1ana',
+          '2026-01-02T03:04:05Z',
+          'solana',
+          APP,
+        ),
+      ).toBe(
+        'Cosmos Pay Wallet sign-in\n' +
+          `app: ${APP}\n` +
+          'chain: solana\n' +
+          'email: person@example.com\n' +
+          'account: So1ana\n' +
+          'at: 2026-01-02T03:04:05Z',
+      );
+    });
+
+    it('leaves the Cosmos Pay Wallet challenges untouched with no app', () => {
+      expect(
+        finishMessage(
+          'a@b.com',
+          'GABC',
+          '2026-01-02T03:04:05Z',
+          'stellar',
+          null,
+        ),
+      ).toBe(finishMessage('a@b.com', 'GABC', '2026-01-02T03:04:05Z'));
+      const b = box();
+      expect(
+        backupMessage('GABC', b, '2026-01-02T03:04:05Z', 'stellar', null),
+      ).toBe(backupMessage('GABC', b, '2026-01-02T03:04:05Z'));
+    });
+
+    it('pins the backup challenge inside a wallet app', () => {
+      const b = box();
+      const digest = createHash('sha256').update(b).digest('hex');
+      expect(
+        backupMessage('GABC', b, '2026-01-02T03:04:05Z', 'stellar', APP),
+      ).toBe(
+        'Cosmos Pay Wallet backup\n' +
+          `app: ${APP}\n` +
+          'account: GABC\n' +
+          `box: ${digest}\n` +
+          'at: 2026-01-02T03:04:05Z',
+      );
+    });
+
+    it('pins the token renewal challenge, with a first line of its own', () => {
+      const message = appSessionMessage(
+        APP,
+        '0xAbC',
+        '2026-01-02T03:04:05Z',
+        'monad',
+      );
+      expect(message).toBe(
+        'Cosmos Pay Wallet session\n' +
+          `app: ${APP}\n` +
+          'chain: monad\n' +
+          'account: 0xAbC\n' +
+          'at: 2026-01-02T03:04:05Z',
+      );
+      const first = message.split('\n')[0];
+      expect(first).not.toBe('Cosmos Pay Wallet sign-in');
+      expect(first).not.toBe('Cosmos Pay Wallet backup');
     });
   });
 
@@ -356,7 +429,17 @@ describe('wallet-auth-core', () => {
     it('round-trips the identity it was issued for', () => {
       expect(
         readSessionToken(issueSessionToken(identity, SECRET), SECRET),
-      ).toEqual(identity);
+      ).toEqual({ ...identity, app: null });
+    });
+
+    it('carries the wallet app it was issued for', () => {
+      const appToken = issueSessionToken(
+        { ...identity, app: 'app_0123456789abcdef01234567' },
+        SECRET,
+      );
+      expect(readSessionToken(appToken, SECRET)?.app).toBe(
+        'app_0123456789abcdef01234567',
+      );
     });
 
     it('is refused after its window closes', () => {

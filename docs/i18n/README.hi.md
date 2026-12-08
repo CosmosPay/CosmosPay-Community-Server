@@ -79,6 +79,8 @@ src/
   payment-intents/                payment intents on Stellar, Solana and Monad: controller, service, DTOs,
                                   per-chain link builders and verifiers, the observer — emits events
                                   + GET /v1/payment-links/{id}: the payer's view, read with no API key
+  checkout-sessions/              checkout sessions: एक purchase, हर उस तरीके से जिससे merchant को भुगतान हो सकता है,
+                                  एक webhook; GET /v1/payment-links/checkout-sessions/{id}: buyer का view, बिना key
   chains/                         chain list, per-chain address rules, units, message signatures, JSON-RPC
   solana/                         Solana RPC client (cluster-checked), Solana Pay links
   evm/                            EVM RPC client for Monad (chain-id-checked), EIP-681 links
@@ -94,6 +96,10 @@ src/
                                   a treasury, cUSD and treasury-setup script support
   usdt0/                          USDT0 from Stellar to EVM networks through LayerZero's OFT: routes, quote,
                                   build + relay the Soroban `send`, status from the ledger and LayerZero Scan
+  cctp/                           USDC from Stellar through Circle CCTP V2 + Forwarding Service: routes, quote,
+                                  build + relay the router `exec` (commission, approve, burn), status from Iris
+  route-legs/                     chained routes charge the plan commission once: a later leg names the leg that
+                                  paid (`routeAfter`), checked against it and claimed once (`route_leg`)
   zk-payments/                    private payments: confidential transfers on Cosmos Pay's token, verified on-chain;
                                   the confidential token SDK is loaded only by confidential-sdk.ts
   liquidity-pools/                AMM deposit/withdraw, pool + position reads, cost basis + commission on gain
@@ -108,7 +114,9 @@ src/
                                   to the new device's key, released once to the code on the old device's screen
   explorer/                       GET /v1/explorer/account: the Cosmos Wallet wallets and latest activity of the
                                   person signed in to the Cosmos Explorer, behind the explorer's own access token
-  mailer/                         this service's own sender (Resend): sign-in and recovery codes
+  wallet-apps/                    wallet apps: किसी organization के अपने apps, जो अपने users को wallet sign-in से
+                                  sign in कराते हैं (registry, origins, हर app के users, identity tokens और उनका key set)
+  mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
   gateway-keys/                   mints wallet accounts' keys in APISIX (admin client, consumer forwarder)
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
@@ -123,6 +131,8 @@ src/
     eldorado/                     P2P on-ramp और off-ramp: El Dorado पर स्थानीय मुद्रा और stablecoins (Arbitrum)
     koywe/                        QR charges के लिए ARS में bank transfers: sellers के accounts (hosted KYB), deposit
                                   instructions, partner का signed webhook, token में conversion, sweep
+    manteca/                      Latin America में local payments: regional payments partner के यहाँ account holder
+                                  की identity verification, partner का signed webhook
     trustless-work/               protected payments on Trustless Work (Stellar): client, envelope checks,
                                   sync / expiry / deadline jobs, the keyless buyer routes, admin/
   health/                         liveness/readiness probes (@Public)
@@ -134,6 +144,7 @@ prisma/schema.prisma              Consumer, PaymentIntent, Swap, ChainSwap, Cros
                                   AdminAuditLog, Alias, AliasAddress,
                                   AliasChallenge, AliasRecovery, ZkPayment, Usdt0Transfer,
                                   EasyRecoverySession
+                                  WalletApp, WalletAppUser
                                   PluginInstallation, PluginRecord
                                   ProtectedPayment, ProtectedPaymentTransaction
                                   OnrampP2pSession
@@ -164,9 +175,11 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | ----------------- | ------------------------ | -------------------------------------------------------- |
 | Payment intents   | `/v1/payment-intents`    | Stellar (SEP-7), Solana (Solana Pay) और Monad (EIP-681) पर `pay` intents, SEP-7 `tx`, validation, on-chain observer |
 | Payment links     | `/v1/payment-links`      | एक payment intent, जैसा payer उसे देखता है, hosted checkout pages के लिए, और स्थानीय मुद्रा में एक P2P charge (`/fiat/{id}`) — बिना API key (`@Public`) |
+| Checkout sessions | `/v1/checkout/sessions` | एक purchase, हर उस तरीके से जिससे आपको भुगतान हो सकता है, एक webhook; buyer का page `/v1/payment-links/checkout-sessions/{id}` पढ़ता है (`@Public`) |
 | Swaps             | `/v1/swaps`              | Path-payment quote, unsigned XDR बनाना, signed XDR submit करना · Solana: Jupiter, Monad: Kuru Flow |
 | क्रॉस-चेन swaps | `/v1/cross-chain-swaps` | NEAR Intents के ज़रिए 35 networks के बीच (Stellar, Solana, Monad, EVM chains, Bitcoin और UTXO coins, ...): quote, deposit address, status |
 | USDT0             | `/v1/usdt0`              | LayerZero के ज़रिए Stellar से 21 EVM networks तक USDT0 (Ethereum पर native USDT), सिर्फ़ mainnet: quote, build, submit, status |
+| USDC bridge       | `/v1/cctp`               | Circle CCTP V2 के ज़रिए Stellar से 8 networks (EVM और Solana) पर native USDC, सिर्फ़ mainnet: quote, build, submit, status |
 | निजी भुगतान       | `/v1/zk-payments`        | Cosmos Pay के confidential token पर confidential payments (राशि on-chain छिपी रहती है, 0.18% commission), फ़िलहाल सिर्फ़ testnet |
 | निजी checkout     | `/v1/zk-checkout`        | निजी भुगतान में payer का हिस्सा: उसे पढ़ना, confirm करना, network setup (`@Public`) |
 | Liquidity pools   | `/v1/liquidity-pools`    | AMM deposit / withdraw, positions, लाभ पर कमीशन        |
@@ -182,6 +195,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | Wallet sign-in    | `/v1/wallet`             | Google / GitHub / ईमेल कोड, और एन्क्रिप्टेड seed बैकअप |
 | Easy recovery     | `/v1/wallet/easy-recovery` | पाँच मिनट के ऐसे mailbox के ज़रिए wallet को दो devices के बीच ले जाना जिसे यह service खोल नहीं सकती |
 | Explorer | `/v1/explorer` | Cosmos Explorer में sign in किए व्यक्ति के Cosmos Wallet wallets और हाल की activity, explorer के अपने access token के पीछे (`@Public`) |
+| Wallet apps       | `/v1/wallet-apps`        | आपका अपना app अपने users को wallet sign-in (non-custodial) से sign in कराता है: registry, users, identity token keys |
 | एसेट्स            | `/v1/assets`             | प्रति नेटवर्क चुनी हुई एसेट रजिस्ट्री                   |
 | पब्लिक key         | `/v1/public-key`         | साझा public API key, बिना key के दी जाती है (`@Public`) |
 | सुरक्षित भुगतान   | `/v1/protected-payments` | Delivery तक Trustless Work contract में रोके गए payments (Stellar पर USDC, 1.95%): create, ship, approve, release, dispute |
@@ -225,6 +239,9 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | POST | `/v1/admin/receivers/{id}/tos` | प्लेटफ़ॉर्म कंसोल |  |
 | GET | `/v1/admin/summary` | प्लेटफ़ॉर्म कंसोल |  |
 | GET | `/v1/admin/swaps` | प्लेटफ़ॉर्म कंसोल |  |
+| GET | `/v1/admin/wallet-apps` | प्लेटफ़ॉर्म कंसोल |  |
+| POST | `/v1/admin/wallet-apps/{id}/approve` | प्लेटफ़ॉर्म कंसोल |  |
+| POST | `/v1/admin/wallet-apps/{id}/reject` | प्लेटफ़ॉर्म कंसोल |  |
 | GET | `/v1/aliases` | `payments:read` |  |
 | POST | `/v1/aliases` | `payments:write` |  |
 | GET | `/v1/aliases/availability/{name}` | `payments:read` | ✓ |
@@ -239,6 +256,10 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | GET | `/v1/assets` | — | ✓ |
 | GET | `/v1/balances` | `payments:read` |  |
 | POST | `/v1/blindpay/webhooks` | कोई नहीं — `@Public()`, Svix signature |  |
+| GET | `/v1/checkout/sessions` | `payments:read` |  |
+| POST | `/v1/checkout/sessions` | `payments:write` |  |
+| GET | `/v1/checkout/sessions/{id}` | `payments:read` |  |
+| POST | `/v1/checkout/sessions/{id}/expire` | `payments:write` |  |
 | GET | `/v1/cross-chain-swaps` | `swaps:read` |  |
 | POST | `/v1/cross-chain-swaps` | `swaps:write` | ✓ |
 | GET | `/v1/cross-chain-swaps/assets` | `swaps:read` | ✓ |
@@ -289,6 +310,22 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | POST | `/v1/defindex/vaults/{vault}/deposit` | इनमें से कोई एक `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/vaults/{vault}/withdraw` | इनमें से कोई एक `liquidity:write`, `swaps:write` |  |
 | POST | `/v1/defindex/submit` | इनमें से कोई एक `liquidity:write`, `swaps:write` |  |
+| GET | `/v1/local-payments/accounts` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/accounts` | `onramp:write` | ✓ |
+| GET | `/v1/local-payments/accounts/{id}` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/accounts/{id}/transfers` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/qr-payments` | `offramp:read` | ✓ |
+| POST | `/v1/local-payments/qr-payments/preview` | `offramp:write` | ✓ |
+| GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | ✓ |
+| POST | `/v1/local-payments/qr-payments/{id}/pay` | `offramp:write` | ✓ |
+| GET | `/v1/local-payments/ramps` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/ramps` | `onramp:write` | ✓ |
+| GET | `/v1/local-payments/ramps/quote` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/ramps/{id}` | `onramp:read` | ✓ |
+| GET | `/v1/local-payments/verification` | `onramp:read` | ✓ |
+| POST | `/v1/local-payments/verification` | `onramp:write` | ✓ |
+| POST | `/v1/local-payments/verification/documents` | `onramp:write` | ✓ |
+| POST | `/v1/local-payments/webhooks` | कोई नहीं: `@Public()`, regional payments partner द्वारा signed; OpenAPI contract में नहीं |  |
 | GET | `/v1/logs` | `payments:read` |  |
 | GET | `/v1/logs/webhooks` | `webhooks:read` |  |
 | GET | `/v1/offramp/p2p/market` | `offramp:read` | ✓ |
@@ -346,6 +383,7 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | POST | `/v1/payment-links/{id}/deposits` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
 | GET | `/v1/payment-links/{id}/deposits/{depositId}` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
 | POST | `/v1/payment-links/{id}/payer` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
+| GET | `/v1/payment-links/checkout-sessions/{id}` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
 | GET | `/v1/payment-links/fiat/{id}` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
 | POST | `/v1/payment-links/fiat/{id}/sessions` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
 | POST | `/v1/payment-links/fiat/{id}/direct/login` | कोई नहीं: `@Public()`, हर client address का अपना budget |  |
@@ -415,6 +453,23 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | POST | `/v1/usdt0/transfers` | `swaps:write` | ✓ |
 | GET | `/v1/usdt0/transfers/{id}` | `swaps:read` | ✓ |
 | POST | `/v1/usdt0/transfers/{id}/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/routes` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/quote` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/transfers` | `swaps:write` | ✓ |
+| POST | `/v1/cctp/transfers/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/transfers/{hash}` | `swaps:read` | ✓ |
+| GET | `/v1/wallet-apps` | `wallet-apps:read` |  |
+| POST | `/v1/wallet-apps` | `wallet-apps:write` |  |
+| GET | `/v1/wallet-apps/jwks/{id}` | कोई नहीं, `@Public()`, हर client address का अपना budget |  |
+| GET | `/v1/wallet-apps/{id}` | `wallet-apps:read` |  |
+| PATCH | `/v1/wallet-apps/{id}` | `wallet-apps:write` |  |
+| DELETE | `/v1/wallet-apps/{id}` | `wallet-apps:write` |  |
+| GET | `/v1/wallet-apps/{id}/users` | `wallet-apps:read` |  |
+| POST | `/v1/wallet-apps/{id}/review` | `wallet-apps:write` |  |
+| GET | `/v1/wallet-apps/{id}/keys` | `wallet-apps:read` |  |
+| POST | `/v1/wallet-apps/{id}/keys/rotate` | `wallet-apps:write` |  |
+| PUT | `/v1/wallet-apps/{id}/oauth/{method}` | `wallet-apps:write` |  |
+| DELETE | `/v1/wallet-apps/{id}/oauth/{method}` | `wallet-apps:write` |  |
 | GET | `/v1/wallet/auth/providers` | `payments:read` | ✓ |
 | POST | `/v1/wallet/auth/oauth/authorize` | `payments:write` | ✓ |
 | GET | `/v1/wallet/auth/oauth/callback/{provider}` | none — `@Public()`, a browser redirect |  |
@@ -423,6 +478,7 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | POST | `/v1/wallet/auth/email/start` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/email/verify` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/finish` | `payments:write` | ✓ |
+| POST | `/v1/wallet/auth/token` | `payments:write` | ✓ |
 | PUT | `/v1/wallet/backup` | `payments:write` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions` | `payments:write` | ✓ |
 | GET | `/v1/wallet/easy-recovery/sessions/{id}` | `payments:read` | ✓ |
@@ -642,7 +698,7 @@ Event types: `PAYMENT_INTENT_CREATED`, `PAYMENT_INTENT_UPDATED`,
 `SWAP_FAILED`, `LIQUIDITY_CREATED`, `LIQUIDITY_SUBMITTED`, `LIQUIDITY_SUCCEEDED`,
 `LIQUIDITY_FAILED`, `CROSS_CHAIN_SWAP_CREATED`, `CROSS_CHAIN_SWAP_UPDATED`, `CROSS_CHAIN_SWAP_SUCCEEDED`, `CROSS_CHAIN_SWAP_REFUNDED`, `CROSS_CHAIN_SWAP_FAILED`, `CROSS_CHAIN_SWAP_EXPIRED`, और साथ में BlindPay से आने वाले `RECEIVER_UPDATED`, `PAYIN_CREATED`,
 `PAYIN_UPDATED`, `PAYIN_COMPLETED`, `PAYOUT_CREATED`, `PAYOUT_UPDATED` और
-`PAYOUT_COMPLETED`, साथ ही `ZK_PAYMENT_SUCCEEDED`, और सुरक्षित भुगतानों के `PROTECTED_PAYMENT_CREATED`, `PROTECTED_PAYMENT_FUNDED`, `PROTECTED_PAYMENT_SHIPPED`, `PROTECTED_PAYMENT_APPROVED`, `PROTECTED_PAYMENT_RELEASED`, `PROTECTED_PAYMENT_DISPUTED`, `PROTECTED_PAYMENT_RESOLVED`, `PROTECTED_PAYMENT_DEADLINE_PASSED`, `PROTECTED_PAYMENT_EXPIRED`, `PROTECTED_PAYMENT_CANCELLED`। आधिकारिक सूची `prisma/schema.prisma` में मौजूद
+`PAYOUT_COMPLETED`, साथ ही `ZK_PAYMENT_SUCCEEDED`, और सुरक्षित भुगतानों के `PROTECTED_PAYMENT_CREATED`, `PROTECTED_PAYMENT_FUNDED`, `PROTECTED_PAYMENT_SHIPPED`, `PROTECTED_PAYMENT_APPROVED`, `PROTECTED_PAYMENT_RELEASED`, `PROTECTED_PAYMENT_DISPUTED`, `PROTECTED_PAYMENT_RESOLVED`, `PROTECTED_PAYMENT_DEADLINE_PASSED`, `PROTECTED_PAYMENT_EXPIRED`, `PROTECTED_PAYMENT_CANCELLED`, और checkout sessions के `CHECKOUT_SESSION_COMPLETED` और `CHECKOUT_SESSION_EXPIRED`। आधिकारिक सूची `prisma/schema.prisma` में मौजूद
 `WebhookEventType` enum है।
 
 **BlindPay से आई bodies।** `RECEIVER_UPDATED` / `PAYIN_*` / `PAYOUT_*` में केवल पहचान
@@ -1063,6 +1119,16 @@ Cross-chain route का कोई test network नहीं है, इसल�
 - **चलाना।** Treasury हर payout और refund देती है, इसलिए उसे हर network का gas coin और test stablecoin चाहिए; बिना funds की treasury से deposits बस इंतज़ार करते हैं (जो transfer वह अभी नहीं दे सकती, वह sign नहीं होता)। EVM networks पर यह `SANDBOX_TREASURY_PRIVATE_KEY` का address है; XRP Ledger, NEAR, Sui और Aptos पर यह हर network की अपनी key है, उसी से derive की गई (network के label के साथ HKDF-SHA256), इसलिए कोई और variable नहीं चाहिए। `npm run sandbox:keys -- --out <file>` repo के बाहर एक file में seed, treasury और cUSD deployer key बनाता है, `npm run sandbox:status -- --secrets-file <file>` हर network पर treasury का address और balances print करता है, और `npm run sandbox:deploy-cusd -- --network bsc --secrets-file <file>` cUSD deploy करके `SANDBOX_CUSD_ADDRESSES` की entry print करता है। Set न हो तो sandbox बंद रहता है और deposit addresses वाला हर network `dev` key को `available: false` देता है।
 - **हर network के लिए।** XRP Ledger और NEAR को, treasury के पास उनका gas coin आते ही, एक बार का setup चाहिए: `npm run sandbox:prepare -- --secrets-file <file>` XRP Ledger पर test USDC की trustline जोड़ता है (तब तक treasury को किया गया payer का भुगतान उसके अपने wallet में ही fail होता है, और funds उसी के पास रहते हैं) और NEAR पर treasury को test USDC के साथ register करता है। XRP Ledger पर payout तब तक इंतज़ार करता है जब तक मर्चेंट के account पर test USDC की trustline न हो (उसे सिर्फ़ वही account जोड़ सकता है) और वह deposit authorization के बिना payments स्वीकार न करे। NEAR पर किसी account को token रखने से पहले उसके साथ register होना ज़रूरी है: treasury payer का इंतज़ार करते हुए हर deposit account को register करती है, और हर payout और refund अपने recipient को उसी transaction में register करता है। Sui पर treasury सिर्फ़ coin objects खर्च करती है: उसके address balance में credit हुआ test SUI या USDC खर्च नहीं होता, और `sandbox:status` उसे अलग दिखाता है। Sui को उसकी GraphQL service से पढ़ा जाता है, क्योंकि उसके public nodes अब JSON-RPC का जवाब नहीं देते। Payers के deposits अपने deposit addresses पर रहते हैं, और XRP Ledger पर treasury में (अभी sweep नहीं)।
 
+### Checkout sessions: एक purchase, उसे चुकाने का हर तरीका
+
+`POST /v1/checkout/sessions` एक hosted checkout है: merchant बताता है कि उसे क्या मिलेगा (`chain` पर किसी asset की `amount`, उसके अपने `destination` पर), buyer बाद में कहाँ जाए (`successUrl`, `cancelUrl`) और उसका अपना `reference`, फिर buyer को `url` पर भेजता है। Buyer जैसे भी भुगतान करे, session `completed` (`CHECKOUT_SESSION_COMPLETED`) या `expired` (`CHECKOUT_SESSION_EXPIRED`) पर खत्म होता है, हर एक का एक durable webhook।
+
+- **Methods.** यह release `crypto` देती है: session का payment intent, उसके network पर किसी भी wallet से या किसी दूसरे network से deposit address के ज़रिए भुगतान किया गया। Fiat methods बाद की releases में आते हैं और merchant की तरफ़ बिना बदलाव के `methods` में दिखते हैं।
+- **हर session का एक intent.** Intent merchant की key से, session की id से निकले memo के तहत बनता है, जो intent की idempotency key है, इसलिए retry कभी दूसरा intent नहीं बनाता। Session कभी उससे ज़्यादा नहीं चलता: `expiresAt` intent की deadline है, जब तक `expiresInMinutes` कम न माँगे।
+- **Completion.** Intent के `PAYMENT_INTENT_SUCCEEDED` पर, हर read पर, और observer के schedule (`OBSERVER_ENABLED`) पर चलने वाले sweep पर, जो `expiresAt` पार कर चुके sessions को expire भी करता है। उसके बाद आया भुगतान एक `expired` session को complete करता है: पैसा merchant तक पहुँच गया। `POST /v1/checkout/sessions/{id}/expire` पहले intent cancel करता है, ताकि cancel हुए order का भुगतान न हो सके।
+- **Page.** `GET /v1/payment-links/checkout-sessions/{id}` buyer का view है, keyless `/v1/payment-links/` route के तहत बिना key पढ़ा जाता है: session का uuid ही capability है, और इसमें न `reference`, न wallet, न account होता है।
+- वही `Idempotency-Key` वही terms के साथ वही session लौटाती है; दूसरे terms के साथ `409 idempotency_conflict`। Shared public key refuse होती है।
+
 ### Solana और Monad पर wallet sign-in
 
 `POST /v1/wallet/auth/finish` और `PUT /v1/wallet/backup` एक वैकल्पिक `chain` और खाता
@@ -1134,6 +1200,123 @@ device (नया) पर ले जाता है, एक ऐसे mailbox �
 हर route के budgets (हर client address के लिए)
 `src/easy-recovery/easy-recovery.constants.ts` में हैं।
 
+### Wallet apps: आपके अपने users के लिए sign-in
+
+Wallet app किसी organization का अपना product है जो अपने users को wallet sign-in से
+sign in कराता है: Cosmos Pay के अपने Authentik sources के ज़रिए Google,
+GitHub, X या Discord (Google और GitHub app के अपने OAuth client के साथ,
+जब app अपना client लाता है), या एक ईमेल कोड, और अंत में एक non-custodial
+wallet मिलता है जो केवल user के device के पास होता है, उसी seed, backups और
+challenges के साथ जो Cosmos Pay Wallet के हैं। Organization app को `/v1/wallet-apps`
+के तहत register करता है (`wallet-apps:read` / `wallet-apps:write`, key के
+`X-Consumer-Org` तक सीमित; बिना organization वाली key को
+`403 wallet_app_organization_required` मिलता है, और एक organization के अधिकतम 20
+apps हो सकते हैं)। App के pages वही `/v1/wallet/auth/*` routes साझा public key और
+`X-Cosmos-App: {appId}` के साथ call करते हैं।
+
+- **दो modes, बनाते समय तय।** `isolated`: app अपना अलग realm है, इसलिए एक व्यक्ति का
+  हर app में एक account, एक wallet और backups का एक set होता है, और दो apps में एक
+  ही ईमेल दो अजनबी हैं। `shared`: व्यक्ति अपने Cosmos Pay Wallet से sign in करता है।
+  अभी केवल `isolated` apps sign in करते हैं: जब तक wallet की तरफ़ का हिस्सा ship
+  नहीं होता, approve हो चुके `shared` app को sign-in routes पर
+  `400 wallet_app_unavailable` मिलता है।
+- **`shared` app को पहले Cosmos Pay की approval चाहिए।** यह लोगों के अपने wallets
+  तक पहुँचता है, इसलिए हर organization को यह नहीं मिलता: create में `reviewRequest`
+  होता है (app क्या है और उसे व्यक्ति का अपना wallet क्यों चाहिए, 20 से 1000 अक्षर)
+  और app `review.status: pending` से शुरू होता है। कोई operator प्लेटफ़ॉर्म कंसोल से
+  इसे approve करता है, या ऐसे note के साथ reject करता है जिसे developer पढ़ता है
+  (`POST /v1/admin/wallet-apps/{id}/approve` और `/reject`, audited, और अगर reviewer
+  के पढ़ने के बाद app बदल गया हो तो refuse होते हैं)। तब तक sign-in routes
+  `403 wallet_app_not_approved` देते हैं। Reject हुआ app
+  `POST /v1/wallet-apps/{id}/review` से फिर से माँगता है, और जिस approved app का
+  नाम, logo या origins बदलते हैं वह वापस pending में चला जाता है: जो approve हुआ,
+  वही लोग देखते हैं। `isolated` app का कोई review नहीं होता।
+- **केवल app के pages से।** `X-Cosmos-App` लेने वाला हर route browser के `Origin` की
+  app के `allowedOrigins` से हूबहू तुलना करता है (https, या localhost पर http), और
+  किसी भी दूसरे page को `403 wallet_app_origin_not_allowed` देता है। App के OAuth
+  callbacks के लिए उसके `returnUrls`, `WALLET_AUTH_RETURN_URLS` की जगह लेते हैं।
+  `status: disabled` हर sign-in और token renewal रोक देता है और users को रखता है।
+  `DELETE` app को हमेशा के लिए हटा देता है, उसके realm के साथ एक ही transaction
+  में: `isolated` app के accounts, उनके backups और कोई भी खुला sign-in (wallets
+  users के devices पर रहते हैं); `shared` app के users अपना Cosmos Pay Wallet रखते
+  हैं।
+- **Methods app के और deployment के होते हैं।** `X-Cosmos-App` के साथ,
+  `GET /v1/wallet/auth/providers` वह list करता है जो app ने enable किया (`methods`)
+  और जो वह offer कर सकता है, और `oauth/authorize` और `email/start` बाकी सब refuse
+  करते हैं। Authentik का अपना login page किसी app को कभी offer नहीं होता, क्योंकि वह
+  operator के हर दरवाज़े को list करता है, और कोई app कभी किसी direct OAuth provider
+  पर नहीं भेजा जाता: हर OAuth method एक Authentik source से होकर जाता है। `x` और
+  `discord` deployment के sources हैं (`WALLET_AUTH_OIDC_SOURCES`)। Code वाला ईमेल
+  app का नाम लेता है और बताता है कि sign-in Cosmos Pay देता है।
+- **Google और GitHub Cosmos Pay का sign-in हैं, जब तक app अपना client न लाए।**
+  जिस app में कुछ भी set up नहीं है, वह अपने users को deployment के Google और
+  GitHub sources से sign in कराता है, जैसे X और Discord के साथ, इसलिए वह बनते ही
+  काम करता है (फिर भी अपने realm में: उसके accounts, wallets और identity tokens
+  उसके अपने हैं)। `PUT /v1/wallet-apps/{id}/oauth/{method}` (`google` या `github`)
+  developer का `clientId` और `clientSecret` लेता है और Authentik के API के ज़रिए
+  केवल उसी app के लिए एक source बनाता है, जिसका flow
+  `wallet-source-wa-<app>-<method>` है; वह केवल उन्हीं users को ढूँढता है जिन्हें
+  उसने खुद enroll किया, कभी ऐसे account को नहीं जिसके पास संयोग से वही ईमेल हो।
+  Secret Authentik को जाता है और यहाँ न कभी store होता है, न किसी जवाब में लौटता
+  है। `GET /v1/wallet-apps/{id}` हर method का `clientId` और provider के console में
+  register करने के लिए `redirectUri` देता है (जो client save होने से पहले ही पता
+  होता है), और `DELETE /v1/wallet-apps/{id}/oauth/{method}` source हटा देता
+  है। जब तक कोई client save रहता है, method उसी का उपयोग करता है; उसके बिना
+  वह deployment के उसी नाम वाले source का उपयोग करता है, जो केवल वहीं offer
+  होता है जहाँ `WALLET_AUTH_OIDC_SOURCES` उसे list करता है। Save करने के लिए
+  `WALLET_AUTH_AUTHENTIK_API_TOKEN` चाहिए; उसके बिना route `503 misconfigured` देता
+  है, और Authentik की error `502 provider_unavailable` है (फिर से save करने पर
+  आधा-अधूरा save ठीक हो जाता है)। App delete करने पर पहले उसके sources हटते हैं, और
+  अगर Authentik तक नहीं पहुँचा जा सकता तो app बना रहता है।
+- **हर app वे chains चुनता है जिन पर उसके users के wallets होते हैं।** `chains`
+  (`stellar`, `solana`, `monad`, `arc`, कम से कम एक; create में कोई chain न हो तो
+  Stellar) बनाते समय तय होता है और बाद में बदल सकता है। `X-Cosmos-App` के साथ
+  `GET /v1/wallet/auth/providers` यही list देता है, इसलिए app का page वे wallets
+  बनाता है और हर एक को `finish` से जोड़ता है। किसी भी दूसरी chain पर नए wallet को
+  `400 wallet_app_chain_not_allowed` मिलता है; account के पास पहले से मौजूद wallet
+  कभी refuse नहीं होता, इसलिए कोई chain हटाने से किसी की पहुँच नहीं छिनती। Identity
+  token और users list केवल app की chains वाले wallets का नाम लेते हैं: बाकी wallets
+  अपने backups के साथ account में रहते हैं, और chain वापस आने पर वापस आ जाते हैं।
+- **App line।** App में, device जिस भी challenge पर हस्ताक्षर करता है (`finish`,
+  `PUT /v1/wallet/backup`), उसमें पहली line के ठीक बाद और `chain:` से पहले
+  `app: {appId}` होता है, इसलिए एक app के लिए बना हस्ताक्षर न दूसरा app खोलता है न
+  Cosmos Pay Wallet, जिसके challenges byte-दर-byte नहीं बदलते। Session token अपना
+  realm साथ रखता है, और `finish` कहीं और शुरू हुए token को refuse करता है
+  (`401 wallet_session_invalid`)।
+- **App के backend को क्या मिलता है।** App में `finish` कोई gateway keys mint नहीं
+  करता: यह `userId` और `identityToken` देता है, एक EdDSA (Ed25519) JWT जिसमें
+  `iss` = `WALLET_AUTH_PUBLIC_BASE_URL`, `aud` = app id, `sub` = उस app में user की
+  id (हर app में अलग), `email`, `email_verified`, `name`, `picture`, `auth_method`
+  और `wallets` होते हैं, एक घंटे के लिए valid। Backend इसे किसी भी JOSE library से
+  app के अपने key set, `GET /v1/wallet-apps/jwks/{appId}` (keyless, दस मिनट तक cache
+  करने योग्य, app के `jwksUrl` के रूप में दिया जाता है), के against verify करता है।
+  Device इसे `POST /v1/wallet/auth/token` से renew करता है, wallet key से
+  `Cosmos Pay Wallet session` / `app:` / `account:` / `at:` पर हस्ताक्षर करके; जिस
+  address का app में कोई account नहीं, उसे `404 wallet_account_mismatch` मिलता है,
+  और यह जवाब केवल हस्ताक्षर verify होने के बाद दिया जाता है।
+- **हर app अपनी खुद की keys से sign करता है।** हर app को बनते समय एक random Ed25519
+  key मिलती है, जो कभी किसी deployment secret से derive नहीं होती और कभी किसी दूसरे
+  app के साथ साझा नहीं होती, इसलिए leak हुई key केवल एक app के लिए sign करती है और
+  उसे rotate करने से कोई दूसरा app प्रभावित नहीं होता। उसका seed at rest
+  `WALLET_BACKUP_ENCRYPTION_KEY` के तहत seal करके रखा जाता है (app और key id से
+  बंधा); `kid` key का RFC 7638 thumbprint है। `GET /v1/wallet-apps/{id}/keys` app की
+  keys list करता है, और `POST /v1/wallet-apps/{id}/keys/rotate` एक नई key बनाता है:
+  पिछली key token की lifetime और cache का समय मिलाकर (70 मिनट) key set में रहती है,
+  ताकि कोई sign out न हो, जब तक `revokePrevious: true` उसे तुरंत न हटा दे, जिससे
+  उसके sign किए हर token का verify होना बंद हो जाता है।
+  `WALLET_BACKUP_ENCRYPTION_KEY` के बिना, किसी app का `finish`, token renewal और key
+  set `503 misconfigured` देते हैं।
+- **Users।** `GET /v1/wallet-apps/{id}/users` app के users को pages में देता है,
+  सबसे हाल में देखे गए पहले, उनके ईमेल, नाम, sign-in method और wallet addresses के
+  साथ, और `GET /v1/wallet-apps/{id}` उन्हें गिनता है (सभी, और पिछले 30 दिनों के)।
+- **Apps में नहीं:** sponsored recovery setup (`POST /v1/wallet/recovery/setup` किसी
+  app के session को `409 wallet_recovery_setup_refused` देता है)।
+- **Gateway।** App के pages अपने खुद के origins से call करते हैं, जिनका keyed route
+  की CORS list में नाम नहीं है: `/v1/wallet/*` को ऐसी CORS policy के साथ serve करें
+  जो बिना credentials के किसी भी origin को admit करे और `X-Cosmos-App` और
+  `X-Wallet-Session` headers की अनुमति दे (यह service origin को app की list से
+  जाँचती है), और `GET /v1/wallet-apps/jwks/*` के लिए एक keyless prefix route जोड़ें।
+
 ## साझा सार्वजनिक API key
 
 open-source वॉलेट एक ऐसी API key के साथ आता है जो सब साझा करते हैं, ताकि कोई भी
@@ -1173,6 +1356,9 @@ where: { id, consumer: { apisixUsername: consumer.username } }
 | `POST /v1/usdt0/transfers` | एक unsigned transaction बनाता है जिसे caller sign करता है; दोहराया गया `Idempotency-Key` तभी जवाब पाता है जब request मेल खाए |
 | `POST /v1/usdt0/transfers/:id/submit` | caller द्वारा signed transaction broadcast करता है, यह जाँचने के बाद कि वह उसी transfer का है और उस पर signature है; transfer का `X-Record-Token` चाहिए; rate limited |
 | `GET /v1/usdt0/transfers/:id` | एक transfer, उसकी id और उसके record token से, जैसे swap के लिए |
+| `GET /v1/cctp/routes` \| `POST /v1/cctp/quote` | Route catalogue और Circle की fee table से एक quote; request के शुद्ध functions |
+| `POST /v1/cctp/transfers` \| `POST /v1/cctp/transfers/submit` | एक unsigned transaction बनाता है जिसे caller sign करता है; submit सिर्फ़ उसी consumer के लिए बना transaction relay करता है (उसका `submitToken`); rate limited |
+| `GET /v1/cctp/transfers/{hash}` | Public ledger और attestation data, transaction hash से पढ़ा गया |
 | `POST /v1/liquidity-pools/deposit` \| `withdraw` | unsigned envelopes बनाते हैं |
 | `POST /v1/liquidity-pools/operations/:id/submit` | caller द्वारा signed envelope broadcast करता है, swap submit जैसी ही जाँच के तहत; rate limited |
 | `GET /v1/liquidity-pools` \| `/:poolId` \| `/positions` | Horizon से पढ़ा गया सार्वजनिक on-chain डेटा |
@@ -1235,7 +1421,7 @@ Developer platform developers के लिए API keys बनाता है �
 
 | पहले platform से होकर जाता था | अब |
 | --- | --- |
-| Wallet का sign-in code भेजना | यह सर्विस भेजती है (`MAIL_FROM` + `MAIL_RESEND_API_KEY` / `MAIL_SMTP_*`) |
+| Wallet का sign-in code भेजना | यह सर्विस भेजती है (`MAIL_FROM` + `MAIL_SMTP_*`) |
 | Sign-in के अंत में wallet खाते की API keys जारी करना | यह सर्विस उन्हें APISIX में जारी करती है (`APISIX_ADMIN_URL`, `APISIX_ADMIN_KEY`) |
 | किसी recovery server का email से भेजा code | हर recovery server अपना code खुद भेजता है (`RECOVERY_EMAIL_CODES=true` + अपना `MAIL_*`) |
 | साझा public key (`/api/public-key`) | `GET /v1/public-key` |
@@ -1706,6 +1892,66 @@ address (`429 rate_limited`)। साझा public key list को छोड़
 | `GET /v1/usdt0/transfers` | `swaps:read` | Consumer के transfers (साझा public key पर नहीं) |
 | `GET /v1/usdt0/transfers/{id}` | `swaps:read` | एक transfer, ledger और LayerZero Scan से refresh किया गया |
 | `POST /v1/usdt0/transfers/{id}/submit` | `swaps:write` | Signed transaction relay करें और ledger का इंतज़ार करें: `SUBMITTED`, guid के साथ |
+
+## Stellar से USDC (USDC bridge, Circle CCTP)
+
+`/v1/cctp` Stellar से USDC को Ethereum, Arbitrum, Avalanche, Base, Monad, Optimism,
+Polygon और Solana पर **native USDC** के रूप में भेजता है, Circle के Cross-Chain Transfer
+Protocol (CCTP V2) और उसकी Forwarding Service के ज़रिए: USDC Stellar पर burn होता है,
+Circle burn को attest करता है, और Circle का relayer destination पर mint करता है और अपनी
+fee mint हुई रकम में से लेता है, इसलिए वहाँ कुछ sign या pay नहीं करना पड़ता। Holder एक ही
+Soroban transaction sign करता है: Creit Tech का immutable router
+(`CBZV3HBP672BV7FF3ZILVT4CNPW3N5V2WTJ2LAGOAYW5R7L2D5SLUDFZ`) `exec` चलाता है, जिसमें
+plan commission का `USDC.transfer`, TokenMessengerMinter
+(`CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL`) को ठीक burn जितना `approve`
+और `deposit_for_burn_with_hook` होते हैं। Simulation जो authorization record करता है वह
+ठीक यही tree होना चाहिए, वरना कुछ नहीं दिया जाता। Circle में register करने को कुछ नहीं और
+कोई key नहीं: attestation API (Iris, `CCTP_IRIS_API_URL`) public है।
+
+```
+routes → quote → create (unsigned XDR + submitToken) → the holder signs
+       → POST /transfers/submit → GET /transfers/{hash}: attesting → forwarding → complete
+```
+
+**सिर्फ़ mainnet**, USDT0 की तरह: `dev` key routes को `available: false` के साथ पढ़ती है
+और बाकी सब जगह `400 network_unsupported` पाती है। **Fees:** USDC में plan commission
+(swaps की तरह, `STELLAR_SWAP_FEE_WALLET` को, जिसे USDC पर trust होना चाहिए), burn में से
+Circle का `maxFee` (उसकी forwarding fee और protocol fee; Circle पूरा charge कर सकता है,
+इसलिए `amountReceived` सबसे खराब स्थिति है), और XLM में Stellar network fee। Stellar के
+USDC में 7 decimals हैं और CCTP 6 ले जाता है, इसलिए 7वाँ decimal account में `dust` के रूप
+में रहता है। Solana recipient एक wallet address है: USDC उसके USDC token account में mint
+होता है, और जब वह account अभी मौजूद नहीं होता तो hook relayer से उसे खोलने को कहता है
+(`recipientSetup`, जिसकी लागत ज़्यादा है)।
+
+**Stateless.** कोई table नहीं: transfer को उसके Stellar transaction hash से, Iris और
+ledger से follow किया जाता है। Submit सिर्फ़ वही transaction relay करता है जो इस service ने
+उसी consumer के लिए बनाया: create `submitToken` लौटाता है, consumer और hash का HMAC,
+`APISIX_GATEWAY_SECRET` से derived key के साथ, और submit बाकी सब मना करता है। वह secret
+rotate करने से अभी तक submit न हुए transactions के tokens invalid हो जाते हैं। Iris 35
+requests प्रति second से ऊपर किसी address को block करता है, इसलिए उसके जवाब कुछ seconds
+तक दोबारा इस्तेमाल होते हैं।
+
+### USDC bridge routes
+
+| Route | Scope | मकसद |
+| --- | --- | --- |
+| `GET /v1/cctp/routes` | `swaps:read` | Stellar से USDC जिन networks तक पहुँचता है, उनके domains और tokens के साथ |
+| `POST /v1/cctp/quote` | `swaps:read` | Commission, burn, Circle की fee ceiling और सबसे खराब स्थिति में क्या पहुँचता है; कुछ persist नहीं करता |
+| `POST /v1/cctp/transfers` | `swaps:write` | Unsigned router transaction और उसका `submitToken`; `maxFee` बढ़ी हुई fee को मना करता है (`quote_expired`) |
+| `POST /v1/cctp/transfers/submit` | `swaps:write` | Signed transaction को उसके `submitToken` के साथ relay करना और ledger के लिए 30 seconds तक इंतज़ार |
+| `GET /v1/cctp/transfers/{hash}` | `swaps:read` | Transfer कहाँ है, Circle की attestation API और ledger के हिसाब से |
+
+### जुड़े हुए routes: एक ही commission
+
+जो route कई legs को जोड़ता है, वह plan commission सिर्फ़ एक बार लेता है, उस leg पर जो सबसे पहले चलता है: Stellar पर USDC में swap, फिर USDC bridge; Stellar पर USDT0 में swap, फिर USDT0 bridge और वह cross-chain swap जिसे यह bridge भुगतान करता है; या, Stellar पर पहले से मौजूद USDT0 से, cross-chain swap, फिर वह USDT0 bridge जो उसके deposit address को भुगतान करता है। बाद वाले leg का quote `routeLeg: true` के साथ लिया जाता है (कोई commission नहीं और कुछ जाँचा नहीं जाता: quote कुछ नहीं हिलाता) और उसे `routeAfter` के साथ बनाया जाता है, जो उस leg का नाम देता है जिसने भुगतान किया। तब वह बिना commission के बनता है, जब `src/route-legs/` जाँच लेता है कि वह उसी leg को आगे बढ़ाता है:
+
+- leg caller का अपना है, mainnet पर, और shared public key के साथ उसका नाम उसके record token के साथ दिया जाता है (`routeAfter.recordToken`);
+- swap ledger तक पहुँचा, उसने commission लिया, वह asset खरीदा जो अगला leg भेजता है, उस account को credit किया जो उसे sign करता है, और कम से कम उतना दिया जितना वह भेजता है; cross-chain swap अभी भी अपने deposit का इंतज़ार कर रहा है, उसने commission लिया, और USDT0 bridge ठीक उसके deposit address को भुगतान करता है, और उतने से ज़्यादा नहीं देता जितना वह swap लेता है;
+- भुगतान करने वाला leg ज़्यादा से ज़्यादा 30 मिनट पुराना है (`ROUTE_LEG_WINDOW_MS`);
+- भुगतान करने वाला हर leg हर तरह के leg के लिए एक बार आगे बढ़ाया जाता है (`route_leg`): उसी account से उसी sequence number पर दोबारा बना bridge अपना claim बदल देता है, क्योंकि दोनों transactions में से सिर्फ़ एक ही ledger तक पहुँच सकता है।
+- USDT0 में एक swap के बाद, USDT0 bridge और cross-chain swap सिर्फ़ एक ही route के रूप में साथ में commission से छूटते हैं: cross-chain swap खुलने के बाद bridge को उसका deposit address ही pay करना होगा, और bridge के बाद खोला गया cross-chain swap अपना commission ख़ुद देता है।
+
+बाकी सब `route_leg_refused` है (400, या 409 जब कोई दूसरा leg उसे पहले ही आगे बढ़ा चुका हो), उसकी जगह कभी charge नहीं: caller ने एक ही commission दिखाया। USDT0 bridge के deposit भुगतान के बाद refund हुआ cross-chain swap उस route को बिना commission के छोड़ देता है।
 
 ## निजी भुगतान (Stellar पर गोपनीय राशियाँ)
 
@@ -2381,6 +2627,43 @@ Argentina में payer एक QR charge को pesos में bank transfer 
 - **Webhook.** `POST /v1/onramp/transfer/webhooks` `@Public()` है और OpenAPI contract से बाहर है. Delivery तभी स्वीकार होती है जब `Koywe-Signature` raw body का `KOYWE_WEBHOOK_SECRET` या `KOYWE_SANDBOX_WEBHOOK_SECRET` के तहत lowercase hex HMAC-SHA256 हो, constant time में compare किया गया; जो secret verify करता है वही network तय करता है. बाकी सब `401 webhook_signature_invalid` है. कुछ भी apply करने से पहले हर envelope id रखा जाता है (redelivery कुछ नहीं बदलती), जवाब तुरंत जाता है और partner calls उसके बाद चलते हैं; केवल उसे store न कर पाने पर `5xx` जवाब जाता है, ताकि partner फिर भेजे.
 - **अटके conversions.** Partner की approval policy को API user के लिए हर merchant पर merchants बनाना, KYB trigger करना, virtual accounts, CRYPTO accounts और ONRAMP orders बनाना allow करना चाहिए. Policy द्वारा रोका गया order या account transfer को reason के साथ `converting` में रखता है, error के रूप में logged. एक sweep (हर minute, `OBSERVER_ENABLED` के साथ) बिना order वाले conversions फिर से try करता है (एक minute से, दोगुना होते हुए, अधिकतम एक घंटा), दस minute बाद अधूरे orders और हर दस minute pending KYB फिर से पढ़ता है. Failed order charge को merchant balance में pesos के साथ `processing` में छोड़ता है: ops.
 - **Operator steps.** हर environment के लिए एक बार webhook register करें `npm run bank-transfer:webhook -- register --network testnet` (और `public`) से; यह उस environment के webhook secret से sign करता है, और `list` और `ping --id <id>` उसे check करते हैं. Gateway को ठीक `POST /v1/onramp/transfer/webhooks` के लिए keyless route चाहिए जो body को बिना बदले आगे भेजे; `/v1/payment-links/*` पहले से keyless है. Sandbox पर `npm run bank-transfer:simulate -- --merchant <id> --amount 6000 --document 20123456786` शुरू से अंत तक एक deposit चलाता है. Scripts कोई secret print नहीं करते.
+## Latin America में local payments
+
+> **एक native plugin.** इस section की हर चीज़ `manteca` plugin है
+> (`src/native-plugins/manteca/`), जो तभी serve होता है जब `PLUGINS_ENABLED` में `manteca` हो।
+> इसके routes, इसके errors और published contract provider को "regional payments partner" कहते हैं;
+> सिर्फ़ इसके variables और इसके slug में उसका नाम है।
+
+Regional payments partner पूरे Latin America में local money चलाता है: local money और stablecoins के बीच ramps, local QR payments (QR 3.0, PIX, Yape, Bre-B और दूसरे) और virtual accounts। इनमें से हर एक को पहले verified account holder चाहिए, इसलिए यह release वही step serve करती है: व्यक्ति partner के यहाँ register होता है, partner KYC चलाता है (उसका end-user model), और partner का webhook हर task के आगे बढ़ने पर बताता है। उसी verification पर यह ramps serve करती है: purchases (local money अंदर, USDC या USDT व्यक्ति के अपने address पर बाहर) और sales (stablecoin अंदर, local money व्यक्ति के अपने account में बाहर)। यह व्यक्ति के stablecoin से merchants के local QR codes और payment keys का भुगतान भी करती है। और यह local money में व्यक्ति के अपने bank accounts खोलती है, जिनमें कोई भी भुगतान कर सकता है।
+
+| Method | Path | Scope | उद्देश्य |
+| ------ | ---- | ----- | -------- |
+| GET | `/v1/local-payments/verification` | `onramp:read` | Verification कहाँ है: status, tasks, क्या बाकी है |
+| POST | `/v1/local-payments/verification` | `onramp:write` | इसे शुरू करें: country, tax id, email और, चाहें तो, personal data |
+| POST | `/v1/local-payments/verification/documents` | `onramp:write` | Identity document की एक side upload करने का one-time link |
+| GET | `/v1/local-payments/ramps/quote` | `onramp:read` | किसी order की मौजूदा price और उसकी दूसरी side (indicative) |
+| POST | `/v1/local-payments/ramps` | `onramp:write` | Purchase या sale खोलें (`Idempotency-Key` माना जाता है); `active` verification चाहिए |
+| GET | `/v1/local-payments/ramps` | `onramp:read` | Key के network पर caller के ramps, सबसे नया पहले |
+| GET | `/v1/local-payments/ramps/{id}` | `onramp:read` | एक ramp, खुला रहने तक partner से refresh होता है |
+| POST | `/v1/local-payments/qr-payments/preview` | `offramp:write` | किसी merchant का QR या payment key decode और price करें (partner का lock) |
+| POST | `/v1/local-payments/qr-payments/{id}/pay` | `offramp:write` | एक preview का भुगतान करें, एक बार |
+| GET | `/v1/local-payments/qr-payments` | `offramp:read` | Key के network पर caller के QR payments, सबसे नया पहले |
+| GET | `/v1/local-payments/qr-payments/{id}` | `offramp:read` | एक QR payment, चलते रहने तक partner से refresh होता है |
+| POST | `/v1/local-payments/accounts` | `onramp:write` | किसी currency में व्यक्ति का अपना bank account खोलें, या मौजूदा लौटाएँ |
+| GET | `/v1/local-payments/accounts` | `onramp:read` | Key के network पर caller के local accounts |
+| GET | `/v1/local-payments/accounts/{id}` | `onramp:read` | एक local account, `pending` रहने तक partner से refresh होता है |
+| GET | `/v1/local-payments/accounts/{id}/transfers` | `onramp:read` | उसमें आने और जाने वाला पैसा, सबसे नया पहले |
+| POST | `/v1/local-payments/webhooks` | कोई नहीं (`@Public()`, signed) | Partner के users के status और onboarding बदलाव |
+
+- **हर account और network पर एक व्यक्ति।** Production key partner के production में verify करती है, sandbox key उसके sandbox में। Shared public key `403 account_required` से refuse होती है: हर anonymous wallet वही एक consumer है। किसी दूसरे account में पहले से verified tax id या email `409 identity_in_use` है; जिस व्यक्ति को partner verify नहीं कर सकता वह `400 identity_refused` है, कारण बताए बिना।
+- **क्या रखा जाता है।** Partner का user number, status, हर published task, country और tax id के आखिरी तीन अंक (`local_payments_verification`)। Tax id, email, personal data और document partner के पास जाते हैं और कहीं नहीं: document सीधे partner के one-time link (90 seconds) पर upload होता है, कभी इस service से होकर नहीं, और partner का error text कभी log या relay नहीं होता।
+- **Ramps.** हर ramp एक operation है जिसे partner शुरू से अंत तक चलाता है: वह `deposit` पर पैसे का इंतज़ार करता है (purchase में local money किसी bank account, alias या payment code पर; sale में stablecoin व्यक्ति के अपने deposit address पर `network` पर), order करता है और payout करता है। Purchase USDC या USDT को Stellar, Solana, Ethereum, Polygon, Base, Arbitrum, BNB Chain या Tron पर (हर network पर सिर्फ़ वही stablecoins जो partner उसके लिए list करता है) माँगे गए `address` पर देता है; sale ARS, BRL, MXN, CLP, PEN या COP व्यक्ति के अपने account में देता है, जिसके सिर्फ़ आखिरी चार characters रखे जाते हैं। Sale अभी Stellar पर fund नहीं हो सकता, जब तक partner यह confirm न करे कि वहाँ deposit को कैसे पहचाना जाता है। Statuses: `creating`, `awaiting_deposit`, `processing`, `completed`, `cancelled`, जो partner के `SYNTHETIC_STATUS_UPDATE` और reads से बदलते हैं (खुला रहने तक ज़्यादा से ज़्यादा हर 15 seconds)। Ramp का id partner के यहाँ operation का `externalId` है, इसलिए बिना जवाब वाली creation उसी से फिर मिलती है; वही `Idempotency-Key` उन्हीं terms के साथ वही ramp देती है, और दूसरे terms के साथ `409 idempotency_conflict`। Quotes indicative हैं: order चलते समय फिर से price होता है।
+- **QR payments.** किसी merchant का QR या payment key (QR 3.0, PIX, Bre-B, Yape और Plin, Paraguay और Bolivia के QR) पहले preview होता है: partner उसे decode करता है और उसकी price lock करता है, और payer `expiresAt` तक merchant का नाम, merchant को क्या मिलता है और USDC या USDT में उसकी कीमत देखता है। जिस QR की अपनी कोई amount नहीं है वह `amount` भेजे जाने तक `422 amount_required` है; जिसका partner भुगतान नहीं कर सकता वह `400 payment_destination_invalid` है। Preview का भुगतान partner का एक operation चलाता है, एक बार (दूसरी call उसे जैसा है वैसा लौटाती है; lock के बाद `409 payment_lock_expired`)। Partner व्यक्ति के balance से stablecoin debit करता है; जहाँ उसकी company setting payment को deposit का इंतज़ार कराती है, payment `awaiting_deposit` में रहता है जिसमें चुने गए network पर व्यक्ति का अपना deposit address होता है, और wallet stablecoin वहाँ भेजता है, इसलिए पैसा उस पल तक wallet में रहता है। Destination का सिर्फ़ SHA-256 रखा जाता है (key कोई phone, email या tax id हो सकती है), और merchant के tax id के तीन अंक। `PAYMENT_REFUND` `refundedAmount` में जुड़ता है; पूरा refund `cancelled` है।
+- **Local accounts.** एक verified व्यक्ति local money में अपना bank account खोलता है: एक CVU (ARS, Argentina), एक PIX key (BRL, Brazil), एक CLABE (MXN, Mexico) या एक Bre-B key (COP, Colombia)। कोई भी किसी bank या payment app से उसमें भुगतान कर सकता है। Partner इसे पहले से verified व्यक्ति के लिए खोलता है (हर व्यक्ति और currency के लिए एक; दोबारा माँगने पर मौजूदा account लौटता है, और `failed` वाला उसी id से फिर खोला जाता है)। Bank के register करने तक यह `pending` रहता है, और `active` होने पर इसके `details` (number, alias, और Brazil में एक static PIX code) दिखते हैं। जो account व्यक्ति ने इस Cosmos Pay account के बाहर खोला है वह `409 local_account_exists` है। Partner का `VIRTUAL_ACCOUNT_STATUS_UPDATE` account को सिर्फ़ आगे ले जाता है (event में समय नहीं होता), `VIRTUAL_ACCOUNT_TRANSFER_STATUS` हर transfer को उस account पर दर्ज करता है जिसे उसने move किया, और `VIRTUAL_ACCOUNT_TRANSFER_REVERTED` सिर्फ़ `filledAmount` घटाता है (कुछ न बचे तो `cancelled`)। Transfer की सिर्फ़ amounts, status और दूसरी तरफ़ के account के आख़िरी चार अक्षर रखे जाते हैं: न नाम, न tax id। Local money को stablecoin में बदलना अभी उपलब्ध नहीं है: यह partner के जवाब पर निर्भर है कि account का balance किसी purchase में कैसे इस्तेमाल होता है।
+- **बीच में रुकी creation खोती नहीं।** Row का id partner के यहाँ व्यक्ति का `externalId` है। जब partner किसी creation का जवाब नहीं देता, row रखी जाती है और अगली कोशिश उस व्यक्ति को अपना लेती है जिसे partner ने शायद बना दिया हो; refusal row हटा देता है ताकि caller फिर कोशिश कर सके।
+- **Webhook.** `POST /v1/local-payments/webhooks` `@Public()` है और OpenAPI contract से बाहर है। Delivery तभी accept होती है जब `md-webhook-signature`, `MANTECA_WEBHOOK_SECRET` या `MANTECA_SANDBOX_WEBHOOK_SECRET` के तहत, body या उसके key-sorted serialization का hex HMAC-SHA256 हो (partner दोनों document करता है); जो secret verify करे वही network तय करता है। बाकी सब `401 webhook_signature_invalid` है, जिसे partner retry नहीं करता। Envelope में id नहीं होता, इसलिए हर delivery apply होने से पहले अपनी body के SHA-256 से store होती है, और retry एक बार ही apply होता है। पुरानी report कभी नई state को overwrite नहीं करती (partner का `updatedAt`), और user का सिर्फ़ हिस्सा लाने वाला event बाकी कभी नहीं मिटाता। Reads partner से ज़्यादा से ज़्यादा हर 30 seconds में refresh होते हैं और partner न मिलने पर आखिरी ज्ञात state serve करते हैं।
+- **Operator steps.** `MANTECA_SANDBOX_API_KEY` और `MANTECA_SANDBOX_WEBHOOK_SECRET` (और production जोड़ी) set करें, `manteca` को `PLUGINS_ENABLED` में जोड़ें, और `<gateway>/v1/local-payments/webhooks` को उस environment के secret के साथ partner के यहाँ register करें (उसका `PATCH /crypto/v2/company`, `notificationInfo`)। Gateway को ठीक `POST /v1/local-payments/webhooks` के लिए एक keyless route चाहिए जो body बिना बदले आगे भेजे; वह सिर्फ़ partner के चार webhook addresses (`18.229.68.94`, `15.229.180.233`, `177.71.146.43`, `18.230.111.80`) को आने दे सकता है।
+
 ## Plugins — एक slug के तहत extensions
 
 दूसरी टीमें अपनी technology को इस service में एक **plugin** के रूप में जोड़ती हैं:
@@ -2601,6 +2884,7 @@ seal होती हैं और कभी लौटाई नहीं जा
 | `defindex` | `/v1/defindex` — Stellar पर DeFindex vaults |
 | `eldorado` | `/v1/onramp/p2p` और `/v1/offramp/p2p`: El Dorado के P2P marketplace की सूची वाली हर chain पर tokens, स्थानीय मुद्रा से खरीदे और उसके बदले बेचे गए; QR से charges, जिनका भुगतान बिना key वाले `/v1/payment-links/fiat/{id}` से होता है; marketplace का order webhook |
 | `koywe` | `/v1/onramp/transfer/account` और keyless `/v1/payment-links/fiat/{id}/transfers`: bank transfer partner पर seller के अपने account में ARS bank transfer से चुकाए गए payment requests, request के token में converted; partner का webhook. `eldorado` चाहिए |
+| `manteca` | `/v1/local-payments/verification` और `/v1/local-payments/ramps`: regional payments partner के यहाँ account holder की identity verification, Latin America में local money के बदले USDC और USDT की purchases और sales, और `/v1/local-payments/qr-payments`, stablecoin से भुगतान किए गए merchants के QR, और `/v1/local-payments/accounts`, local money में व्यक्ति के अपने bank accounts; partner का webhook |
 | `trustless-work` | `/v1/protected-payments`, बिना key वाले `/v1/protected-payment-links` और `/v1/admin/protected-payments`: Trustless Work (Stellar) पर सुरक्षित भुगतान |
 
 - **सूची में नहीं, तो मौजूद नहीं।** जिस native plugin का नाम `PLUGINS_ENABLED` में नहीं
@@ -2638,6 +2922,63 @@ seal होती हैं और कभी लौटाई नहीं जा
 - **नया route `GET /v1/explorer/account`** (`@Public()`, budget `explorer:account`: हर client address के लिए एक मिनट में 300) Cosmos Explorer के server के लिए। यह कोई API key नहीं लेता: इसकी authority `Authorization: Bearer` में explorer का अपना OIDC access token है, जिसे यहीं जाँचा जाता है (केवल RS256, ऐसी key जो issuer का JWKS प्रकाशित करता है, सटीक `iss`, `aud` बराबर `EXPLORER_OIDC_CLIENT_ID`, `exp` और `nbf` 30 s की छूट के साथ)। यह `Cache-Control: no-store` के साथ `wallets` (Cosmos Wallet account के wallets, हर network और address पर एक) और `activity` (उसके आख़िरी 50 events) लौटाता है। नए error codes: `invalid_token` (401, token की हर समस्या के लिए, बिना detail के) और `explorer_link_disabled` (503)।
 - **account token के email से ढूँढा जाता है, और केवल तब जब token `email_verified: true` कहता है।** कोई भी दूसरा token, चाहे कितना भी असली हो, खाली lists पाता है; कोई fallback नहीं है। activity केवल वही है जो account के अपने consumer (`cosmos_wallet_<id>`) ने लिखा: हर chain पर swaps, cross-chain swaps, USDT0 transfers, payment intents, liquidity operations, उसके खोले P2P sessions और उसके protected payments। दूसरे consumers की वे rows जो बस उसके किसी address का नाम लेती हैं, बाहर रहती हैं, क्योंकि address कोई भी टाइप कर सकता है।
 - **configure होने तक बंद:** `EXPLORER_OIDC_ISSUER` और `EXPLORER_OIDC_CLIENT_ID` साथ में सेट करें। explorer का server service को सीधे call करता है, इसलिए कोई gateway route नहीं जुड़ता; उसे visitor का address `X-Forwarded-For` में भेजना चाहिए, वरना सभी visitors explorer host का budget साझा करते हैं। कोई migration नहीं।
+
+### जुड़े हुए routes: एक ही commission, एक नई table
+
+- **Migration `20261208000000_route_leg`** `route_leg` बनाता है। नया build serve करने से पहले `migrate deploy` चलाएँ।
+- **नए optional fields, उनके बिना कुछ नहीं बदलता:** `POST /v1/cctp/quote`, `POST /v1/usdt0/quote` और `POST /v1/cross-chain-swaps/quote` पर `routeLeg`; `POST /v1/cctp/transfers`, `POST /v1/usdt0/transfers` और `POST /v1/cross-chain-swaps` पर `routeAfter`, जो तब कोई commission नहीं लेते (देखें *जुड़े हुए routes: एक ही commission*)। नया error code `route_leg_refused` (400, 409)।
+
+### USDC bridge: नया module, कोई table नहीं
+
+- **नए routes** (`swaps:read` / `swaps:write`, shared public key admitted): `GET /v1/cctp/routes`, `POST /v1/cctp/quote`, `POST /v1/cctp/transfers`, `POST /v1/cctp/transfers/submit` और `GET /v1/cctp/transfers/{hash}`। नए budgets: `cctp:quote` (60 प्रति मिनट), `cctp:create` और `cctp:submit` (20 प्रति मिनट), `cctp:status` (120 प्रति मिनट)।
+- **कोई migration नहीं, configure करने को कुछ नहीं:** `CCTP_IRIS_API_URL` और `CCTP_IRIS_TIMEOUT_MS` optional हैं, और gateway का मौजूदा route पहले से `/v1/cctp/*` serve करता है। Plan commission `STELLAR_SWAP_FEE_WALLET` को जाती है, जिसे USDC पर trust होना चाहिए; वरना commission वाला transfer `503 misconfigured` लौटाता है।
+
+### Wallet apps: एक नया module, चार tables, हर realm के अपने accounts और दो नए scopes
+
+- **Migration `20261206200000_wallet_apps`** `wallet_app` और `wallet_app_user` बनाता है, `wallet_account`, `wallet_auth_handshake` और `wallet_login_code` में `realm` (default `cosmos`) जोड़ता है, और `wallet_account` के unique email की जगह एक unique `(realm, email)` रखता है। हर मौजूदा row Cosmos Pay Wallet के realm में जाती है; और कुछ भी दोबारा नहीं लिखा जाता। **Migration `20261206230000_wallet_app_review_keys_oauth`** `wallet_app` में review के columns जोड़ता है, `wallet_app_key` (हर app की अधिकतम एक active key, एक partial unique index) और `wallet_app_oauth_client` बनाता है, और हर मौजूदा `shared` app को `pending` में रखता है। **Migration `20261207000000_wallet_app_chains`** `wallet_app` में `chains` जोड़ता है (default `{stellar}`, इसलिए हर मौजूदा app के पास वे Stellar wallets बने रहते हैं जो उसके पास थे)। नई build serve करने से पहले `migrate deploy` चलाएँ।
+- **Cosmos Pay Wallet के लिए कुछ नहीं बदलता:** `X-Cosmos-App` के बिना हर route, challenge और response वही रहता है।
+- **नए routes:** `POST` और `GET /v1/wallet-apps`, `GET`, `PATCH` और `DELETE /v1/wallet-apps/{id}`, `GET /v1/wallet-apps/{id}/users`, `POST /v1/wallet-apps/{id}/review`, `GET /v1/wallet-apps/{id}/keys`, `POST /v1/wallet-apps/{id}/keys/rotate` और `PUT` और `DELETE /v1/wallet-apps/{id}/oauth/{method}` (`wallet-apps:*`), keyless `GET /v1/wallet-apps/jwks/{id}` (budget `wallet-app-jwks`, हर client address के लिए 120 प्रति मिनट) और `POST /v1/wallet/auth/token` (`payments:write`, साझा public key, budget `wallet-app-token`, हर दस मिनट में 30)। Sign-in routes एक वैकल्पिक `X-Cosmos-App` header लेते हैं, और app में `finish` keys की जगह `userId` और `identityToken` देता है। नए error codes: `wallet_app_unavailable` और `wallet_app_chain_not_allowed` (400), `wallet_app_origin_not_allowed`, `wallet_app_organization_required` और `wallet_app_not_approved` (403), `wallet_app_limit` (409)।
+- **Shared apps किसी operator का इंतज़ार करते हैं।** प्लेटफ़ॉर्म कंसोल उन्हें `GET /v1/admin/wallet-apps`, `POST /v1/admin/wallet-apps/{id}/approve` और `POST /v1/admin/wallet-apps/{id}/reject` के तहत review करता है (`walletApps.approve` / `walletApps.reject` के रूप में audited); approve होने तक sign-in routes `403 wallet_app_not_approved` देते हैं।
+- **Scopes `wallet-apps:read` और `wallet-apps:write` नए हैं।** मौजूदा keys को ये नहीं मिलते और उन्हें `insufficient_scope` मिलता है; इन्हें developer platform से दें। Registry को `X-Consumer-Org` भी चाहिए, जिसे gateway किसी organization key के metadata से set करता है।
+- **हर app की अपनी keys, `WALLET_BACKUP_ENCRYPTION_KEY` से seal की हुई:** हर app की signing key random होती है और उसी के तहत seal करके store होती है, और `iss` `WALLET_AUTH_PUBLIC_BASE_URL` है; इनमें से किसी के भी बिना, key set और किसी app का `finish` और token renewal `503 misconfigured` देते हैं। `WALLET_BACKUP_ENCRYPTION_KEY` rotate करने के बाद, `npm run backups:reencrypt` backups के साथ app keys को भी दोबारा seal करता है; पुरानी key को `WALLET_BACKUP_ENCRYPTION_PREVIOUS_KEYS` से तभी हटाएँ जब वह कोई failure report न करे, वरना कोई भी app identity token sign नहीं कर पाएगा।
+- **नया variable `WALLET_AUTH_AUTHENTIK_API_TOKEN`:** एक Authentik API token जिसे sources, flows और stages manage करने की अनुमति हो, जो किसी app के अपने Google और GitHub sign-in के लिए ज़रूरी है (इसे `WALLET_AUTH_OIDC_ISSUER` चाहिए, और recovery server इसे refuse करता है)। इसके बिना, किसी app का OAuth client save करने पर `503 misconfigured` मिलता है और apps deployment के Google और GitHub sources से sign in कराते हैं; बाकी सब काम करता है।
+- **Gateway:** `GET /v1/wallet-apps/jwks/*` के लिए एक keyless prefix route जोड़ें, और `/v1/wallet/*` को ऐसी CORS policy के साथ serve करें जो apps के origins को admit करे (कोई भी origin, बिना credentials) और `X-Cosmos-App` और `X-Wallet-Session` headers की अनुमति दे (देखें *Wallet apps: आपके अपने users के लिए sign-in*)।
+
+### Mail: अब सिर्फ SMTP, Resend API हटा दी गई
+
+- **`MAIL_RESEND_API_KEY` अब पढ़ी नहीं जाती।** यह सर्विस जो भी email भेजती है (wallet sign-in codes, recovery codes, alias recovery, payment receipts) वह SMTP से जाता है (`MAIL_SMTP_HOST`, `MAIL_SMTP_PORT`, `MAIL_SMTP_SECURE`, `MAIL_SMTP_USER`, `MAIL_SMTP_PASS`)। Production में यह उसी host पर Cosmos का अपना send-only mail server (DKIM के साथ Postfix) है, इसलिए किसी third party का sending quota नहीं है; हर door की अपनी limits बनी रहती हैं।
+- **Deploy से पहले environment बदलें।** आज चल रही release `MAIL_RESEND_API_KEY` सेट न होने पर पहले से SMTP से भेजती है: `MAIL_SMTP_*` और नया `MAIL_FROM` सेट करें, main deployment और दोनों recovery servers से `MAIL_RESEND_API_KEY` हटाएँ, उन्हें restart करें, और उसके बाद ही यह release deploy करें। जिस deployment में अभी भी `MAIL_FROM` के साथ सिर्फ `MAIL_RESEND_API_KEY` है, वह boot होने से मना करता है और variable का नाम बताता है।
+- **Failed sends सिर्फ `smtp failed: <code> <reply code>` के रूप में log होते हैं**: SMTP server के text में recipient का address हो सकता है।
+
+### Checkout sessions: एक नया module, एक table और दो webhook events
+
+- **Migration `20261203230000_checkout_sessions`** `checkout_session` बनाता है और `WebhookEventType` में `CHECKOUT_SESSION_COMPLETED` और `CHECKOUT_SESSION_EXPIRED` जोड़ता है।
+- **नए routes:** `POST /v1/checkout/sessions`, `GET /v1/checkout/sessions`, `GET /v1/checkout/sessions/{id}` और `POST /v1/checkout/sessions/{id}/expire` (`payments:*`), और keyless `GET /v1/payment-links/checkout-sessions/{id}` (budget `payment-links-checkout:read`, 60 प्रति मिनट), जिसे पहले से मौजूद keyless `/v1/payment-links/*` route serve करता है।
+- **Configure करने को कुछ नहीं**: sweep observer के schedule पर चलता है (`OBSERVER_ENABLED`, `OBSERVER_INTERVAL_MS`)।
+
+### Local payments: local accounts, और दो tables
+
+- **Migration `20261203210000_local_payments_accounts`** `local_payments_account` और `local_payments_account_transfer` बनाता है। सिर्फ़ नई tables।
+- **नए routes** (plugin `manteca`): `POST /v1/local-payments/accounts`, `GET /v1/local-payments/accounts`, `GET /v1/local-payments/accounts/{id}` और `GET /v1/local-payments/accounts/{id}/transfers`, `onramp:*` scopes के तहत। नया error code: `local_account_exists` (409)। नया budget: `local-payments:accounts` (5 प्रति मिनट)।
+- **Partner से accounts के events भेजने को कहें** (`VIRTUAL_ACCOUNT_STATUS_UPDATE`, `VIRTUAL_ACCOUNT_TRANSFER_STATUS`, `VIRTUAL_ACCOUNT_TRANSFER_REVERTED`), पहले से registered webhook पर, उसी secret के साथ। इनके बिना भी account पढ़ने पर active हो जाता है, पर कोई transfer list नहीं होता।
+
+### Local payments: QR payments, और एक table
+
+- **Migration `20261203180000_local_payments_qr_payments`** `local_payments_qr_payment` बनाता है। सिर्फ़ एक नई table।
+- **नए routes** (plugin `manteca`): `POST /v1/local-payments/qr-payments/preview`, `POST /v1/local-payments/qr-payments/{id}/pay`, `GET /v1/local-payments/qr-payments` और `GET /v1/local-payments/qr-payments/{id}`, `offramp:*` scopes के तहत। नए error codes: `payment_destination_invalid` (400), `payment_lock_expired` (409), `amount_required` (422)। नए budgets: `local-payments:qr-preview` (20 प्रति मिनट) और `local-payments:qr-pay` (10)।
+- **Configure करने को कुछ नहीं**; partner का `PAYMENT_REFUND` पहले से registered webhook पर आता है। Payment deposit का इंतज़ार करे या नहीं, यह company के लिए partner की setting है: self-custody wallets के लिए deposit stage चालू करने को कहें।
+
+### Local payments: purchases और sales, और एक table
+
+- **Migration `20261203150000_local_payments_ramps`** `local_payments_ramp` बनाता है। सिर्फ़ एक नई table।
+- **नए routes** (plugin `manteca`): `GET /v1/local-payments/ramps/quote`, `POST` और `GET /v1/local-payments/ramps`, `GET /v1/local-payments/ramps/{id}`। कोई नया error code नहीं: verification `active` होने से पहले ramp `409 verification_required` है। नए budgets: `local-payments:ramps` (10 प्रति मिनट) और `local-payments:ramp-quotes` (60)।
+- **Configure करने को कुछ नहीं** plugin के मौजूदा variables के अलावा; partner का `SYNTHETIC_STATUS_UPDATE` पहले से registered webhook पर आता है।
+
+### Local payments: एक नया native plugin और दो tables
+
+- **Migration `20261203120000_local_payments_verification`** `local_payments_verification` और `local_payments_webhook_event` बनाता है। सिर्फ़ नई tables।
+- **नए routes** (plugin `manteca`): `GET` और `POST /v1/local-payments/verification`, `POST /v1/local-payments/verification/documents` और `POST /v1/local-payments/webhooks`। नए error codes: `identity_refused` (400), `verification_exists`, `verification_required` और `identity_in_use` (409), `local_payments_unavailable` (503)। नए budgets: `local-payments:verification` (5 प्रति मिनट) और `local-payments:documents` (10)।
+- **Configure होने तक बंद:** `manteca` को `PLUGINS_ENABLED` में जोड़ें, हर environment के `MANTECA_*` variables set करें, gateway route जोड़ें और webhook register करें (देखें *Latin America में local payments*)।
 
 ### payer के page से P2P marketplace के ज़रिए चुकाए गए charges (direct)
 
@@ -3738,22 +4079,23 @@ type दोबारा बनाए बिना enum value drop नहीं �
 | `APISIX_ADMIN_KEY` | wallet sign-in के लिए | — | APISIX admin key। पूरे gateway पर लागू — देखें [कोई भी request developer platform पर निर्भर नहीं है](#कोई-भी-request-developer-platform-पर-निर्भर-नहीं-है)। Recovery server पर अस्वीकार |
 | `APISIX_ADMIN_TIMEOUT_MS` | नहीं | `10000` | एक Admin API कॉल का बजट (ms) |
 | `WALLET_KEY_SWAP_FEE_BPS` | नहीं | `65` | Wallet खातों की keys में शामिल swap commission (`community` plan की दर) |
-| `MAIL_RESEND_API_KEY` | email door के लिए | — | Resend API key जिससे यह सर्विस sign-in और recovery codes भेजती है |
-| `MAIL_FROM` | Resend / SMTP key के साथ | — | Verified sender, जैसे `Cosmos Pay <no-reply@example.com>` |
-| `MAIL_SMTP_HOST` | नहीं | — | SMTP server, जब `MAIL_RESEND_API_KEY` सेट न हो तब उपयोग होता है |
+| `MAIL_FROM` | `MAIL_SMTP_HOST` के साथ | — | उस domain पर sender जिसे mail server sign करता है (DKIM), जैसे `Cosmos Pay <no-reply@mailing.example.com>` |
+| `MAIL_SMTP_HOST` | email door के लिए | — | SMTP server जिससे यह सर्विस sign-in, recovery और receipt mail भेजती है (production में `127.0.0.1` पर self-hosted Postfix) |
 | `MAIL_SMTP_PORT` | नहीं | `587` | SMTP port |
 | `MAIL_SMTP_SECURE` | नहीं | `false` | implicit TLS (465) के लिए `true`, STARTTLS (587) के लिए `false` |
 | `MAIL_SMTP_USER` | नहीं | — | SMTP user |
 | `MAIL_SMTP_PASS` | नहीं | — | SMTP password |
 | `MAIL_TIMEOUT_MS` | नहीं | `15000` | एक भेजने का बजट (ms) |
 | `RECOVERY_EMAIL_CODES` | नहीं | `false` | Recovery server पर: अपने `MAIL_*` से अपने codes भेजता है |
-| `WALLET_BACKUP_ENCRYPTION_KEY` | किसी भी sign-in door के साथ | — | हर सहेजे गए wallet backup को at rest एन्क्रिप्ट करती है (AES-256-GCM, 32 bytes base64/hex)। केवल environment में रहती है: database की कॉपी में device के ciphertext का ciphertext होता है। इसे खोने पर सहेजे गए backups फिर से नहीं दिए जा सकते |
+| `WALLET_BACKUP_ENCRYPTION_KEY` | किसी भी sign-in door के साथ | — | हर सहेजे गए wallet backup को at rest एन्क्रिप्ट करती है (AES-256-GCM, 32 bytes base64/hex), और हर wallet app की signing key को भी। केवल environment में रहती है: database की कॉपी में device के ciphertext का ciphertext होता है। इसे खोने पर सहेजे गए backups फिर से नहीं दिए जा सकते और कोई भी app identity token sign नहीं कर सकता |
 | `WALLET_BACKUP_ENCRYPTION_PREVIOUS_KEYS` | नहीं | — | rotation के लिए comma से अलग पुरानी keys, केवल पढ़ने के लिए; `npm run backups:reencrypt` के बाद हटाएँ |
 | `STELLAR_NETWORK` | नहीं | `testnet` | fallback Stellar नेटवर्क (`public` / `testnet`) |
 | `STELLAR_HORIZON_URL_PUBLIC` | नहीं | `https://horizon.stellar.org` | Mainnet Horizon का base URL |
 | `STELLAR_HORIZON_URL_TESTNET` | नहीं | `https://horizon-testnet.stellar.org` | Testnet Horizon का base URL |
 | `STELLAR_RPC_URL_MAINNET` | नहीं | `https://soroban-rpc.mainnet.stellar.gateway.fm` | USDT0 transfers के लिए Stellar mainnet का Soroban RPC (उपयोग से पहले passphrase जाँचा जाता है)। सार्वजनिक endpoint rate limited है: production में किसी प्रदाता का उपयोग करें |
 | `USDT0_FEE_WRAPPER` | USDT0 पर मर्चेंट फ़ीस के लिए | — | USDT0 के OFT और token से बँधा deployed `contracts/soroban/usdt0-fee-wrapper`। इसके बिना मर्चेंट फ़ीस वाला USDT0 transfer `merchant_fee_unsupported` लौटाता है; जो contract pinned wasm नहीं चलाता या किसी और से बँधा है, वह `503 misconfigured` लौटाता है। यह plan commission भी ले जाता है; इसके बिना USDT0 transfers पर कोई commission नहीं लगता। |
+| `CCTP_IRIS_API_URL` | नहीं | `https://iris-api.circle.com` | Circle की attestation API (Iris), USDC bridge की fees और transfer status के लिए। Public, कोई key नहीं |
+| `CCTP_IRIS_TIMEOUT_MS` | नहीं | `10000` | हर Iris request का timeout, milliseconds में |
 | `SOLANA_RPC_URL_MAINNET` | नहीं | `https://api.mainnet-beta.solana.com` | `prod` कुंजियों के लिए Solana RPC (mainnet-beta; उपयोग से पहले genesis hash जाँचा जाता है)। सार्वजनिक endpoint rate-limited है: production में किसी प्रदाता का उपयोग करें |
 | `SOLANA_RPC_URL_DEVNET` | नहीं | `https://api.devnet.solana.com` | `dev` कुंजियों के लिए Solana RPC (devnet) |
 | `SOLANA_RPC_TIMEOUT_MS` | नहीं | `10000` | एक Solana RPC कॉल का बजट (ms) |
@@ -3860,6 +4202,11 @@ type दोबारा बनाए बिना enum value drop नहीं �
 | `KOYWE_ACCOUNT_HOLDER` | नहीं | — | Pooled account के लिए दिखाया गया holder |
 | `KOYWE_ALIAS`, `KOYWE_CVU` | नहीं | — | Pooled account का alias और CVU (22 अंक) बदलते हैं |
 | `KOYWE_MIN_ARS`, `KOYWE_MAX_ARS` | नहीं | `1000`, `5000000` | वे amounts जो एक charge bank transfer से माँग सकता है |
+| `MANTECA_API_URL` | नहीं | `https://api.manteca.dev` | Regional payments partner का production API (`public` network) |
+| `MANTECA_API_KEY` | mainnet पर local payments के लिए | — | Partner की API key, पूरे account के लिए: सिर्फ़ server पर रखें। `MANTECA_WEBHOOK_SECRET` के साथ यह mainnet पर local payments चालू करती है। Sandbox वाली से अलग होनी चाहिए |
+| `MANTECA_WEBHOOK_SECRET` | API key के साथ | — | Partner के webhooks के लिए उसके यहाँ registered secret (32 characters या ज़्यादा)। Sandbox वाले से अलग होना चाहिए |
+| `MANTECA_SANDBOX_API_URL` | नहीं | `https://sandbox.manteca.dev` | Partner का sandbox (`testnet` network; कोई असली पैसा नहीं चलता) |
+| `MANTECA_SANDBOX_API_KEY`, `MANTECA_SANDBOX_WEBHOOK_SECRET` | testnet पर local payments के लिए | — | Sandbox के लिए वही जोड़ी |
 | `TRUSTLESS_WORK_API_KEY_TESTNET` | testnet पर सुरक्षित भुगतान के लिए | — | testnet के लिए Trustless Work की API key (`dev` keys)। Routes केवल `PLUGINS_ENABLED` में `trustless-work` होने पर मौजूद हैं; key के बिना वे testnet पर `503 misconfigured` लौटाते हैं। `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` भी ज़रूरी है |
 | `TRUSTLESS_WORK_BASE_URL_TESTNET` | नहीं | `https://dev.api.trustlesswork.com` | testnet के लिए Trustless Work की V1 API |
 | `TRUSTLESS_WORK_PLATFORM_SECRET_TESTNET` | API key के साथ | — | Cosmos Pay का platform account (S...): deploys और platform के disputes sign करता है, उनका XLM चुकाता है और platform fee प्राप्त करता है। USDC को trust करना ज़रूरी है। एक hot key: इसकी fees sweep करें |
@@ -3876,6 +4223,7 @@ type दोबारा बनाए बिना enum value drop नहीं �
 | `PLUGINS_TRUSTED_KEYS` | नहीं | — | Cosmos Pay support के अलावा वे signers जिनके plugins यहाँ चलते हैं: comma से अलग `<keyId>:<base64url Ed25519 public key>`। किसी और का sign किया, या sign के बाद बदला गया plugin boot रोक देता है |
 | `PLUGINS_ALLOW_UNSIGNED` | नहीं | `false` | बिना `signature.json` के plugins चलाएँ, local में एक लिखने के लिए। केवल तभी accept होता है जब `NODE_ENV` `development` या `test` पर set हो और `STELLAR_NETWORK` `public` न हो |
 | `KYC_REDIRECT_URL_WHITELIST` | नहीं | — | प्रति consumer KYC redirect hosts की allow-list |
+| `WALLET_AUTH_AUTHENTIK_API_TOKEN` | किसी app के अपने Google / GitHub के लिए | — | एक Authentik API token जिसे sources, flows और stages manage करने की अनुमति हो। इसके साथ, किसी wallet app का save किया गया OAuth client केवल उसी app का एक Authentik source बन जाता है (`PUT /v1/wallet-apps/{id}/oauth/{method}`)। इसे `WALLET_AUTH_OIDC_ISSUER` चाहिए (Authentik का API उसी के origin पर है) और recovery server पर यह अस्वीकार होता है। सेट न होने पर client save करने पर `503 misconfigured` मिलता है, और apps केवल deployment के Google और GitHub sources का उपयोग करते हैं |
 | `WALLET_AUTH_RETURN_URLS` | नहीं | — | ऐप के URL, कॉमा से अलग, जिन पर wallet साइन-इन का callback redirect कर सकता है (`POST /v1/wallet/auth/oauth/authorize` पर `returnTo`): एक custom scheme, एक universal/app link, या `http://127.0.0.1/…` (कोई भी port)। सटीक मिलान; loopback के बाहर plain http, query वाली, या `javascript:`/`data:`/`file:` वाली entry boot पर अस्वीकार होती है। सेट न होने पर हर callback पेज दिखाता है और `returnTo` पर `400 wallet_return_url_not_allowed` मिलता है |
 | `WALLET_AUTH_SIGNERS_HORIZON_URL` | नहीं | `STELLAR_NETWORK` का Horizon | बताता है कि किसी खाते के लिए कौन साइन कर सकता है; तब पढ़ा जाता है जब रिकवर किया गया wallet उस key से साइन करता है जिसने उसकी master की जगह ली। यह वही ledger होना चाहिए जिस पर wallets हैं: दूसरा 404 देता है और साइन-इन `400 wallet_signature_invalid` होता है |
 | `WALLET_RECOVERY_SPONSOR_NETWORK_PASSPHRASE` | नहीं | `STELLAR_NETWORK` की passphrase | वह नेटवर्क जिसके लिए sponsored recovery setup (`POST /v1/wallet/recovery/setup`) बनाया जाता है |
