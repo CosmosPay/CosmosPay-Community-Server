@@ -248,6 +248,25 @@ describe('Cross-chain swaps guards (e2e)', () => {
       expect(nearIntentsMock.quote).not.toHaveBeenCalled();
     });
 
+    it('takes routeLeg on a quote, never on a create (routeAfter is how a create waives)', async () => {
+      const body = {
+        originChain: 'arb',
+        originAsset: 'USDT0',
+        destinationChain: 'solana',
+        destinationAsset: 'USDC',
+        amount: '10',
+        recipient: '13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK',
+        refundTo: '0x76b4c56085ED136a8744D52bE956396624a730E8',
+        routeLeg: true,
+      };
+      const res = await tenant(CREATE, 'swaps:write').send(body).expect(400);
+      expect(res.body.code).toBe('validation_failed');
+      expect(JSON.stringify(res.body.message)).toMatch(
+        /property routeLeg should not exist/,
+      );
+      expect(nearIntentsMock.quote).not.toHaveBeenCalled();
+    });
+
     it('validates each address against its own chain', async () => {
       const res = await tenant(QUOTE, 'swaps:read')
         .send({

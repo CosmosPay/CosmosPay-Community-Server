@@ -102,6 +102,8 @@ src/
                                   build + relay the Soroban `send`, status from the ledger and LayerZero Scan
   cctp/                           USDC from Stellar through Circle CCTP V2 + Forwarding Service: routes, quote,
                                   build + relay the router `exec` (commission, approve, burn), status from Iris
+  route-legs/                     chained routes charge the plan commission once: a later leg names the leg that
+                                  paid (`routeAfter`), checked against it and claimed once (`route_leg`)
   zk-payments/                    private payments: confidential transfers on Cosmos Pay's token, verified on-chain;
                                   the confidential token SDK is loaded only by confidential-sdk.ts
   liquidity-pools/                AMM deposit/withdraw, pool + position reads, cost basis + commission on gain
@@ -1928,6 +1930,18 @@ seconds.
 | `POST /v1/cctp/transfers/submit` | `swaps:write` | Relay the signed transaction with its `submitToken` and wait up to 30 seconds for the ledger |
 | `GET /v1/cctp/transfers/{hash}` | `swaps:read` | Where a transfer stands, from Circle's attestation API and the ledger |
 
+### Chained routes: one commission
+
+A route that chains legs charges the plan commission once, on the leg that runs first: a Stellar swap into USDC, then the USDC bridge; a Stellar swap into USDT0, then the USDT0 bridge and the cross-chain swap it pays; or, from USDT0 already on Stellar, the cross-chain swap, then the USDT0 bridge that pays its deposit address. A later leg is quoted with `routeLeg: true` (no commission and nothing checked: a quote moves nothing) and created with `routeAfter` naming the leg that paid. It is then built with no commission, once `src/route-legs/` has checked that it continues that leg:
+
+- the leg is the caller's own, on mainnet, and on the shared public key it is named with its record token (`routeAfter.recordToken`);
+- a swap reached the ledger, charged a commission, bought the asset the next leg sends, credited the account that signs it and delivered at least what it sends; a cross-chain swap still waits for its deposit, charged a commission, and the USDT0 bridge pays exactly its deposit address, delivering at most what it takes;
+- the paying leg is at most 30 minutes old (`ROUTE_LEG_WINDOW_MS`);
+- each paying leg is continued once per kind of leg (`route_leg`): a bridge rebuilt from the same account on the same sequence number replaces its claim, because only one of the two transactions can reach the ledger.
+- after one swap into USDT0, the USDT0 bridge and the cross-chain swap are waived together only as one route: once the cross-chain swap is open, the bridge must pay its deposit address, and a cross-chain swap opened after the bridge pays its own commission.
+
+Anything else is `route_leg_refused` (400, or 409 when another leg already continued it), never charged instead: the caller showed one commission. A cross-chain swap refunded after the USDT0 bridge paid its deposit leaves that route without a commission.
+
 ## Private payments (confidential amounts on Stellar)
 
 A **private payment** is a payment whose amount is hidden on-chain. It is made on Cosmos
@@ -2900,6 +2914,11 @@ the service under `src/native-plugins/<slug>/`, switched on by the same
   are the one native plugin route group that takes no API key.
 
 ## Upgrading — breaking changes and deploy notes
+
+### Chained routes: one commission, a new table
+
+- **Migration `20261208000000_route_leg`** creates `route_leg`. Run `migrate deploy` before the new build serves.
+- **New optional fields, nothing changes without them:** `routeLeg` on `POST /v1/cctp/quote`, `POST /v1/usdt0/quote` and `POST /v1/cross-chain-swaps/quote`; `routeAfter` on `POST /v1/cctp/transfers`, `POST /v1/usdt0/transfers` and `POST /v1/cross-chain-swaps`, which then charge no commission (see *Chained routes: one commission*). New error code `route_leg_refused` (400, 409).
 
 ### USDC bridge: a new module, no table
 

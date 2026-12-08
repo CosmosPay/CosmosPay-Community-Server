@@ -126,6 +126,16 @@ export enum ApiErrorCode {
    */
   MerchantFeeUnsupported = 'merchant_fee_unsupported',
 
+  // --- chained routes ---------------------------------------------------------
+  /**
+   * `routeAfter` names a leg this one does not continue: not this account's, not
+   * finished or no longer open, another asset or account, more than it delivers,
+   * past the window, one that paid no commission (400); or another leg of the
+   * same kind already continued it (409). Refused, never charged instead: the
+   * caller showed a price with one commission.
+   */
+  RouteLegRefused = 'route_leg_refused',
+
   // --- provider / upstream --------------------------------------------------
   ProviderError = 'provider_error',
   ProviderUnavailable = 'provider_unavailable',

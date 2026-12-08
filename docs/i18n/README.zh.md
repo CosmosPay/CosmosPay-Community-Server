@@ -73,6 +73,8 @@ src/
                                   build + relay the Soroban `send`, status from the ledger and LayerZero Scan
   cctp/                           USDC from Stellar through Circle CCTP V2 + Forwarding Service: routes, quote,
                                   build + relay the router `exec` (commission, approve, burn), status from Iris
+  route-legs/                     chained routes charge the plan commission once: a later leg names the leg that
+                                  paid (`routeAfter`), checked against it and claimed once (`route_leg`)
   zk-payments/                    private payments: confidential transfers on Cosmos Pay's token, verified on-chain;
                                   the confidential token SDK is loaded only by confidential-sdk.ts
   liquidity-pools/                AMM deposit/withdraw, pool + position reads, cost basis + commission on gain
@@ -1299,6 +1301,18 @@ Iris 会封禁每秒超过 35 次请求的地址，所以其响应会复用几�
 | `POST /v1/cctp/transfers/submit` | `swaps:write` | 连同 `submitToken` 转发已签名交易，并最多等待账本 30 秒 |
 | `GET /v1/cctp/transfers/{hash}` | `swaps:read` | 转账进行到哪一步，依据 Circle 的证明 API 和账本 |
 
+### 串联路由：只收一次佣金
+
+串联多个环节的路由只收一次计划佣金，收在最先执行的环节上：先在 Stellar 上兑换成 USDC，再走 USDC 桥；先在 Stellar 上兑换成 USDT0，再走 USDT0 桥以及该桥付款的跨链兑换；或者从已在 Stellar 上的 USDT0 出发，先建跨链兑换，再由 USDT0 桥付款到它的存款地址。后续环节用 `routeLeg: true` 报价（不收佣金，也不做任何检查：报价不移动任何资金），并用 `routeAfter` 创建，指明已付款的那个环节。`src/route-legs/` 确认它确实接续那个环节后，它就以零佣金构建：
+
+- 该环节属于调用方本人，在主网上；使用共享公钥时，需带上它的记录令牌（`routeAfter.recordToken`）；
+- 兑换已上账、收过佣金、买入的正是下一环节发送的资产、入账到签署下一环节的账户，并且交付的数量不少于下一环节发送的数量；跨链兑换仍在等待存款、收过佣金，且 USDT0 桥恰好付款到它的存款地址，交付的数量不超过它接收的数量；
+- 付款的环节创建不超过 30 分钟（`ROUTE_LEG_WINDOW_MS`）；
+- 每个付款的环节对每种环节只能被接续一次（`route_leg`）：从同一账户、以同一序列号重建的桥会替换原记录，因为两笔交易中只有一笔能上账。
+- 在一笔兑换成 USDT0 之后，USDT0 桥和跨链兑换只有作为同一条路由才一起免佣金：跨链兑换一旦开启，桥必须付款到它的存款地址；在桥之后开启的跨链兑换自付佣金。
+
+其他情况一律返回 `route_leg_refused`（400；若已有其他环节接续则为 409），绝不改为收费：调用方展示的是一次佣金。USDT0 桥付款到存款地址后跨链兑换被退款时，该路由不收任何佣金。
+
 ## 隐私支付（Stellar 上的保密金额）
 
 **隐私支付**是金额在链上隐藏的支付。它在 Cosmos Pay 自己部署的 OpenZeppelin Confidential Token 实例（`stellar-confidential` 0.8.0）上进行：余额是 Pedersen 承诺，每笔转账都携带一个由该代币在链上验证的 UltraHonk 证明，金额则加密后发送给收款方和审计方。该代币的审计方注册表（auditor registry）由 Cosmos Pay 部署，因此其上每个账户的审计方密钥（id 0）都由 Cosmos Pay 持有，它能读取在那里进行的每笔转账的金额。其他观察账本的人都读不到。
@@ -1965,6 +1979,11 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 - **受保护付款同样遵守 DeFindex 的规则**：Trustless Work 构建的每个 envelope 在被记录或签名之前都会经过检查，其 submit 只转发这些记录（见*受保护付款（Trustless Work）*）。其买家路由是原生插件中唯一不需要 API key 的路由组。
 
 ## 升级 — 破坏性变更与部署说明
+
+### 串联路由：只收一次佣金，一张新表
+
+- **迁移 `20261208000000_route_leg`** 创建 `route_leg`。在新构建提供服务前运行 `migrate deploy`。
+- **新增可选字段，不使用时一切照旧：** `POST /v1/cctp/quote`、`POST /v1/usdt0/quote` 和 `POST /v1/cross-chain-swaps/quote` 上的 `routeLeg`；`POST /v1/cctp/transfers`、`POST /v1/usdt0/transfers` 和 `POST /v1/cross-chain-swaps` 上的 `routeAfter`，此时不收佣金（见 *串联路由：只收一次佣金*）。新错误码 `route_leg_refused`（400、409）。
 
 ### USDC 桥：新模块，无数据表
 

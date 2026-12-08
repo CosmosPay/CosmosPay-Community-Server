@@ -3,6 +3,10 @@ import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 import { CCTP_CHAIN_IDS, type CctpChainId } from '@/cctp/cctp.constants';
 import { IsDecimalAmount } from '@/common/validators/is-decimal-amount.validator';
 import { IsStellarAddress } from '@/common/validators/is-stellar-address.validator';
+import {
+  RouteAfterDto,
+  RouteAfterField,
+} from '@/route-legs/dto/route-after.dto';
 
 /**
  * A USDC transfer from Stellar: the holder, the destination network, the
@@ -65,4 +69,10 @@ export class CreateCctpTransferDto {
   @IsString()
   @IsDecimalAmount()
   maxFee?: string;
+
+  @RouteAfterField(
+    'A `swap` into USDC that credited `source`, finished within the last 30 ' +
+      'minutes, for at least `amount`.',
+  )
+  routeAfter?: RouteAfterDto;
 }

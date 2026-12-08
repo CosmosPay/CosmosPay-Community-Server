@@ -198,6 +198,7 @@ export class CctpController {
       ApiErrorCode.NetworkUnsupported,
       ApiErrorCode.QuoteExpired,
       ApiErrorCode.ProviderError,
+      ApiErrorCode.RouteLegRefused,
     ],
     description:
       '`network_unsupported`: a dev (testnet) key. `validation_failed`: the ' +
@@ -207,7 +208,8 @@ export class CctpController {
       'too little XLM for the network fee and its reserve. `invalid_amount`: ' +
       'under 1 USDC, over the bridge limit, or not enough for the bridge fee. ' +
       '`quote_expired`: the bridge fee rose above `maxFee`. `provider_error`: ' +
-      'the bridge contract refused the transfer in simulation.',
+      'the bridge contract refused the transfer in simulation. ' +
+      '`route_leg_refused`: `routeAfter` names no swap this transfer continues.',
     examples: cctpExamples('/v1/cctp/transfers', [
       ApiErrorCode.ValidationFailed,
       ApiErrorCode.InvalidAmount,
@@ -216,7 +218,24 @@ export class CctpController {
       ApiErrorCode.NetworkUnsupported,
       ApiErrorCode.QuoteExpired,
       ApiErrorCode.ProviderError,
+      ApiErrorCode.RouteLegRefused,
     ]),
+  })
+  @ApiErrorResponse({
+    status: 409,
+    codes: [ApiErrorCode.RouteLegRefused],
+    description:
+      '`route_leg_refused`: another transfer already continued the swap ' +
+      '`routeAfter` names. A rebuild from the same account before the first ' +
+      'one reached the ledger is not refused.',
+    examples: cctpExamples(
+      '/v1/cctp/transfers',
+      [ApiErrorCode.RouteLegRefused],
+      {
+        [ApiErrorCode.RouteLegRefused]:
+          'Another leg of this kind already continued the leg routeAfter names: a route charges its commission once.',
+      },
+    ),
   })
   create(
     @CurrentConsumer() consumer: GatewayConsumer,

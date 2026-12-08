@@ -20,6 +20,7 @@ import { ApiError, ApiErrorCode } from '@/common/errors/api-error';
 import type { GatewayConsumer } from '@/common/interfaces/gateway-consumer.interface';
 import type { ConsumerResolverService } from '@/common/services/consumer-resolver.service';
 import type { PrismaService } from '@/prisma/prisma.service';
+import type { RouteLegsService } from '@/route-legs/route-legs.service';
 import { StellarAccountLoader } from '@/stellar/account-loader.service';
 import type { SorobanRpcClient } from '@/stellar/soroban-rpc.client';
 import type { LayerZeroScanClient } from '@/usdt0/layerzero-scan.client';
@@ -323,7 +324,12 @@ function horizonAccount(opts: { usdt0?: string | null; xlm?: string } = {}) {
 
 function setup(
   account = horizonAccount(),
-  opts: { wrapper?: string | null; feeWallet?: string } = {},
+  opts: {
+    wrapper?: string | null;
+    feeWallet?: string;
+    /** What `RouteLegsService.verify` does: clear the leg (default) or refuse it. */
+    routeLeg?: ApiError;
+  } = {},
 ) {
   const cfg: Record<string, unknown> = {
     stellar: {
@@ -358,6 +364,13 @@ function setup(
     scan as unknown as LayerZeroScanClient,
   );
   jest.spyOn(tracker as any, 'pause').mockResolvedValue(undefined);
+  const routeLegs = {
+    verify: jest.fn(async () => {
+      if (opts.routeLeg) throw opts.routeLeg;
+      return { anchorKind: 'swap', anchorId: 'swap_1', legKind: 'usdt0' };
+    }),
+    claim: jest.fn(async () => undefined),
+  };
   const service = new Usdt0Service(
     config,
     prisma,
@@ -372,10 +385,12 @@ function setup(
         gatewaySecret: 'spec-gateway-secret-spec-gateway-secret',
       }),
     } as never),
+    routeLegs as unknown as RouteLegsService,
   );
   return {
     service,
     rows,
+    routeLegs,
     rpc: rpcClient,
     calls,
     scan,
@@ -1131,6 +1146,88 @@ describe('Usdt0Service fees through the wrapper', () => {
       amountSent: '9.95',
       dust: '0.0000001',
     });
+  });
+
+  it('quotes a later leg of a chained route with no commission', async () => {
+    const { service, routeLegs } = withWrapper();
+    await expect(
+      service.quote(prod, { to: 'arb', amount: '10', routeLeg: true }),
+    ).resolves.toMatchObject({ feeBps: 0, feeAmount: '0', amountSent: '10' });
+    expect(routeLegs.verify).not.toHaveBeenCalled();
+  });
+
+  it('charges no commission after the leg that paid the route, and claims it with what arrives', async () => {
+    const { service, rows, routeLegs } = withWrapper();
+    const routeAfter = { kind: 'cross-chain-swap' as const, id: 'xswap_1' };
+    const view = await service.create(prod, { ...DTO, routeAfter });
+    // No fee to pay: the OFT is called directly, as without a wrapper.
+    expect(sent(view).contract).toBe(USDT0_OFT);
+    expect(rows[0]).toMatchObject({
+      feeBps: 0,
+      feeAmount: '0',
+      feeWallet: null,
+      amountSent: '12.5',
+    });
+    expect(routeLegs.verify).toHaveBeenCalledWith(prod, routeAfter, {
+      kind: 'usdt0',
+      source: SOURCE,
+      asset: { code: 'USDT0', issuer: USDT0_ISSUER },
+      amount: '12.5000001',
+      delivery: { chain: 'eth', recipient: RECIPIENT },
+    });
+    const tx = TransactionBuilder.fromXDR(
+      view.xdr,
+      Networks.PUBLIC,
+    ) as Transaction;
+    expect(routeLegs.claim).toHaveBeenCalledWith(
+      expect.objectContaining({ anchorId: 'swap_1' }),
+      {
+        sequence: tx.sequence,
+        legRef: rows[0].txHash,
+        received: rows[0].amountReceived,
+      },
+    );
+  });
+
+  it('keeps the merchant fee on a leg whose commission is waived', async () => {
+    const { service, rows } = withWrapper();
+    await service.create(prod, {
+      ...fee(),
+      routeAfter: { kind: 'swap', id: 'swap_1' },
+    });
+    expect(rows[0]).toMatchObject({
+      feeAmount: '0',
+      merchantFee: { amount: '0.5' },
+    });
+  });
+
+  it('refuses a leg routeAfter does not clear, persisting nothing', async () => {
+    const refusal = ApiError.badRequest(
+      ApiErrorCode.RouteLegRefused,
+      'This leg does not pay the deposit address of the cross-chain swap routeAfter names.',
+    );
+    const { service, rows, routeLegs } = setup(horizonAccount(), {
+      wrapper: WRAPPER,
+      feeWallet: COMMISSION,
+      routeLeg: refusal,
+    });
+    await expect(
+      service.create(prod, {
+        ...DTO,
+        routeAfter: { kind: 'cross-chain-swap', id: 'xswap_1' },
+      }),
+    ).rejects.toBe(refusal);
+    expect(rows).toHaveLength(0);
+    expect(routeLegs.claim).not.toHaveBeenCalled();
+  });
+
+  it('checks no routeAfter when there is no commission to waive (no wrapper)', async () => {
+    const { service, routeLegs } = setup();
+    await service.create(prod, {
+      ...DTO,
+      routeAfter: { kind: 'swap', id: 'swap_1' },
+    });
+    expect(routeLegs.verify).not.toHaveBeenCalled();
   });
 
   it('is misconfigured (503) with a wrapper and a plan rate but no STELLAR_SWAP_FEE_WALLET', async () => {

@@ -98,6 +98,8 @@ src/
                                   build + relay the Soroban `send`, status from the ledger and LayerZero Scan
   cctp/                           USDC from Stellar through Circle CCTP V2 + Forwarding Service: routes, quote,
                                   build + relay the router `exec` (commission, approve, burn), status from Iris
+  route-legs/                     chained routes charge the plan commission once: a later leg names the leg that
+                                  paid (`routeAfter`), checked against it and claimed once (`route_leg`)
   zk-payments/                    private payments: confidential transfers on Cosmos Pay's token, verified on-chain;
                                   the confidential token SDK is loaded only by confidential-sdk.ts
   liquidity-pools/                AMM deposit/withdraw, pool + position reads, cost basis + commission on gain
@@ -1935,6 +1937,18 @@ requests प्रति second से ऊपर किसी address को blo
 | `POST /v1/cctp/transfers/submit` | `swaps:write` | Signed transaction को उसके `submitToken` के साथ relay करना और ledger के लिए 30 seconds तक इंतज़ार |
 | `GET /v1/cctp/transfers/{hash}` | `swaps:read` | Transfer कहाँ है, Circle की attestation API और ledger के हिसाब से |
 
+### जुड़े हुए routes: एक ही commission
+
+जो route कई legs को जोड़ता है, वह plan commission सिर्फ़ एक बार लेता है, उस leg पर जो सबसे पहले चलता है: Stellar पर USDC में swap, फिर USDC bridge; Stellar पर USDT0 में swap, फिर USDT0 bridge और वह cross-chain swap जिसे यह bridge भुगतान करता है; या, Stellar पर पहले से मौजूद USDT0 से, cross-chain swap, फिर वह USDT0 bridge जो उसके deposit address को भुगतान करता है। बाद वाले leg का quote `routeLeg: true` के साथ लिया जाता है (कोई commission नहीं और कुछ जाँचा नहीं जाता: quote कुछ नहीं हिलाता) और उसे `routeAfter` के साथ बनाया जाता है, जो उस leg का नाम देता है जिसने भुगतान किया। तब वह बिना commission के बनता है, जब `src/route-legs/` जाँच लेता है कि वह उसी leg को आगे बढ़ाता है:
+
+- leg caller का अपना है, mainnet पर, और shared public key के साथ उसका नाम उसके record token के साथ दिया जाता है (`routeAfter.recordToken`);
+- swap ledger तक पहुँचा, उसने commission लिया, वह asset खरीदा जो अगला leg भेजता है, उस account को credit किया जो उसे sign करता है, और कम से कम उतना दिया जितना वह भेजता है; cross-chain swap अभी भी अपने deposit का इंतज़ार कर रहा है, उसने commission लिया, और USDT0 bridge ठीक उसके deposit address को भुगतान करता है, और उतने से ज़्यादा नहीं देता जितना वह swap लेता है;
+- भुगतान करने वाला leg ज़्यादा से ज़्यादा 30 मिनट पुराना है (`ROUTE_LEG_WINDOW_MS`);
+- भुगतान करने वाला हर leg हर तरह के leg के लिए एक बार आगे बढ़ाया जाता है (`route_leg`): उसी account से उसी sequence number पर दोबारा बना bridge अपना claim बदल देता है, क्योंकि दोनों transactions में से सिर्फ़ एक ही ledger तक पहुँच सकता है।
+- USDT0 में एक swap के बाद, USDT0 bridge और cross-chain swap सिर्फ़ एक ही route के रूप में साथ में commission से छूटते हैं: cross-chain swap खुलने के बाद bridge को उसका deposit address ही pay करना होगा, और bridge के बाद खोला गया cross-chain swap अपना commission ख़ुद देता है।
+
+बाकी सब `route_leg_refused` है (400, या 409 जब कोई दूसरा leg उसे पहले ही आगे बढ़ा चुका हो), उसकी जगह कभी charge नहीं: caller ने एक ही commission दिखाया। USDT0 bridge के deposit भुगतान के बाद refund हुआ cross-chain swap उस route को बिना commission के छोड़ देता है।
+
 ## निजी भुगतान (Stellar पर गोपनीय राशियाँ)
 
 **निजी भुगतान** ऐसा payment है जिसकी राशि on-chain छिपी रहती है। यह OpenZeppelin के
@@ -2898,6 +2912,11 @@ seal होती हैं और कभी लौटाई नहीं जा
   plugins का अकेला route group हैं जो कोई API key नहीं लेता।
 
 ## अपग्रेड — breaking changes और deploy नोट्स
+
+### जुड़े हुए routes: एक ही commission, एक नई table
+
+- **Migration `20261208000000_route_leg`** `route_leg` बनाता है। नया build serve करने से पहले `migrate deploy` चलाएँ।
+- **नए optional fields, उनके बिना कुछ नहीं बदलता:** `POST /v1/cctp/quote`, `POST /v1/usdt0/quote` और `POST /v1/cross-chain-swaps/quote` पर `routeLeg`; `POST /v1/cctp/transfers`, `POST /v1/usdt0/transfers` और `POST /v1/cross-chain-swaps` पर `routeAfter`, जो तब कोई commission नहीं लेते (देखें *जुड़े हुए routes: एक ही commission*)। नया error code `route_leg_refused` (400, 409)।
 
 ### USDC bridge: नया module, कोई table नहीं
 

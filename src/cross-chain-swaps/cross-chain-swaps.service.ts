@@ -59,6 +59,11 @@ import type {
   NearIntentsStatusResponse,
 } from '@/near-intents/near-intents.types';
 import { PrismaService } from '@/prisma/prisma.service';
+import { relayLegAsset } from '@/route-legs/route-legs';
+import {
+  type RouteLegWaiver,
+  RouteLegsService,
+} from '@/route-legs/route-legs.service';
 import { StellarAccountLoader } from '@/stellar/account-loader.service';
 import { resolveAsset } from '@/stellar/asset';
 import { sep7Qr } from '@/stellar/sep7';
@@ -194,6 +199,7 @@ export class CrossChainSwapsService {
     private readonly nearIntents: NearIntentsClient,
     private readonly accounts: StellarAccountLoader,
     private readonly recordTokens: PublicRecordTokens,
+    private readonly routeLegs: RouteLegsService,
   ) {}
 
   // ── Assets ────────────────────────────────────────────────────────────────
@@ -212,7 +218,14 @@ export class CrossChainSwapsService {
     consumer: GatewayConsumer,
     dto: QuoteCrossChainSwapDto,
   ): Promise<CrossChainQuoteEntity> {
-    const priced = await this.price(consumer, dto, false);
+    // A later leg of a chained route is priced as it will be built: the leg
+    // before it pays the route's commission.
+    const priced = await this.price(
+      consumer,
+      dto,
+      false,
+      dto.routeLeg === true,
+    );
     const { quote } = priced.response;
     return {
       network: 'public',
@@ -298,7 +311,8 @@ export class CrossChainSwapsService {
       }
     }
 
-    const priced = await this.price(consumer, dto, true);
+    const waiver = dto.routeAfter ? await this.routeLeg(consumer, dto) : null;
+    const priced = await this.price(consumer, dto, true, waiver !== null);
     await this.assertRecipientCanReceive(priced);
 
     const { quote } = priced.response;
@@ -310,6 +324,12 @@ export class CrossChainSwapsService {
         ApiErrorCode.ProviderError,
         'The cross-chain route did not issue a deposit address. Retry shortly.',
       );
+    }
+    if (waiver) {
+      await this.routeLegs.claim(waiver, {
+        sequence: null,
+        legRef: quote.depositAddress,
+      });
     }
     const depositMemo = quote.depositMemo ?? null;
     const depositUri = depositLink({
@@ -552,10 +572,60 @@ export class CrossChainSwapsService {
   }
 
   // ── Pricing ───────────────────────────────────────────────────────────────
+  /**
+   * The relay's last leg after a Stellar swap into USDT0 (`routeAfter`): that
+   * swap paid the route's commission, so this one charges none once it is
+   * checked to continue it. Null when the plan charges nothing to waive.
+   */
+  private async routeLeg(
+    consumer: GatewayConsumer,
+    dto: CreateCrossChainSwapDto,
+  ): Promise<RouteLegWaiver | null> {
+    if (!dto.routeAfter || this.planFeeBps(consumer) === 0) return null;
+    const origin = resolveCrossChainAsset(
+      await this.nearIntents.tokens(),
+      dto.originChain,
+      dto.originAsset,
+    );
+    const asset = relayLegAsset(origin.chain, origin.symbol);
+    if (!asset) {
+      throw ApiError.badRequest(
+        ApiErrorCode.RouteLegRefused,
+        'A cross-chain swap continues a Stellar swap only when it sells what the USDT0 bridge delivers on one of its networks.',
+      );
+    }
+    const deposit = splitMerchantFee(
+      this.baseUnits(dto.amount, origin),
+      this.merchantFeeTerms(dto, origin),
+    ).total;
+    return this.routeLegs.verify(consumer, dto.routeAfter, {
+      kind: 'cross-chain-swap',
+      source: null,
+      asset,
+      amount: formatUnits(deposit, origin.decimals),
+    });
+  }
+
+  /**
+   * The plan commission on a cross-chain swap. A commission with nowhere to be
+   * paid is a misconfiguration, not a free swap: it fails loudly so the
+   * operator notices, as Stellar swaps do (waived only by
+   * SWAP_COMMISSION_DEV_WAIVER, outside production).
+   */
+  private planFeeBps(consumer: GatewayConsumer): number {
+    return commissionWithRecipient(
+      this.config,
+      resolvePlanCommissionBps(this.config, consumer),
+      this.config.get('nearIntents', { infer: true }).feeRecipient,
+      'NEAR_INTENTS_FEE_RECIPIENT',
+    );
+  }
+
   private async price(
     consumer: GatewayConsumer,
     dto: QuoteCrossChainSwapDto,
     live: boolean,
+    routeLeg: boolean,
   ): Promise<PricedCrossChainSwap> {
     if (dto.originChain === dto.destinationChain && isChain(dto.originChain)) {
       throw ApiError.badRequest(
@@ -592,15 +662,8 @@ export class CrossChainSwapsService {
     const merchantBps = this.merchantAppFeeBps(split, merchant);
     const nearCfg = this.config.get('nearIntents', { infer: true });
     const slippageBps = resolveSlippage(dto.slippageBps, nearCfg);
-    // A commission with nowhere to be paid is a misconfiguration, not a free
-    // swap: it fails loudly so the operator notices, as Stellar swaps do
-    // (waived only by SWAP_COMMISSION_DEV_WAIVER, outside production).
-    const feeBps = commissionWithRecipient(
-      this.config,
-      resolvePlanCommissionBps(this.config, consumer),
-      nearCfg.feeRecipient,
-      'NEAR_INTENTS_FEE_RECIPIENT',
-    );
+    // A later leg of a chained route charges none: the leg before it paid.
+    const feeBps = routeLeg ? 0 : this.planFeeBps(consumer);
     const recipient = this.normalizedAddress(
       dto.destinationChain,
       dto.recipient,

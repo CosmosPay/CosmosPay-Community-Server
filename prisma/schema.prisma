@@ -35,6 +35,7 @@ model Consumer {
   liquidityOps     LiquidityPoolOperation[]
   zkPayments       ZkPayment[]
   usdt0Transfers   Usdt0Transfer[]
+  routeLegs        RouteLeg[]
   checkoutSessions CheckoutSession[]
 
   // DeFindex vault transactions built for this consumer (native plugin `defindex`).
@@ -3514,4 +3515,37 @@ model CheckoutSession {
   @@index([consumerId, network, createdAt])
   @@index([status, expiresAt])
   @@map("checkout_session")
+}
+
+// ---------------------------------------------------------------------------
+// A leg of a chained route (`src/route-legs/`) that charged no plan commission
+// because an earlier leg of the same route paid it: a Stellar swap followed by
+// the USDC or USDT0 bridge, or by the cross-chain swap the USDT0 bridge feeds;
+// a cross-chain swap whose deposit the USDT0 bridge pays. One row per anchor and
+// kind of leg, so an anchor waives each kind of leg once.
+model RouteLeg {
+  id         String   @id @default(cuid())
+  consumerId String
+  consumer   Consumer @relation(fields: [consumerId], references: [id], onDelete: Cascade)
+
+  // The leg that paid: 'swap' (a Stellar swap) or 'cross-chain-swap'.
+  anchorKind String
+  anchorId   String
+  // The leg that did not: 'cctp', 'usdt0' or 'cross-chain-swap'.
+  legKind    String
+  // The Stellar account and sequence number a waived transaction was built on
+  // (the bridges): a rebuild on the same sequence replaces it, because only one
+  // of the two can reach the ledger. Null for a cross-chain swap.
+  source     String?
+  sequence   String?
+  // The waived leg: the built transaction's hash, or the cross-chain swap's
+  // deposit address.
+  legRef     String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([anchorKind, anchorId, legKind])
+  @@index([consumerId, createdAt])
+  @@map("route_leg")
 }

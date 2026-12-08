@@ -184,6 +184,34 @@ describe('USDC bridge guards (e2e)', () => {
       expect(rpcMock.simulate).not.toHaveBeenCalled();
     });
 
+    it('validates routeAfter, the leg that paid a chained route, before anything is asked', async () => {
+      const res = await tenant(CREATE, 'swaps:write')
+        .send({
+          source: SOURCE,
+          to: 'base',
+          recipient: '0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed',
+          amount: '10',
+          routeAfter: { kind: 'payment', id: '' },
+        })
+        .expect(400);
+      expect(res.body.code).toBe('validation_failed');
+      expect(JSON.stringify(res.body.message)).toMatch(
+        /routeAfter\.kind must be one of/,
+      );
+      expect(JSON.stringify(res.body.message)).toMatch(/routeAfter\.id/);
+      expect(irisMock.feeTerms).not.toHaveBeenCalled();
+      expect(rpcMock.simulate).not.toHaveBeenCalled();
+    });
+
+    it('takes routeLeg on a quote only as a boolean', async () => {
+      const res = await tenant(QUOTE, 'swaps:read')
+        .send({ to: 'base', amount: '10', routeLeg: 'yes' })
+        .expect(400);
+      expect(JSON.stringify(res.body.message)).toMatch(
+        /routeLeg must be a boolean/,
+      );
+    });
+
     it('reads a transfer the ledger has not seen as pending', async () => {
       const res = await tenant(STATUS, 'swaps:read').expect(200);
       expect(res.body).toMatchObject({ hash: HASH, status: 'pending' });
