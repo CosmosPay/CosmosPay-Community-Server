@@ -144,6 +144,19 @@ export function buildSwaggerConfig(openapi: AppConfig['openapi']) {
           'accepts it.',
       },
       SEP_TOKEN_SCHEME,
+    )
+    // The Cosmos Explorer's access token, the same way: its route is `@Public()`
+    // to the gateway and checks this token itself.
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description:
+          "An access token from the Cosmos Explorer's own sign-in (RS256, " +
+          "issued for the explorer's client id), sent by the explorer's server.",
+      },
+      EXPLORER_TOKEN_SCHEME,
     );
 
   // Optionally point the spec at the public gateway host (root URL — paths
@@ -217,6 +230,7 @@ const TAG_DESCRIPTIONS: Record<string, string> = {
     'Swaps between Stellar, Solana and Monad, settled by the cross-chain route.',
   usdt0:
     'USDT0 from Stellar to EVM networks through the bridge (native USDT on Ethereum), mainnet only.',
+  cctp: 'USDC from Stellar to native USDC on other networks through the USDC bridge, mainnet only.',
   'liquidity-pools': 'Non-custodial AMM deposits and withdrawals.',
   aliases: 'Claimable payment handles, resolved to Stellar addresses.',
   customers: 'End users a payment intent can be attributed to.',
@@ -251,6 +265,8 @@ const TAG_DESCRIPTIONS: Record<string, string> = {
     'Apps that sign their own users in with Cosmos wallet sign-in: register them, list their users, and verify their identity tokens.',
   recovery:
     'SEP-1 discovery, SEP-10 web authentication and SEP-30 account recovery, served only by a recovery deployment.',
+  explorer:
+    'What the Cosmos Explorer reads about the person signed in to it: their Cosmos Wallet wallets and latest activity, behind the explorer’s own access token.',
   plugins:
     'Extensions served under a slug: list them, install one for this key, and run its actions.',
   'Yield vaults':
@@ -379,6 +395,10 @@ const UPSTREAM_FAILURES: Record<
   // SDK's client), wrapped like Horizon: a refusal, an outage and a timeout
   // all answer 503.
   'Soroban RPC': ['UpstreamUnavailable'],
+  // Reached through `requestUpstreamJson` (`IrisClient`): a 5xx, a refusal of
+  // a request this service composed or an answer in another shape is 502, its
+  // rate limit 503, a timeout 504.
+  'USDC bridge': ['UpstreamError', 'UpstreamUnavailable', 'UpstreamTimeout'],
   // Reached through `@defindex/sdk` (axios), which rejects with DeFindex's body
   // or axios' error and never says which: every failure is a 502
   // `provider_error`, and a deployment without its API key a 503.
@@ -419,6 +439,12 @@ const RESPONSE_STATUS: Record<SharedErrorResponse, number> = {
  * exported so the controller and the post-processing name the same one.
  */
 export const SEP_TOKEN_SCHEME = 'sep-token';
+
+/** The scheme `GET /v1/explorer/account` declares: the explorer's own access token. */
+export const EXPLORER_TOKEN_SCHEME = 'explorer-token';
+
+/** The schemes a `@Public()` route may still declare: tokens it checks itself. */
+const ROUTE_TOKEN_SCHEMES = [SEP_TOKEN_SCHEME, EXPLORER_TOKEN_SCHEME];
 
 /** An operation plus the vendor extensions this codebase's decorators publish. */
 interface CosmosOperation extends OperationObject {
@@ -533,12 +559,13 @@ export function attachErrorResponses(document: OpenAPIObject): OpenAPIObject {
 
     // A public route is served without GATEWAY credentials at all. Saying so is
     // what makes an imported collection work: the tool otherwise sends the
-    // document-level auth and the reader wonders which header was wrong. The one
-    // requirement a public route may still carry is SEP-30's own token, which it
-    // declared itself and which is not the gateway's to waive.
+    // document-level auth and the reader wonders which header was wrong. The
+    // requirements a public route may still carry are the tokens it checks
+    // itself (SEP-30's, the explorer's), which it declared and which are not the
+    // gateway's to waive.
     if (operation[PUBLIC_EXTENSION_KEY]) {
-      operation.security = (operation.security ?? []).filter(
-        (requirement) => SEP_TOKEN_SCHEME in requirement,
+      operation.security = (operation.security ?? []).filter((requirement) =>
+        ROUTE_TOKEN_SCHEMES.some((scheme) => scheme in requirement),
       );
     }
 

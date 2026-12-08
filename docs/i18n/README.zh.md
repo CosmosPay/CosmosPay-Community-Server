@@ -71,6 +71,10 @@ src/
                                   a treasury, cUSD and treasury-setup script support
   usdt0/                          USDT0 from Stellar to EVM networks through LayerZero's OFT: routes, quote,
                                   build + relay the Soroban `send`, status from the ledger and LayerZero Scan
+  cctp/                           USDC from Stellar through Circle CCTP V2 + Forwarding Service: routes, quote,
+                                  build + relay the router `exec` (commission, approve, burn), status from Iris
+  route-legs/                     chained routes charge the plan commission once: a later leg names the leg that
+                                  paid (`routeAfter`), checked against it and claimed once (`route_leg`)
   zk-payments/                    private payments: confidential transfers on Cosmos Pay's token, verified on-chain;
                                   the confidential token SDK is loaded only by confidential-sdk.ts
   liquidity-pools/                AMM deposit/withdraw, pool + position reads, cost basis + commission on gain
@@ -83,6 +87,8 @@ src/
   public-key/                     GET /v1/public-key: the shared public key, keyless
   easy-recovery/                  moving a wallet between two devices: a five-minute mailbox for the wallet sealed
                                   to the new device's key, released once to the code on the old device's screen
+  explorer/                       GET /v1/explorer/account: the Cosmos Wallet wallets and latest activity of the
+                                  person signed in to the Cosmos Explorer, behind the explorer's own access token
   wallet-apps/                    钱包应用：组织自己的应用用钱包登录让其用户登录
                                   （注册表、来源、每个应用的用户、身份 token 及其密钥集）
   mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
@@ -145,6 +151,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | Swap | `/v1/swaps` | 路径支付报价、构建未签名 XDR、提交已签名交易 · Solana 经由 Jupiter，Monad 经由 Kuru Flow |
 | 跨链 swap | `/v1/cross-chain-swaps` | 通过 NEAR Intents 在 35 个网络之间（Stellar、Solana、Monad、EVM 链、Bitcoin 与 UTXO 币等）：报价、充值地址、状态 |
 | USDT0 | `/v1/usdt0` | 通过 LayerZero 把 USDT0 从 Stellar 发送到 21 个 EVM 网络（在 Ethereum 上到账为原生 USDT），仅限主网：报价、构建、提交、状态 |
+| USDC 桥 | `/v1/cctp` | 通过 Circle CCTP V2 把 USDC 从 Stellar 发送为 8 个网络（EVM 与 Solana）上的原生 USDC，仅限主网：报价、构建、提交、状态 |
 | 隐私支付 | `/v1/zk-payments` | 基于 Cosmos Pay 保密代币的保密支付（金额在链上隐藏，0.18% 佣金），目前仅限测试网 |
 | 隐私收银 | `/v1/zk-checkout` | 隐私支付中付款方的那一半：读取、确认，以及网络配置（`@Public`） |
 | 流动性池 | `/v1/liquidity-pools` | AMM 存入 / 取出、持仓、按收益收取佣金 |
@@ -159,6 +166,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | 别名 | `/v1/aliases` | 可认领的支付标识：认领、解析、恢复 |
 | 钱包登录 | `/v1/wallet` | Google / GitHub / 邮件验证码，以及加密的助记词备份 |
 | 轻松恢复 | `/v1/wallet/easy-recovery` | 通过一个本服务无法打开、只存在五分钟的信箱，在两台设备之间迁移钱包 |
+| 浏览器 | `/v1/explorer` | 登录 Cosmos Explorer 的用户的 Cosmos Wallet 钱包和最近活动，凭 explorer 自己的访问令牌读取（`@Public`） |
 | 钱包应用 | `/v1/wallet-apps` | 你自己的应用用钱包登录（非托管）让其用户登录：注册表、用户、身份 token 的密钥 |
 | 资产 | `/v1/assets` | 按网络划分的精选资产注册表 |
 | 公共 key | `/v1/public-key` | 共享的公共 API key，无需 key 即可获取（`@Public`） |
@@ -232,6 +240,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | DELETE | `/v1/customers/{id}` | `customers:write` |  |
 | POST | `/v1/customers/{id}/wallets` | `customers:write` |  |
 | DELETE | `/v1/customers/{id}/wallets/{walletId}` | `customers:write` |  |
+| GET | `/v1/explorer/account` | 无，`@Public()`：explorer 自己的 bearer token，按客户端地址计预算 |  |
 | GET | `/v1/health/liveness` | 无 — `@Public()` |  |
 | GET | `/v1/health/readiness` | 无 — `@Public()` |  |
 | GET | `/v1/kyc/bank-details` | `kyc:read` |  |
@@ -411,6 +420,11 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | POST | `/v1/usdt0/transfers` | `swaps:write` | ✓ |
 | GET | `/v1/usdt0/transfers/{id}` | `swaps:read` | ✓ |
 | POST | `/v1/usdt0/transfers/{id}/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/routes` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/quote` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/transfers` | `swaps:write` | ✓ |
+| POST | `/v1/cctp/transfers/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/transfers/{hash}` | `swaps:read` | ✓ |
 | GET | `/v1/wallet-apps` | `wallet-apps:read` |  |
 | POST | `/v1/wallet-apps` | `wallet-apps:write` |  |
 | GET | `/v1/wallet-apps/jwks/{id}` | 无，`@Public()`，按客户端地址计预算 |  |
@@ -929,6 +943,9 @@ where: { id, consumer: { apisixUsername: consumer.username } }
 | `POST /v1/usdt0/transfers` | 构建一笔由调用方签名的未签名交易；重放的 `Idempotency-Key` 仅在请求一致时才会得到响应 |
 | `POST /v1/usdt0/transfers/:id/submit` | 广播调用方签名的交易，前提是先确认它属于该笔转账并携带签名；需要该笔转账的 `X-Record-Token`；带有速率限制 |
 | `GET /v1/usdt0/transfers/:id` | 凭 id 和记录 token 读取单笔转账，与 swap 相同 |
+| `GET /v1/cctp/routes` \| `POST /v1/cctp/quote` | 路由目录与基于 Circle 费用表的报价；是请求的纯函数 |
+| `POST /v1/cctp/transfers` \| `POST /v1/cctp/transfers/submit` | 构建由调用方签名的未签名交易；提交只转发为同一 consumer 构建的交易（凭其 `submitToken`）；有速率限制 |
+| `GET /v1/cctp/transfers/{hash}` | 公开的账本与证明数据，按交易哈希读取 |
 | `POST /v1/liquidity-pools/deposit` \| `withdraw` | 构建未签名信封 |
 | `POST /v1/liquidity-pools/operations/:id/submit` | 广播调用方签名的信封，遵循与 swap submit 相同的检查；带有速率限制 |
 | `GET /v1/liquidity-pools` \| `/:poolId` \| `/positions` | 从 Horizon 读取的公开链上数据 |
@@ -1247,6 +1264,58 @@ routes → quote → create (unsigned XDR + SEP-7 link) → the holder signs
 | `GET /v1/usdt0/transfers` | `swaps:read` | 该 consumer 的转账（共享公共 key 不可调用） |
 | `GET /v1/usdt0/transfers/{id}` | `swaps:read` | 单笔转账，从账本和 LayerZero Scan 刷新 |
 | `POST /v1/usdt0/transfers/{id}/submit` | `swaps:write` | 转发已签名交易并等待上账本：`SUBMITTED`，附 guid |
+
+## 从 Stellar 发送 USDC（USDC 桥，Circle CCTP）
+
+`/v1/cctp` 通过 Circle 的 Cross-Chain Transfer Protocol（CCTP V2）及其 Forwarding Service，
+把 Stellar 上的 USDC 发送为 Ethereum、Arbitrum、Avalanche、Base、Monad、Optimism、Polygon 和
+Solana 上的**原生 USDC**：USDC 在 Stellar 上销毁，Circle 证明这次销毁，Circle 的 relayer 在目标
+网络铸造并从铸造的金额中扣取费用，因此在目标网络无需签名或付费。持有人只签一笔 Soroban 交易：
+Creit Tech 的不可变路由合约（`CBZV3HBP672BV7FF3ZILVT4CNPW3N5V2WTJ2LAGOAYW5R7L2D5SLUDFZ`）执行
+`exec`，依次包含套餐佣金的 `USDC.transfer`、向 TokenMessengerMinter
+（`CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL`）恰好授权销毁金额的 `approve`，
+以及 `deposit_for_burn_with_hook`。模拟记录的授权必须恰好是这棵树，否则不交出任何交易。无需在
+Circle 注册，也无需密钥：证明 API（Iris，`CCTP_IRIS_API_URL`）是公开的。
+
+```
+routes → quote → create (unsigned XDR + submitToken) → the holder signs
+       → POST /transfers/submit → GET /transfers/{hash}: attesting → forwarding → complete
+```
+
+**仅限主网**，与 USDT0 相同：`dev` 密钥读取路由时得到 `available: false`，其他路由返回
+`400 network_unsupported`。**费用：**以 USDC 计的套餐佣金（与 swap 相同，付给
+`STELLAR_SWAP_FEE_WALLET`，它必须信任 USDC）；从销毁金额中扣除的 Circle `maxFee`（转发费加
+协议费；Circle 可能全额收取，所以 `amountReceived` 是最差情况）；以及以 XLM 计的 Stellar 网络费。
+Stellar 上的 USDC 有 7 位小数，CCTP 只承载 6 位，所以第 7 位留在账户中作为 `dust`。Solana
+收款人是钱包地址：USDC 铸造到其 USDC 代币账户；该账户尚不存在时，hook 会请 relayer 开立它
+（`recipientSetup`，费用更高）。
+
+**无状态。**没有数据表：转账按其 Stellar 交易哈希，从 Iris 和账本跟踪。提交只转发本服务为同一
+consumer 构建的交易：创建时返回 `submitToken`，即用从 `APISIX_GATEWAY_SECRET` 派生的密钥对
+consumer 和哈希计算的 HMAC，提交会拒绝其他任何交易。轮换该密钥会使尚未提交的交易的 token 失效。
+Iris 会封禁每秒超过 35 次请求的地址，所以其响应会复用几秒。
+
+### USDC 桥路由
+
+| 路由 | Scope | 用途 |
+| --- | --- | --- |
+| `GET /v1/cctp/routes` | `swaps:read` | USDC 从 Stellar 可到达的网络，及其 domain 和代币 |
+| `POST /v1/cctp/quote` | `swaps:read` | 佣金、销毁金额、Circle 的费用上限和最差情况下的到账金额；不持久化任何内容 |
+| `POST /v1/cctp/transfers` | `swaps:write` | 未签名的路由交易及其 `submitToken`；`maxFee` 会拒绝已上涨的费用（`quote_expired`） |
+| `POST /v1/cctp/transfers/submit` | `swaps:write` | 连同 `submitToken` 转发已签名交易，并最多等待账本 30 秒 |
+| `GET /v1/cctp/transfers/{hash}` | `swaps:read` | 转账进行到哪一步，依据 Circle 的证明 API 和账本 |
+
+### 串联路由：只收一次佣金
+
+串联多个环节的路由只收一次计划佣金，收在最先执行的环节上：先在 Stellar 上兑换成 USDC，再走 USDC 桥；先在 Stellar 上兑换成 USDT0，再走 USDT0 桥以及该桥付款的跨链兑换；或者从已在 Stellar 上的 USDT0 出发，先建跨链兑换，再由 USDT0 桥付款到它的存款地址。后续环节用 `routeLeg: true` 报价（不收佣金，也不做任何检查：报价不移动任何资金），并用 `routeAfter` 创建，指明已付款的那个环节。`src/route-legs/` 确认它确实接续那个环节后，它就以零佣金构建：
+
+- 该环节属于调用方本人，在主网上；使用共享公钥时，需带上它的记录令牌（`routeAfter.recordToken`）；
+- 兑换已上账、收过佣金、买入的正是下一环节发送的资产、入账到签署下一环节的账户，并且交付的数量不少于下一环节发送的数量；跨链兑换仍在等待存款、收过佣金，且 USDT0 桥恰好付款到它的存款地址，交付的数量不超过它接收的数量；
+- 付款的环节创建不超过 30 分钟（`ROUTE_LEG_WINDOW_MS`）；
+- 每个付款的环节对每种环节只能被接续一次（`route_leg`）：从同一账户、以同一序列号重建的桥会替换原记录，因为两笔交易中只有一笔能上账。
+- 在一笔兑换成 USDT0 之后，USDT0 桥和跨链兑换只有作为同一条路由才一起免佣金：跨链兑换一旦开启，桥必须付款到它的存款地址；在桥之后开启的跨链兑换自付佣金。
+
+其他情况一律返回 `route_leg_refused`（400；若已有其他环节接续则为 409），绝不改为收费：调用方展示的是一次佣金。USDT0 桥付款到存款地址后跨链兑换被退款时，该路由不收任何佣金。
 
 ## 隐私支付（Stellar 上的保密金额）
 
@@ -1914,6 +1983,22 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 - **受保护付款同样遵守 DeFindex 的规则**：Trustless Work 构建的每个 envelope 在被记录或签名之前都会经过检查，其 submit 只转发这些记录（见*受保护付款（Trustless Work）*）。其买家路由是原生插件中唯一不需要 API key 的路由组。
 
 ## 升级 — 破坏性变更与部署说明
+
+### Cosmos Explorer：已登录用户的钱包和活动
+
+- **新路由 `GET /v1/explorer/account`**（`@Public()`，预算 `explorer:account`：每个客户端地址每分钟 300 次），供 Cosmos Explorer 的服务器调用。它不接受 API key：它的授权来自 `Authorization: Bearer` 中 explorer 自己的 OIDC 访问令牌，并在本服务内校验（仅 RS256，签名密钥须由 issuer 的 JWKS 发布，`iss` 完全一致，`aud` 等于 `EXPLORER_OIDC_CLIENT_ID`，`exp` 和 `nbf` 允许 30 s 偏差）。它以 `Cache-Control: no-store` 返回 `wallets`（该 Cosmos Wallet 账户的钱包，每个网络和地址一条）和 `activity`（最近 50 个事件）。新增错误码：`invalid_token`（401，任何令牌问题都返回它，不带细节）和 `explorer_link_disabled`（503）。
+- **账户只按令牌中的 email 查找，且仅当令牌写明 `email_verified: true` 时。** 其他任何令牌，无论多么真实，都只得到空列表；没有任何回退。活动只包括该账户自己的 consumer（`cosmos_wallet_<id>`）写下的记录：所有链上的 swap、跨链 swap、USDT0 转账、payment intent、流动性操作、它发起的 P2P 会话以及它的受保护付款。其他 consumer 的记录即使写着它的某个地址也不包括在内，因为任何人都能输入一个地址。
+- **配置前保持关闭：** 同时设置 `EXPLORER_OIDC_ISSUER` 和 `EXPLORER_OIDC_CLIENT_ID`。explorer 的服务器直接调用本服务，因此不新增网关路由；它应在 `X-Forwarded-For` 中带上访问者的地址，否则所有访问者共用 explorer 主机的预算。无需迁移。
+
+### 串联路由：只收一次佣金，一张新表
+
+- **迁移 `20261208000000_route_leg`** 创建 `route_leg`。在新构建提供服务前运行 `migrate deploy`。
+- **新增可选字段，不使用时一切照旧：** `POST /v1/cctp/quote`、`POST /v1/usdt0/quote` 和 `POST /v1/cross-chain-swaps/quote` 上的 `routeLeg`；`POST /v1/cctp/transfers`、`POST /v1/usdt0/transfers` 和 `POST /v1/cross-chain-swaps` 上的 `routeAfter`，此时不收佣金（见 *串联路由：只收一次佣金*）。新错误码 `route_leg_refused`（400、409）。
+
+### USDC 桥：新模块，无数据表
+
+- **新路由**（`swaps:read` / `swaps:write`，接受共享公钥）：`GET /v1/cctp/routes`、`POST /v1/cctp/quote`、`POST /v1/cctp/transfers`、`POST /v1/cctp/transfers/submit` 和 `GET /v1/cctp/transfers/{hash}`。新预算：`cctp:quote`（每分钟 60 次）、`cctp:create` 和 `cctp:submit`（每分钟 20 次）、`cctp:status`（每分钟 120 次）。
+- **无需迁移，无需配置：**`CCTP_IRIS_API_URL` 和 `CCTP_IRIS_TIMEOUT_MS` 均为可选，网关现有的路由已覆盖 `/v1/cctp/*`。套餐佣金付给 `STELLAR_SWAP_FEE_WALLET`，它必须信任 USDC；否则带佣金的转账返回 `503 misconfigured`。
 
 ### 钱包应用：一个新模块、四张表、按 realm 划分的账户和两个新 scope
 
@@ -2698,6 +2783,8 @@ curl -H "X-Gateway-Secret: $APISIX_GATEWAY_SECRET" -H "X-Consumer-Username: ops"
 | `STELLAR_HORIZON_URL_TESTNET` | 否 | `https://horizon-testnet.stellar.org` | 测试网 Horizon 基础 URL |
 | `STELLAR_RPC_URL_MAINNET` | 否 | `https://soroban-rpc.mainnet.stellar.gateway.fm` | USDT0 转账使用的 Stellar 主网 Soroban RPC（使用前校验 passphrase）。公共端点有速率限制：生产环境请使用服务商的端点 |
 | `USDT0_FEE_WRAPPER` | USDT0 上的商户手续费需要 | — | 已部署并绑定到 USDT0 的 OFT 与代币的 `contracts/soroban/usdt0-fee-wrapper`。未设置时，带商户手续费的 USDT0 转账返回 `merchant_fee_unsupported`；未运行固定 wasm 或绑定到其他合约的地址返回 `503 misconfigured`。它也承载套餐佣金；未设置时 USDT0 转账不收取佣金。 |
+| `CCTP_IRIS_API_URL` | 否 | `https://iris-api.circle.com` | Circle 的证明 API（Iris），用于 USDC 桥的费用和转账状态。公开，无需密钥 |
+| `CCTP_IRIS_TIMEOUT_MS` | 否 | `10000` | 每次 Iris 请求的超时，单位毫秒 |
 | `SOLANA_RPC_URL_MAINNET` | 否 | `https://api.mainnet-beta.solana.com` | `prod` 密钥使用的 Solana RPC（mainnet-beta；使用前校验 genesis hash）。公共端点有速率限制：生产环境请使用服务商的端点 |
 | `SOLANA_RPC_URL_DEVNET` | 否 | `https://api.devnet.solana.com` | `dev` 密钥使用的 Solana RPC（devnet） |
 | `SOLANA_RPC_TIMEOUT_MS` | 否 | `10000` | 单次 Solana RPC 调用的时间预算（毫秒） |
@@ -2787,6 +2874,8 @@ curl -H "X-Gateway-Secret: $APISIX_GATEWAY_SECRET" -H "X-Consumer-Username: ops"
 | `ELDORADO_TIMEOUT_MS` | 否 | `10000` | 对 P2P 市场单次调用的预算（ms） |
 | `ELDORADO_WEBHOOK_JWKS_URL_MAINNET` | 否 | `https://api.eldorado.io/api/.well-known/jwks.json` | P2P 市场发布其主网订单 webhook 签名密钥的位置（`POST /v1/onramp/p2p/webhooks`） |
 | `ELDORADO_WEBHOOK_JWKS_URL_TESTNET` | 否 | `https://api-testnet.eldorado.io/api/.well-known/jwks.json` | 沙盒的同一项 |
+| `EXPLORER_OIDC_ISSUER` | 否 | — | Cosmos Explorer 自己的 OIDC issuer，必须与其 discovery 文档所写完全一致，且使用 https（Authentik 的以斜杠结尾）。与 `EXPLORER_OIDC_CLIENT_ID` 一起开启 `GET /v1/explorer/account`，该路由用 issuer 的 JWKS 校验 explorer 的 RS256 访问令牌。两者都设或都不设（否则启动时拒绝）；未设置时该路由返回 `503 explorer_link_disabled` |
+| `EXPLORER_OIDC_CLIENT_ID` | 与 issuer 一起 | — | explorer 的 OIDC client id：访问令牌的 `aud` 必须与之完全相同 |
 | `KOYWE_API_URL` | 否 | `https://api.koywe.com` | 银行转账合作方的生产 API（`public` 网络的收款） |
 | `KOYWE_API_KEY` | 主网银行转账需要 | — | 合作方的 API 密钥；与 `KOYWE_SECRET`、`KOYWE_ORGANIZATION_ID` 和 `KOYWE_WEBHOOK_SECRET` 一起开启主网银行转账 |
 | `KOYWE_SECRET` | 与 API 密钥一起 | — | 该 API 密钥的 secret |

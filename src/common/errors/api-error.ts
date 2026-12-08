@@ -126,6 +126,16 @@ export enum ApiErrorCode {
    */
   MerchantFeeUnsupported = 'merchant_fee_unsupported',
 
+  // --- chained routes ---------------------------------------------------------
+  /**
+   * `routeAfter` names a leg this one does not continue: not this account's, not
+   * finished or no longer open, another asset or account, more than it delivers,
+   * past the window, one that paid no commission (400); or another leg of the
+   * same kind already continued it (409). Refused, never charged instead: the
+   * caller showed a price with one commission.
+   */
+  RouteLegRefused = 'route_leg_refused',
+
   // --- provider / upstream --------------------------------------------------
   ProviderError = 'provider_error',
   ProviderUnavailable = 'provider_unavailable',
@@ -427,6 +437,17 @@ export enum ApiErrorCode {
   OrderNotPayable = 'order_not_payable',
   /** The order was already paid, or ended, so it cannot be cancelled. */
   OrderNotCancellable = 'order_not_cancellable',
+
+  // --- Cosmos Explorer (the explorer's own sign-in) --------------------------
+  /**
+   * The explorer's bearer token is missing, malformed, signed by the wrong key
+   * or algorithm, for another issuer or audience, or out of its lifetime. One
+   * code for all of them on purpose: which check failed is not the caller's to
+   * learn.
+   */
+  InvalidToken = 'invalid_token',
+  /** This deployment has no explorer sign-in configured, so the route is off. */
+  ExplorerLinkDisabled = 'explorer_link_disabled',
 
   // --- service --------------------------------------------------------------
   Misconfigured = 'misconfigured',

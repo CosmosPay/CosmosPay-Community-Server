@@ -17,6 +17,7 @@ import {
   type CrossChainNetworkId,
 } from '@/cross-chain-swaps/cross-chain-swaps.constants';
 import { IsCrossChainAddress } from '@/cross-chain-swaps/is-cross-chain-address.validator';
+import { RouteLegFlag } from '@/route-legs/dto/route-after.dto';
 
 /**
  * A cross-chain swap request: sell `amount` of `originAsset` on `originChain`,
@@ -124,4 +125,7 @@ export class QuoteCrossChainSwapDto {
   @ValidateNested()
   @Type(() => MerchantFeeDto)
   merchantFee?: MerchantFeeDto;
+
+  @RouteLegFlag()
+  routeLeg?: boolean;
 }

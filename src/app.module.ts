@@ -18,9 +18,11 @@ import { SwapsModule } from '@/swaps/swaps.module';
 import { CrossChainSwapsModule } from '@/cross-chain-swaps/cross-chain-swaps.module';
 import { ZkPaymentsModule } from '@/zk-payments/zk-payments.module';
 import { Usdt0Module } from '@/usdt0/usdt0.module';
+import { CctpModule } from '@/cctp/cctp.module';
 import { WalletAppsApiModule } from '@/wallet-apps/wallet-apps-api.module';
 import { CheckoutSessionsModule } from '@/checkout-sessions/checkout-sessions.module';
 import { EasyRecoveryModule } from '@/easy-recovery/easy-recovery.module';
+import { ExplorerModule } from '@/explorer/explorer.module';
 import { AssetsModule } from '@/assets/assets.module';
 import { PublicKeyModule } from '@/public-key/public-key.module';
 import { LiquidityPoolsModule } from '@/liquidity-pools/liquidity-pools.module';
@@ -106,6 +108,14 @@ import { NativePluginsModule } from '@/native-plugins/native-plugins.module';
     // A developer's app that signs its own users in with the wallet sign-in
     // (/v1/wallet-apps). Last, so the spec's existing paths keep their order.
     WalletAppsApiModule,
+    // USDC from Stellar to native USDC elsewhere through the USDC bridge
+    // (Circle's CCTP V2 and its forwarding service), mainnet only (/v1/cctp).
+    // Last, so the spec's existing paths keep their order.
+    CctpModule,
+    // What the Cosmos Explorer reads about the person signed in to it
+    // (/v1/explorer/account), behind the explorer's own access token. Last, so
+    // the spec's existing paths keep their order.
+    ExplorerModule,
   ],
   providers: [
     // Persist a RequestLog row per request (powers the API logs view).

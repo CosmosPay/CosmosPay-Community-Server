@@ -96,6 +96,10 @@ src/
                                   a treasury, cUSD and treasury-setup script support
   usdt0/                          USDT0 from Stellar to EVM networks through LayerZero's OFT: routes, quote,
                                   build + relay the Soroban `send`, status from the ledger and LayerZero Scan
+  cctp/                           USDC from Stellar through Circle CCTP V2 + Forwarding Service: routes, quote,
+                                  build + relay the router `exec` (commission, approve, burn), status from Iris
+  route-legs/                     chained routes charge the plan commission once: a later leg names the leg that
+                                  paid (`routeAfter`), checked against it and claimed once (`route_leg`)
   zk-payments/                    private payments: confidential transfers on Cosmos Pay's token, verified on-chain;
                                   the confidential token SDK is loaded only by confidential-sdk.ts
   liquidity-pools/                AMM deposit/withdraw, pool + position reads, cost basis + commission on gain
@@ -108,6 +112,8 @@ src/
   public-key/                     GET /v1/public-key: the shared public key, keyless
   easy-recovery/                  moving a wallet between two devices: a five-minute mailbox for the wallet sealed
                                   to the new device's key, released once to the code on the old device's screen
+  explorer/                       GET /v1/explorer/account: the Cosmos Wallet wallets and latest activity of the
+                                  person signed in to the Cosmos Explorer, behind the explorer's own access token
   wallet-apps/                    wallet apps: किसी organization के अपने apps, जो अपने users को wallet sign-in से
                                   sign in कराते हैं (registry, origins, हर app के users, identity tokens और उनका key set)
   mailer/                         this service's own sender (SMTP): sign-in, recovery and receipt mail
@@ -173,6 +179,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | Swaps             | `/v1/swaps`              | Path-payment quote, unsigned XDR बनाना, signed XDR submit करना · Solana: Jupiter, Monad: Kuru Flow |
 | क्रॉस-चेन swaps | `/v1/cross-chain-swaps` | NEAR Intents के ज़रिए 35 networks के बीच (Stellar, Solana, Monad, EVM chains, Bitcoin और UTXO coins, ...): quote, deposit address, status |
 | USDT0             | `/v1/usdt0`              | LayerZero के ज़रिए Stellar से 21 EVM networks तक USDT0 (Ethereum पर native USDT), सिर्फ़ mainnet: quote, build, submit, status |
+| USDC bridge       | `/v1/cctp`               | Circle CCTP V2 के ज़रिए Stellar से 8 networks (EVM और Solana) पर native USDC, सिर्फ़ mainnet: quote, build, submit, status |
 | निजी भुगतान       | `/v1/zk-payments`        | Cosmos Pay के confidential token पर confidential payments (राशि on-chain छिपी रहती है, 0.18% commission), फ़िलहाल सिर्फ़ testnet |
 | निजी checkout     | `/v1/zk-checkout`        | निजी भुगतान में payer का हिस्सा: उसे पढ़ना, confirm करना, network setup (`@Public`) |
 | Liquidity pools   | `/v1/liquidity-pools`    | AMM deposit / withdraw, positions, लाभ पर कमीशन        |
@@ -187,6 +194,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | Aliases           | `/v1/aliases`            | क्लेम किए जा सकने वाले पेमेंट हैंडल: claim, resolve, recover |
 | Wallet sign-in    | `/v1/wallet`             | Google / GitHub / ईमेल कोड, और एन्क्रिप्टेड seed बैकअप |
 | Easy recovery     | `/v1/wallet/easy-recovery` | पाँच मिनट के ऐसे mailbox के ज़रिए wallet को दो devices के बीच ले जाना जिसे यह service खोल नहीं सकती |
+| Explorer | `/v1/explorer` | Cosmos Explorer में sign in किए व्यक्ति के Cosmos Wallet wallets और हाल की activity, explorer के अपने access token के पीछे (`@Public`) |
 | Wallet apps       | `/v1/wallet-apps`        | आपका अपना app अपने users को wallet sign-in (non-custodial) से sign in कराता है: registry, users, identity token keys |
 | एसेट्स            | `/v1/assets`             | प्रति नेटवर्क चुनी हुई एसेट रजिस्ट्री                   |
 | पब्लिक key         | `/v1/public-key`         | साझा public API key, बिना key के दी जाती है (`@Public`) |
@@ -265,6 +273,7 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | DELETE | `/v1/customers/{id}` | `customers:write` |  |
 | POST | `/v1/customers/{id}/wallets` | `customers:write` |  |
 | DELETE | `/v1/customers/{id}/wallets/{walletId}` | `customers:write` |  |
+| GET | `/v1/explorer/account` | कोई नहीं, `@Public()`: explorer का अपना bearer token, हर client address का अपना budget |  |
 | GET | `/v1/health/liveness` | कोई नहीं — `@Public()` |  |
 | GET | `/v1/health/readiness` | कोई नहीं — `@Public()` |  |
 | GET | `/v1/kyc/bank-details` | `kyc:read` |  |
@@ -444,6 +453,11 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | POST | `/v1/usdt0/transfers` | `swaps:write` | ✓ |
 | GET | `/v1/usdt0/transfers/{id}` | `swaps:read` | ✓ |
 | POST | `/v1/usdt0/transfers/{id}/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/routes` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/quote` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/transfers` | `swaps:write` | ✓ |
+| POST | `/v1/cctp/transfers/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/transfers/{hash}` | `swaps:read` | ✓ |
 | GET | `/v1/wallet-apps` | `wallet-apps:read` |  |
 | POST | `/v1/wallet-apps` | `wallet-apps:write` |  |
 | GET | `/v1/wallet-apps/jwks/{id}` | कोई नहीं, `@Public()`, हर client address का अपना budget |  |
@@ -1342,6 +1356,9 @@ where: { id, consumer: { apisixUsername: consumer.username } }
 | `POST /v1/usdt0/transfers` | एक unsigned transaction बनाता है जिसे caller sign करता है; दोहराया गया `Idempotency-Key` तभी जवाब पाता है जब request मेल खाए |
 | `POST /v1/usdt0/transfers/:id/submit` | caller द्वारा signed transaction broadcast करता है, यह जाँचने के बाद कि वह उसी transfer का है और उस पर signature है; transfer का `X-Record-Token` चाहिए; rate limited |
 | `GET /v1/usdt0/transfers/:id` | एक transfer, उसकी id और उसके record token से, जैसे swap के लिए |
+| `GET /v1/cctp/routes` \| `POST /v1/cctp/quote` | Route catalogue और Circle की fee table से एक quote; request के शुद्ध functions |
+| `POST /v1/cctp/transfers` \| `POST /v1/cctp/transfers/submit` | एक unsigned transaction बनाता है जिसे caller sign करता है; submit सिर्फ़ उसी consumer के लिए बना transaction relay करता है (उसका `submitToken`); rate limited |
+| `GET /v1/cctp/transfers/{hash}` | Public ledger और attestation data, transaction hash से पढ़ा गया |
 | `POST /v1/liquidity-pools/deposit` \| `withdraw` | unsigned envelopes बनाते हैं |
 | `POST /v1/liquidity-pools/operations/:id/submit` | caller द्वारा signed envelope broadcast करता है, swap submit जैसी ही जाँच के तहत; rate limited |
 | `GET /v1/liquidity-pools` \| `/:poolId` \| `/positions` | Horizon से पढ़ा गया सार्वजनिक on-chain डेटा |
@@ -1875,6 +1892,66 @@ address (`429 rate_limited`)। साझा public key list को छोड़
 | `GET /v1/usdt0/transfers` | `swaps:read` | Consumer के transfers (साझा public key पर नहीं) |
 | `GET /v1/usdt0/transfers/{id}` | `swaps:read` | एक transfer, ledger और LayerZero Scan से refresh किया गया |
 | `POST /v1/usdt0/transfers/{id}/submit` | `swaps:write` | Signed transaction relay करें और ledger का इंतज़ार करें: `SUBMITTED`, guid के साथ |
+
+## Stellar से USDC (USDC bridge, Circle CCTP)
+
+`/v1/cctp` Stellar से USDC को Ethereum, Arbitrum, Avalanche, Base, Monad, Optimism,
+Polygon और Solana पर **native USDC** के रूप में भेजता है, Circle के Cross-Chain Transfer
+Protocol (CCTP V2) और उसकी Forwarding Service के ज़रिए: USDC Stellar पर burn होता है,
+Circle burn को attest करता है, और Circle का relayer destination पर mint करता है और अपनी
+fee mint हुई रकम में से लेता है, इसलिए वहाँ कुछ sign या pay नहीं करना पड़ता। Holder एक ही
+Soroban transaction sign करता है: Creit Tech का immutable router
+(`CBZV3HBP672BV7FF3ZILVT4CNPW3N5V2WTJ2LAGOAYW5R7L2D5SLUDFZ`) `exec` चलाता है, जिसमें
+plan commission का `USDC.transfer`, TokenMessengerMinter
+(`CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL`) को ठीक burn जितना `approve`
+और `deposit_for_burn_with_hook` होते हैं। Simulation जो authorization record करता है वह
+ठीक यही tree होना चाहिए, वरना कुछ नहीं दिया जाता। Circle में register करने को कुछ नहीं और
+कोई key नहीं: attestation API (Iris, `CCTP_IRIS_API_URL`) public है।
+
+```
+routes → quote → create (unsigned XDR + submitToken) → the holder signs
+       → POST /transfers/submit → GET /transfers/{hash}: attesting → forwarding → complete
+```
+
+**सिर्फ़ mainnet**, USDT0 की तरह: `dev` key routes को `available: false` के साथ पढ़ती है
+और बाकी सब जगह `400 network_unsupported` पाती है। **Fees:** USDC में plan commission
+(swaps की तरह, `STELLAR_SWAP_FEE_WALLET` को, जिसे USDC पर trust होना चाहिए), burn में से
+Circle का `maxFee` (उसकी forwarding fee और protocol fee; Circle पूरा charge कर सकता है,
+इसलिए `amountReceived` सबसे खराब स्थिति है), और XLM में Stellar network fee। Stellar के
+USDC में 7 decimals हैं और CCTP 6 ले जाता है, इसलिए 7वाँ decimal account में `dust` के रूप
+में रहता है। Solana recipient एक wallet address है: USDC उसके USDC token account में mint
+होता है, और जब वह account अभी मौजूद नहीं होता तो hook relayer से उसे खोलने को कहता है
+(`recipientSetup`, जिसकी लागत ज़्यादा है)।
+
+**Stateless.** कोई table नहीं: transfer को उसके Stellar transaction hash से, Iris और
+ledger से follow किया जाता है। Submit सिर्फ़ वही transaction relay करता है जो इस service ने
+उसी consumer के लिए बनाया: create `submitToken` लौटाता है, consumer और hash का HMAC,
+`APISIX_GATEWAY_SECRET` से derived key के साथ, और submit बाकी सब मना करता है। वह secret
+rotate करने से अभी तक submit न हुए transactions के tokens invalid हो जाते हैं। Iris 35
+requests प्रति second से ऊपर किसी address को block करता है, इसलिए उसके जवाब कुछ seconds
+तक दोबारा इस्तेमाल होते हैं।
+
+### USDC bridge routes
+
+| Route | Scope | मकसद |
+| --- | --- | --- |
+| `GET /v1/cctp/routes` | `swaps:read` | Stellar से USDC जिन networks तक पहुँचता है, उनके domains और tokens के साथ |
+| `POST /v1/cctp/quote` | `swaps:read` | Commission, burn, Circle की fee ceiling और सबसे खराब स्थिति में क्या पहुँचता है; कुछ persist नहीं करता |
+| `POST /v1/cctp/transfers` | `swaps:write` | Unsigned router transaction और उसका `submitToken`; `maxFee` बढ़ी हुई fee को मना करता है (`quote_expired`) |
+| `POST /v1/cctp/transfers/submit` | `swaps:write` | Signed transaction को उसके `submitToken` के साथ relay करना और ledger के लिए 30 seconds तक इंतज़ार |
+| `GET /v1/cctp/transfers/{hash}` | `swaps:read` | Transfer कहाँ है, Circle की attestation API और ledger के हिसाब से |
+
+### जुड़े हुए routes: एक ही commission
+
+जो route कई legs को जोड़ता है, वह plan commission सिर्फ़ एक बार लेता है, उस leg पर जो सबसे पहले चलता है: Stellar पर USDC में swap, फिर USDC bridge; Stellar पर USDT0 में swap, फिर USDT0 bridge और वह cross-chain swap जिसे यह bridge भुगतान करता है; या, Stellar पर पहले से मौजूद USDT0 से, cross-chain swap, फिर वह USDT0 bridge जो उसके deposit address को भुगतान करता है। बाद वाले leg का quote `routeLeg: true` के साथ लिया जाता है (कोई commission नहीं और कुछ जाँचा नहीं जाता: quote कुछ नहीं हिलाता) और उसे `routeAfter` के साथ बनाया जाता है, जो उस leg का नाम देता है जिसने भुगतान किया। तब वह बिना commission के बनता है, जब `src/route-legs/` जाँच लेता है कि वह उसी leg को आगे बढ़ाता है:
+
+- leg caller का अपना है, mainnet पर, और shared public key के साथ उसका नाम उसके record token के साथ दिया जाता है (`routeAfter.recordToken`);
+- swap ledger तक पहुँचा, उसने commission लिया, वह asset खरीदा जो अगला leg भेजता है, उस account को credit किया जो उसे sign करता है, और कम से कम उतना दिया जितना वह भेजता है; cross-chain swap अभी भी अपने deposit का इंतज़ार कर रहा है, उसने commission लिया, और USDT0 bridge ठीक उसके deposit address को भुगतान करता है, और उतने से ज़्यादा नहीं देता जितना वह swap लेता है;
+- भुगतान करने वाला leg ज़्यादा से ज़्यादा 30 मिनट पुराना है (`ROUTE_LEG_WINDOW_MS`);
+- भुगतान करने वाला हर leg हर तरह के leg के लिए एक बार आगे बढ़ाया जाता है (`route_leg`): उसी account से उसी sequence number पर दोबारा बना bridge अपना claim बदल देता है, क्योंकि दोनों transactions में से सिर्फ़ एक ही ledger तक पहुँच सकता है।
+- USDT0 में एक swap के बाद, USDT0 bridge और cross-chain swap सिर्फ़ एक ही route के रूप में साथ में commission से छूटते हैं: cross-chain swap खुलने के बाद bridge को उसका deposit address ही pay करना होगा, और bridge के बाद खोला गया cross-chain swap अपना commission ख़ुद देता है।
+
+बाकी सब `route_leg_refused` है (400, या 409 जब कोई दूसरा leg उसे पहले ही आगे बढ़ा चुका हो), उसकी जगह कभी charge नहीं: caller ने एक ही commission दिखाया। USDT0 bridge के deposit भुगतान के बाद refund हुआ cross-chain swap उस route को बिना commission के छोड़ देता है।
 
 ## निजी भुगतान (Stellar पर गोपनीय राशियाँ)
 
@@ -2839,6 +2916,22 @@ seal होती हैं और कभी लौटाई नहीं जा
   plugins का अकेला route group हैं जो कोई API key नहीं लेता।
 
 ## अपग्रेड — breaking changes और deploy नोट्स
+
+### Cosmos Explorer: sign in किए व्यक्ति के wallets और activity
+
+- **नया route `GET /v1/explorer/account`** (`@Public()`, budget `explorer:account`: हर client address के लिए एक मिनट में 300) Cosmos Explorer के server के लिए। यह कोई API key नहीं लेता: इसकी authority `Authorization: Bearer` में explorer का अपना OIDC access token है, जिसे यहीं जाँचा जाता है (केवल RS256, ऐसी key जो issuer का JWKS प्रकाशित करता है, सटीक `iss`, `aud` बराबर `EXPLORER_OIDC_CLIENT_ID`, `exp` और `nbf` 30 s की छूट के साथ)। यह `Cache-Control: no-store` के साथ `wallets` (Cosmos Wallet account के wallets, हर network और address पर एक) और `activity` (उसके आख़िरी 50 events) लौटाता है। नए error codes: `invalid_token` (401, token की हर समस्या के लिए, बिना detail के) और `explorer_link_disabled` (503)।
+- **account token के email से ढूँढा जाता है, और केवल तब जब token `email_verified: true` कहता है।** कोई भी दूसरा token, चाहे कितना भी असली हो, खाली lists पाता है; कोई fallback नहीं है। activity केवल वही है जो account के अपने consumer (`cosmos_wallet_<id>`) ने लिखा: हर chain पर swaps, cross-chain swaps, USDT0 transfers, payment intents, liquidity operations, उसके खोले P2P sessions और उसके protected payments। दूसरे consumers की वे rows जो बस उसके किसी address का नाम लेती हैं, बाहर रहती हैं, क्योंकि address कोई भी टाइप कर सकता है।
+- **configure होने तक बंद:** `EXPLORER_OIDC_ISSUER` और `EXPLORER_OIDC_CLIENT_ID` साथ में सेट करें। explorer का server service को सीधे call करता है, इसलिए कोई gateway route नहीं जुड़ता; उसे visitor का address `X-Forwarded-For` में भेजना चाहिए, वरना सभी visitors explorer host का budget साझा करते हैं। कोई migration नहीं।
+
+### जुड़े हुए routes: एक ही commission, एक नई table
+
+- **Migration `20261208000000_route_leg`** `route_leg` बनाता है। नया build serve करने से पहले `migrate deploy` चलाएँ।
+- **नए optional fields, उनके बिना कुछ नहीं बदलता:** `POST /v1/cctp/quote`, `POST /v1/usdt0/quote` और `POST /v1/cross-chain-swaps/quote` पर `routeLeg`; `POST /v1/cctp/transfers`, `POST /v1/usdt0/transfers` और `POST /v1/cross-chain-swaps` पर `routeAfter`, जो तब कोई commission नहीं लेते (देखें *जुड़े हुए routes: एक ही commission*)। नया error code `route_leg_refused` (400, 409)।
+
+### USDC bridge: नया module, कोई table नहीं
+
+- **नए routes** (`swaps:read` / `swaps:write`, shared public key admitted): `GET /v1/cctp/routes`, `POST /v1/cctp/quote`, `POST /v1/cctp/transfers`, `POST /v1/cctp/transfers/submit` और `GET /v1/cctp/transfers/{hash}`। नए budgets: `cctp:quote` (60 प्रति मिनट), `cctp:create` और `cctp:submit` (20 प्रति मिनट), `cctp:status` (120 प्रति मिनट)।
+- **कोई migration नहीं, configure करने को कुछ नहीं:** `CCTP_IRIS_API_URL` और `CCTP_IRIS_TIMEOUT_MS` optional हैं, और gateway का मौजूदा route पहले से `/v1/cctp/*` serve करता है। Plan commission `STELLAR_SWAP_FEE_WALLET` को जाती है, जिसे USDC पर trust होना चाहिए; वरना commission वाला transfer `503 misconfigured` लौटाता है।
 
 ### Wallet apps: एक नया module, चार tables, हर realm के अपने accounts और दो नए scopes
 
@@ -4001,6 +4094,8 @@ type दोबारा बनाए बिना enum value drop नहीं �
 | `STELLAR_HORIZON_URL_TESTNET` | नहीं | `https://horizon-testnet.stellar.org` | Testnet Horizon का base URL |
 | `STELLAR_RPC_URL_MAINNET` | नहीं | `https://soroban-rpc.mainnet.stellar.gateway.fm` | USDT0 transfers के लिए Stellar mainnet का Soroban RPC (उपयोग से पहले passphrase जाँचा जाता है)। सार्वजनिक endpoint rate limited है: production में किसी प्रदाता का उपयोग करें |
 | `USDT0_FEE_WRAPPER` | USDT0 पर मर्चेंट फ़ीस के लिए | — | USDT0 के OFT और token से बँधा deployed `contracts/soroban/usdt0-fee-wrapper`। इसके बिना मर्चेंट फ़ीस वाला USDT0 transfer `merchant_fee_unsupported` लौटाता है; जो contract pinned wasm नहीं चलाता या किसी और से बँधा है, वह `503 misconfigured` लौटाता है। यह plan commission भी ले जाता है; इसके बिना USDT0 transfers पर कोई commission नहीं लगता। |
+| `CCTP_IRIS_API_URL` | नहीं | `https://iris-api.circle.com` | Circle की attestation API (Iris), USDC bridge की fees और transfer status के लिए। Public, कोई key नहीं |
+| `CCTP_IRIS_TIMEOUT_MS` | नहीं | `10000` | हर Iris request का timeout, milliseconds में |
 | `SOLANA_RPC_URL_MAINNET` | नहीं | `https://api.mainnet-beta.solana.com` | `prod` कुंजियों के लिए Solana RPC (mainnet-beta; उपयोग से पहले genesis hash जाँचा जाता है)। सार्वजनिक endpoint rate-limited है: production में किसी प्रदाता का उपयोग करें |
 | `SOLANA_RPC_URL_DEVNET` | नहीं | `https://api.devnet.solana.com` | `dev` कुंजियों के लिए Solana RPC (devnet) |
 | `SOLANA_RPC_TIMEOUT_MS` | नहीं | `10000` | एक Solana RPC कॉल का बजट (ms) |
@@ -4090,6 +4185,8 @@ type दोबारा बनाए बिना enum value drop नहीं �
 | `ELDORADO_TIMEOUT_MS` | नहीं | `10000` | P2P marketplace को एक call का budget (ms) |
 | `ELDORADO_WEBHOOK_JWKS_URL_MAINNET` | नहीं | `https://api.eldorado.io/api/.well-known/jwks.json` | वह जगह जहाँ P2P marketplace उन keys को publish करता है जिनसे उसके mainnet order webhooks signed होते हैं (`POST /v1/onramp/p2p/webhooks`) |
 | `ELDORADO_WEBHOOK_JWKS_URL_TESTNET` | नहीं | `https://api-testnet.eldorado.io/api/.well-known/jwks.json` | sandbox के लिए वही |
+| `EXPLORER_OIDC_ISSUER` | नहीं | — | Cosmos Explorer का अपना OIDC issuer, ठीक वैसा जैसा उसका discovery document बताता है, https पर (Authentik का issuer slash पर खत्म होता है)। `EXPLORER_OIDC_CLIENT_ID` के साथ यह `GET /v1/explorer/account` चालू करता है, जो explorer के RS256 access tokens को issuer के JWKS से जाँचता है। दोनों या कोई नहीं (वरना boot मना कर देता है); सेट न हो तो route `503 explorer_link_disabled` देता है |
+| `EXPLORER_OIDC_CLIENT_ID` | issuer के साथ | — | explorer का OIDC client id: access token का `aud` ठीक यही होना चाहिए |
 | `KOYWE_API_URL` | नहीं | `https://api.koywe.com` | Bank transfer partner की production API (`public` network के charges) |
 | `KOYWE_API_KEY` | mainnet पर bank transfers के लिए | — | Partner की API key; `KOYWE_SECRET`, `KOYWE_ORGANIZATION_ID` और `KOYWE_WEBHOOK_SECRET` के साथ mainnet पर bank transfers चालू करती है |
 | `KOYWE_SECRET` | API key के साथ | — | उस API key का secret |

@@ -11,6 +11,9 @@ export type UpstreamProvider =
   | 'Solana swap route'
   | 'Monad swap route'
   | 'Soroban RPC'
+  // The USDC bridge's attestation API (fee table, message status), by what it
+  // is: the published contract never names the providers Cosmos Pay is built on.
+  | 'USDC bridge'
   | 'Vault protocol'
   | 'Protected-payments service'
   // The `eldorado` plugin's marketplace, by what it is: the published contract

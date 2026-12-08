@@ -211,6 +211,14 @@ export const API_ERROR_CASES: Readonly<Record<ApiErrorCode, ApiErrorCase>> = {
       'A merchant fee is not available on monad swaps on this deployment: the Monad swap route takes one referrer fee per swap and the plan commission uses it, and this deployment has no merchant fee router configured.',
     path: '/v1/swaps',
   },
+  [ApiErrorCode.RouteLegRefused]: {
+    statuses: [400, 409],
+    summary:
+      'routeAfter names no earlier leg of this route that paid the commission',
+    message:
+      'routeAfter does not name a leg this one continues: the swap must be a finished swap of this account into USDC.',
+    path: '/v1/cctp/transfers',
+  },
   [ApiErrorCode.TransactionRejected]: {
     statuses: [400],
     summary: 'The submitted transaction does not do what the route needs',
@@ -834,6 +842,20 @@ export const API_ERROR_CASES: Readonly<Record<ApiErrorCode, ApiErrorCase>> = {
     message:
       'This order is confirming: only an order you have not paid yet can be cancelled.',
     path: '/v1/payment-links/fiat/cmh4x2k9a0001l70g8v5q3z2w/direct/orders/0b8f4c6e-2a71-4c1e-9d3b-5f7a8e9c1d20/cancel',
+  },
+
+  // --- Cosmos Explorer -------------------------------------------------------
+  [ApiErrorCode.InvalidToken]: {
+    statuses: [401],
+    summary: 'The bearer token is missing, invalid or expired',
+    message: 'The access token is missing, invalid or expired. Sign in again.',
+    path: '/v1/explorer/account',
+  },
+  [ApiErrorCode.ExplorerLinkDisabled]: {
+    statuses: [503],
+    summary: 'This deployment does not serve the explorer account read',
+    message: 'The explorer account link is not enabled on this deployment.',
+    path: '/v1/explorer/account',
   },
 
   // --- service --------------------------------------------------------------

@@ -98,6 +98,10 @@ src/
                                   a treasury, cUSD and treasury-setup script support
   usdt0/                          USDT0 from Stellar to EVM networks through LayerZero's OFT: routes, quote,
                                   build + relay the Soroban `send`, status from the ledger and LayerZero Scan
+  cctp/                           USDC from Stellar through Circle CCTP V2 + Forwarding Service: routes, quote,
+                                  build + relay the router `exec` (commission, approve, burn), status from Iris
+  route-legs/                     chained routes charge the plan commission once: a later leg names the leg that
+                                  paid (`routeAfter`), checked against it and claimed once (`route_leg`)
   zk-payments/                    private payments: confidential transfers on Cosmos Pay's token, verified on-chain;
                                   the confidential token SDK is loaded only by confidential-sdk.ts
   liquidity-pools/                AMM deposit/withdraw, pool + position reads, cost basis + commission on gain
@@ -110,6 +114,8 @@ src/
   public-key/                     GET /v1/public-key: the shared public key, keyless
   easy-recovery/                  moving a wallet between two devices: a five-minute mailbox for the wallet sealed
                                   to the new device's key, released once to the code on the old device's screen
+  explorer/                       GET /v1/explorer/account: the Cosmos Wallet wallets and latest activity of the
+                                  person signed in to the Cosmos Explorer, behind the explorer's own access token
   wallet-apps/                    apps de carteira: os apps próprios de uma organização, que fazem o login dos
                                   seus usuários com o login da carteira (registro, origens, usuários por app,
                                   tokens de identidade e o seu conjunto de chaves)
@@ -176,6 +182,7 @@ escopo. **Os schemas de requisição e resposta ficam no contrato OpenAPI gerado
 | Swaps             | `/v1/swaps`              | Cotação de path payment, montagem do XDR não assinado, envio do assinado · Solana via Jupiter, Monad via Kuru Flow |
 | Swaps entre redes | `/v1/cross-chain-swaps` | Entre 35 redes pela NEAR Intents (Stellar, Solana, Monad, redes EVM, Bitcoin e as moedas UTXO, ...): cotação, endereço de depósito, status |
 | USDT0             | `/v1/usdt0`              | USDT0 da Stellar para 21 redes EVM pela LayerZero (USDT nativo na Ethereum), somente mainnet: cotação, montagem, envio, status |
+| Ponte de USDC     | `/v1/cctp`               | USDC da Stellar para USDC nativo em 8 redes (EVM e Solana) pelo Circle CCTP V2, somente mainnet: cotação, montagem, envio, status |
 | Pagamentos privados | `/v1/zk-payments`        | Pagamentos confidenciais no token confidencial da Cosmos Pay (valor oculto on-chain, comissão de 0,18 %), por enquanto somente na testnet |
 | Checkout privado  | `/v1/zk-checkout`        | A metade de um pagamento privado que cabe a quem paga: lê-lo, confirmá-lo, a configuração da rede (`@Public`) |
 | Liquidity pools   | `/v1/liquidity-pools`    | Depósito / saque em AMM, posições, comissão sobre o ganho |
@@ -190,6 +197,7 @@ escopo. **Os schemas de requisição e resposta ficam no contrato OpenAPI gerado
 | Aliases           | `/v1/aliases`            | Handles de pagamento reivindicáveis: reivindicar, resolver, recuperar |
 | Login da carteira | `/v1/wallet` | Google / GitHub / código por e-mail, e o backup cifrado da seed |
 | Recuperação fácil | `/v1/wallet/easy-recovery` | Mover uma carteira entre dois dispositivos por uma caixa de correio de cinco minutos que este serviço não consegue abrir |
+| Explorer | `/v1/explorer` | As carteiras do Cosmos Wallet e a atividade recente de quem entrou no Cosmos Explorer, com o access token do próprio explorer (`@Public`) |
 | Apps de carteira | `/v1/wallet-apps` | O seu próprio app faz o login dos seus usuários com o login da carteira (não custodial): registro, usuários, chaves dos tokens de identidade |
 | Ativos            | `/v1/assets`             | Registro curado de ativos por rede                       |
 | Chave pública     | `/v1/public-key`         | A API key pública compartilhada, servida sem chave (`@Public`) |
@@ -269,6 +277,7 @@ console chega até ela. Os caminhos usam a forma `{param}` do OpenAPI.
 | DELETE | `/v1/customers/{id}` | `customers:write` |  |
 | POST | `/v1/customers/{id}/wallets` | `customers:write` |  |
 | DELETE | `/v1/customers/{id}/wallets/{walletId}` | `customers:write` |  |
+| GET | `/v1/explorer/account` | nenhum, `@Public()`: o bearer token do próprio explorer, orçamento por endereço de cliente |  |
 | GET | `/v1/health/liveness` | nenhum — `@Public()` |  |
 | GET | `/v1/health/readiness` | nenhum — `@Public()` |  |
 | GET | `/v1/kyc/bank-details` | `kyc:read` |  |
@@ -448,6 +457,11 @@ console chega até ela. Os caminhos usam a forma `{param}` do OpenAPI.
 | POST | `/v1/usdt0/transfers` | `swaps:write` | ✓ |
 | GET | `/v1/usdt0/transfers/{id}` | `swaps:read` | ✓ |
 | POST | `/v1/usdt0/transfers/{id}/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/routes` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/quote` | `swaps:read` | ✓ |
+| POST | `/v1/cctp/transfers` | `swaps:write` | ✓ |
+| POST | `/v1/cctp/transfers/submit` | `swaps:write` | ✓ |
+| GET | `/v1/cctp/transfers/{hash}` | `swaps:read` | ✓ |
 | GET | `/v1/wallet-apps` | `wallet-apps:read` |  |
 | POST | `/v1/wallet-apps` | `wallet-apps:write` |  |
 | GET | `/v1/wallet-apps/jwks/{id}` | nenhum, `@Public()`, orçamento por endereço de cliente |  |
@@ -1362,6 +1376,9 @@ Acessível com a chave pública hoje:
 | `POST /v1/usdt0/transfers` | Monta uma transação não assinada que quem chama assina; um `Idempotency-Key` repetido só é respondido se a requisição coincidir |
 | `POST /v1/usdt0/transfers/:id/submit` | Transmite uma transação assinada por quem chama, depois de verificar que ela é a daquela transferência e traz uma assinatura; exige o `X-Record-Token` da transferência; com limite de taxa |
 | `GET /v1/usdt0/transfers/:id` | Uma transferência pelo seu id e pelo seu token de registro, como para um swap |
+| `GET /v1/cctp/routes` \| `POST /v1/cctp/quote` | O catálogo de rotas e uma cotação da tabela de taxas da Circle; funções puras da requisição |
+| `POST /v1/cctp/transfers` \| `POST /v1/cctp/transfers/submit` | Monta uma transação não assinada que quem chama assina; o envio retransmite só uma transação montada para o mesmo consumidor (seu `submitToken`); com limite de taxa |
+| `GET /v1/cctp/transfers/{hash}` | Dados públicos do ledger e da atestação, lidos pelo hash da transação |
 | `POST /v1/liquidity-pools/deposit` \| `withdraw` | Montam envelopes não assinados |
 | `POST /v1/liquidity-pools/operations/:id/submit` | Transmite um envelope assinado por quem chama, sob as mesmas verificações do submit de swaps; com limite de taxa |
 | `GET /v1/liquidity-pools` \| `/:poolId` \| `/positions` | Dados públicos on-chain lidos do Horizon |
@@ -1904,6 +1921,65 @@ todas as rotas, exceto a listagem; ler ou transmitir uma transferência exige o
 | `GET /v1/usdt0/transfers` | `swaps:read` | As transferências do consumidor (não com a chave pública compartilhada) |
 | `GET /v1/usdt0/transfers/{id}` | `swaps:read` | Uma transferência, atualizada a partir do ledger e do LayerZero Scan |
 | `POST /v1/usdt0/transfers/{id}/submit` | `swaps:write` | Retransmitir a transação assinada e esperar o ledger: `SUBMITTED`, com o guid |
+
+## USDC a partir da Stellar (a ponte de USDC, Circle CCTP)
+
+`/v1/cctp` envia USDC da Stellar para **USDC nativo** em Ethereum, Arbitrum, Avalanche,
+Base, Monad, Optimism, Polygon e Solana pelo Cross-Chain Transfer Protocol da Circle
+(CCTP V2) e seu Forwarding Service: o USDC é queimado na Stellar, a Circle atesta a queima
+e o relayer da Circle cunha no destino e cobra sua taxa do que cunha, então nada é
+assinado nem pago lá. O titular assina uma única transação Soroban: o router imutável da
+Creit Tech (`CBZV3HBP672BV7FF3ZILVT4CNPW3N5V2WTJ2LAGOAYW5R7L2D5SLUDFZ`) executa `exec` com
+o `USDC.transfer` da comissão do plano, um `approve` de exatamente o valor queimado ao
+TokenMessengerMinter (`CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL`) e
+`deposit_for_burn_with_hook`. A autorização que a simulação registra precisa ser
+exatamente essa árvore, ou nada é entregue. Não é preciso se registrar na Circle nem ter
+chave: a API de atestações (Iris, `CCTP_IRIS_API_URL`) é pública.
+
+```
+routes → quote → create (unsigned XDR + submitToken) → the holder signs
+       → POST /transfers/submit → GET /transfers/{hash}: attesting → forwarding → complete
+```
+
+**Somente mainnet**, como o USDT0: uma chave `dev` lê as rotas como `available: false` e
+recebe `400 network_unsupported` em todo o resto. **Taxas:** a comissão do plano em USDC
+(como nos swaps, paga a `STELLAR_SWAP_FEE_WALLET`, que precisa confiar em USDC), o
+`maxFee` da Circle sobre o valor queimado (sua taxa de encaminhamento mais a do
+protocolo; a Circle pode cobrá-lo inteiro, então `amountReceived` é o pior caso) e a taxa
+de rede da Stellar em XLM. O USDC da Stellar tem 7 casas decimais e o CCTP carrega 6,
+então uma 7ª casa fica na conta como `dust`. Um destinatário na Solana é um endereço de
+carteira: o USDC é cunhado na sua conta de token USDC e, quando essa conta ainda não
+existe, o hook pede ao relayer que a abra (`recipientSetup`, que custa mais).
+
+**Sem estado.** Sem tabela: uma transferência é acompanhada pelo hash da sua transação
+na Stellar, pela Iris e pelo ledger. O envio retransmite só uma transação que este
+serviço montou para o mesmo consumidor: a criação responde `submitToken`, um HMAC do
+consumidor e do hash com uma chave derivada de `APISIX_GATEWAY_SECRET`, e o envio recusa
+qualquer outra. Trocar esse segredo invalida os tokens das transações ainda não
+enviadas. A Iris bloqueia um endereço acima de 35 requisições por segundo, então suas
+respostas são reaproveitadas por alguns segundos.
+
+### Rotas da ponte de USDC
+
+| Rota | Scope | Para quê |
+| --- | --- | --- |
+| `GET /v1/cctp/routes` | `swaps:read` | As redes que o USDC alcança a partir da Stellar, com seus domínios e tokens |
+| `POST /v1/cctp/quote` | `swaps:read` | A comissão, o valor queimado, o teto de taxa da Circle e o que chega no pior caso; não persiste nada |
+| `POST /v1/cctp/transfers` | `swaps:write` | A transação do router não assinada e seu `submitToken`; `maxFee` recusa uma taxa que subiu (`quote_expired`) |
+| `POST /v1/cctp/transfers/submit` | `swaps:write` | Retransmitir a transação assinada com seu `submitToken` e esperar até 30 segundos pelo ledger |
+| `GET /v1/cctp/transfers/{hash}` | `swaps:read` | Em que ponto está uma transferência, pela API de atestações da Circle e pelo ledger |
+
+### Rotas encadeadas: uma única comissão
+
+Uma rota que encadeia etapas cobra a comissão do plano uma única vez, na etapa que roda primeiro: um swap na Stellar para USDC e depois a ponte de USDC; um swap na Stellar para USDT0 e depois a ponte de USDT0 e o swap cross-chain que essa ponte paga; ou, a partir de USDT0 que já está na Stellar, o swap cross-chain e depois a ponte de USDT0 que paga o seu endereço de depósito. Uma etapa posterior é cotada com `routeLeg: true` (sem comissão e sem nada verificado: uma cotação não move nada) e criada com `routeAfter`, que nomeia a etapa que pagou. Ela é então construída sem comissão, depois que `src/route-legs/` verificou que ela continua aquela etapa:
+
+- a etapa é do próprio chamador, na mainnet, e com a chave pública compartilhada é nomeada com o seu token de registro (`routeAfter.recordToken`);
+- um swap chegou ao ledger, cobrou comissão, comprou o ativo que a etapa seguinte envia, creditou a conta que a assina e entregou pelo menos o que ela envia; um swap cross-chain ainda espera o seu depósito, cobrou comissão, e a ponte de USDT0 paga exatamente o seu endereço de depósito, entregando no máximo o que esse swap recebe;
+- a etapa que pagou tem no máximo 30 minutos (`ROUTE_LEG_WINDOW_MS`);
+- cada etapa que pagou é continuada uma vez por tipo de etapa (`route_leg`): uma ponte reconstruída a partir da mesma conta com o mesmo número de sequência substitui o seu registro, porque só uma das duas transações pode chegar ao ledger.
+- depois de um swap para USDT0, a ponte USDT0 e o swap cross-chain ficam isentos juntos só como uma mesma rota: aberto o swap cross-chain, a ponte tem de pagar o seu endereço de depósito, e um swap cross-chain aberto depois da ponte paga a sua própria comissão.
+
+Qualquer outra coisa é `route_leg_refused` (400, ou 409 quando outra etapa já a continuou), nunca uma cobrança no lugar: quem chama mostrou uma única comissão. Um swap cross-chain reembolsado depois que a ponte de USDT0 pagou o seu depósito deixa essa rota sem comissão.
 
 ## Pagamentos privados (valores confidenciais na Stellar)
 
@@ -2914,6 +2990,22 @@ serviço em `src/native-plugins/<slug>/`, ligados pela mesma lista
   grupo de rotas de plugin nativo que não exige API key.
 
 ## Atualização — mudanças incompatíveis e notas de deploy
+
+### Cosmos Explorer: as carteiras e a atividade de quem entrou
+
+- **Nova rota `GET /v1/explorer/account`** (`@Public()`, orçamento `explorer:account`: 300 por minuto por endereço de cliente) para o servidor do Cosmos Explorer. Não leva API key: a sua autoridade é o access token OIDC do próprio explorer em `Authorization: Bearer`, verificado aqui (só RS256, uma chave que o JWKS do issuer publica, `iss` exato, `aud` igual a `EXPLORER_OIDC_CLIENT_ID`, `exp` e `nbf` com 30 s de margem). Responde `Cache-Control: no-store` com `wallets` (as carteiras da conta do Cosmos Wallet, uma por rede e endereço) e `activity` (os seus últimos 50 eventos). Novos códigos de erro: `invalid_token` (401, para qualquer problema do token, sem detalhe) e `explorer_link_disabled` (503).
+- **A conta é encontrada pelo email do token, e só quando o token diz `email_verified: true`.** Qualquer outro token, por mais genuíno que seja, recebe listas vazias; não há alternativa. A atividade é só o que o consumer próprio da conta (`cosmos_wallet_<id>`) escreveu: swaps em todas as cadeias, swaps cross-chain, transferências USDT0, payment intents, operações de liquidez, as sessões P2P que abriu e os seus pagamentos protegidos. As linhas de outros consumers que apenas nomeiam um dos seus endereços ficam de fora, porque qualquer um pode digitar um endereço.
+- **Desligado até ser configurado:** defina `EXPLORER_OIDC_ISSUER` e `EXPLORER_OIDC_CLIENT_ID` juntos. O servidor do explorer chama o serviço diretamente, por isso nenhuma rota de gateway é adicionada; ele deve enviar o endereço do visitante em `X-Forwarded-For`, senão todos os visitantes partilham o orçamento do host do explorer. Sem migração.
+
+### Rotas encadeadas: uma única comissão, uma tabela nova
+
+- **A migração `20261208000000_route_leg`** cria `route_leg`. Rode `migrate deploy` antes que o build novo atenda.
+- **Campos opcionais novos, sem eles nada muda:** `routeLeg` em `POST /v1/cctp/quote`, `POST /v1/usdt0/quote` e `POST /v1/cross-chain-swaps/quote`; `routeAfter` em `POST /v1/cctp/transfers`, `POST /v1/usdt0/transfers` e `POST /v1/cross-chain-swaps`, que então não cobram comissão (ver *Rotas encadeadas: uma única comissão*). Código de erro novo `route_leg_refused` (400, 409).
+
+### Ponte de USDC: um módulo novo, sem tabela
+
+- **Rotas novas** (`swaps:read` / `swaps:write`, admitem a chave pública compartilhada): `GET /v1/cctp/routes`, `POST /v1/cctp/quote`, `POST /v1/cctp/transfers`, `POST /v1/cctp/transfers/submit` e `GET /v1/cctp/transfers/{hash}`. Orçamentos novos: `cctp:quote` (60 por minuto), `cctp:create` e `cctp:submit` (20 por minuto), `cctp:status` (120 por minuto).
+- **Sem migração e nada a configurar:** `CCTP_IRIS_API_URL` e `CCTP_IRIS_TIMEOUT_MS` são opcionais, e a rota do gateway que já existe atende `/v1/cctp/*`. A comissão do plano é paga a `STELLAR_SWAP_FEE_WALLET`, que precisa confiar em USDC; senão, uma transferência com comissão responde `503 misconfigured`.
 
 ### Apps de carteira: um módulo novo, quatro tabelas, contas por realm e dois escopos novos
 
@@ -4110,6 +4202,8 @@ Toda variável lida de `process.env` em `src/` é validada no boot por
 | `STELLAR_HORIZON_URL_TESTNET` | não | `https://horizon-testnet.stellar.org` | URL base do Horizon da testnet |
 | `STELLAR_RPC_URL_MAINNET` | não | `https://soroban-rpc.mainnet.stellar.gateway.fm` | RPC do Soroban da mainnet da Stellar, para as transferências de USDT0 (a passphrase é verificada antes do uso). O endpoint público tem limite de taxa: em produção use o de um provedor |
 | `USDT0_FEE_WRAPPER` | para taxas do comerciante em USDT0 | — | Um `contracts/soroban/usdt0-fee-wrapper` implantado e ligado ao OFT e ao token do USDT0. Sem ela, uma transferência USDT0 com taxa do comerciante responde `merchant_fee_unsupported`; um contrato que não executa o wasm fixado, ou ligado a outra coisa, responde `503 misconfigured`. Também leva a comissão do plano; sem ela as transferências USDT0 não cobram nenhuma. |
+| `CCTP_IRIS_API_URL` | não | `https://iris-api.circle.com` | A API de atestações da Circle (Iris), para as taxas da ponte de USDC e o status das transferências. Pública, sem chave |
+| `CCTP_IRIS_TIMEOUT_MS` | não | `10000` | Tempo limite de cada requisição à Iris, em milissegundos |
 | `SOLANA_RPC_URL_MAINNET` | não | `https://api.mainnet-beta.solana.com` | RPC da Solana para chaves `prod` (mainnet-beta; o genesis hash é verificado antes do uso). O endpoint público tem limite de taxa: em produção use o de um provedor |
 | `SOLANA_RPC_URL_DEVNET` | não | `https://api.devnet.solana.com` | RPC da Solana para chaves `dev` (devnet) |
 | `SOLANA_RPC_TIMEOUT_MS` | não | `10000` | Orçamento de uma chamada RPC à Solana (ms) |
@@ -4199,6 +4293,8 @@ Toda variável lida de `process.env` em `src/` é validada no boot por
 | `ELDORADO_TIMEOUT_MS` | não | `10000` | Orçamento de uma chamada ao mercado P2P (ms) |
 | `ELDORADO_WEBHOOK_JWKS_URL_MAINNET` | não | `https://api.eldorado.io/api/.well-known/jwks.json` | Onde o mercado P2P publica as chaves com que assina os seus webhooks de ordens da mainnet (`POST /v1/onramp/p2p/webhooks`) |
 | `ELDORADO_WEBHOOK_JWKS_URL_TESTNET` | não | `https://api-testnet.eldorado.io/api/.well-known/jwks.json` | O mesmo para o sandbox |
+| `EXPLORER_OIDC_ISSUER` | não | — | O issuer OIDC próprio do Cosmos Explorer, exatamente como o seu documento de discovery o declara, por https (o do Authentik termina em barra). Com `EXPLORER_OIDC_CLIENT_ID` ativa `GET /v1/explorer/account`, que verifica os access tokens RS256 do explorer contra o JWKS do issuer. Os dois ou nenhum (senão o boot recusa); sem eles, a rota responde `503 explorer_link_disabled` |
+| `EXPLORER_OIDC_CLIENT_ID` | com o issuer | — | O client id OIDC do explorer: o `aud` de um access token tem de ser exatamente este |
 | `KOYWE_API_URL` | não | `https://api.koywe.com` | A API de produção do parceiro de transferências (cobranças da rede `public`) |
 | `KOYWE_API_KEY` | para transferências na mainnet | — | A chave de API do parceiro; com `KOYWE_SECRET`, `KOYWE_ORGANIZATION_ID` e `KOYWE_WEBHOOK_SECRET` liga as transferências na mainnet |
 | `KOYWE_SECRET` | com a chave de API | — | O segredo dessa chave |
