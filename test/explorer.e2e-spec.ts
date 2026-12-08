@@ -254,7 +254,9 @@ describe('Explorer account (e2e)', () => {
     expect(prismaMock.consumer.upsert).not.toHaveBeenCalled();
     // The account comes from the token's email, never a header.
     expect(prismaMock.walletAccount.findUnique).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { email: 'ada@example.com' } }),
+      expect.objectContaining({
+        where: { realm_email: { realm: 'cosmos', email: 'ada@example.com' } },
+      }),
     );
   });
 
