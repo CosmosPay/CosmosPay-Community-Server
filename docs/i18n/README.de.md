@@ -2046,6 +2046,7 @@ Eine Route, die Abschnitte verkettet, berechnet die Plan-Provision nur einmal, a
 - ein Swap hat das Ledger erreicht, eine Provision berechnet, das Asset gekauft, das der nächste Abschnitt sendet, dem Konto gutgeschrieben, das ihn signiert, und mindestens das geliefert, was er sendet; ein Cross-Chain-Swap wartet noch auf seine Einzahlung, hat eine Provision berechnet, und die USDT0-Brücke bezahlt genau seine Einzahlungsadresse und liefert höchstens, was er annimmt;
 - der bezahlende Abschnitt ist höchstens 30 Minuten alt (`ROUTE_LEG_WINDOW_MS`);
 - jeder bezahlende Abschnitt wird pro Art von Abschnitt einmal fortgesetzt (`route_leg`): eine Brücke, die vom selben Konto mit derselben Sequenznummer neu gebaut wird, ersetzt ihren Eintrag, weil nur eine der beiden Transaktionen das Ledger erreichen kann.
+- nach einem Swap in USDT0 sind die USDT0-Brücke und der Cross-Chain-Swap nur gemeinsam als eine Route befreit: Ist der Cross-Chain-Swap eröffnet, muss die Brücke seine Einzahlungsadresse bezahlen, und ein nach der Brücke eröffneter Cross-Chain-Swap zahlt seine eigene Provision.
 
 Alles andere ist `route_leg_refused` (400, oder 409, wenn ein anderer Abschnitt ihn schon fortgesetzt hat), nie stattdessen eine Belastung: der Aufrufer hat eine einzige Provision angezeigt. Ein Cross-Chain-Swap, der erstattet wird, nachdem die USDT0-Brücke seine Einzahlung bezahlt hat, lässt diese Route ohne Provision.
 

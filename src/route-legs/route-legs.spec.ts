@@ -5,6 +5,7 @@ import {
   decimalAtMost,
   deliveryRefusal,
   relayLegAsset,
+  siblingRefusal,
   STELLAR_USDT0,
   swapAnchorRefusal,
   type CrossChainAnchor,
@@ -244,5 +245,42 @@ describe('relayLegAsset', () => {
     expect(relayLegAsset('eth', 'USDT0')).toBeNull();
     expect(relayLegAsset('stellar', 'USDT0')).toBeNull();
     expect(relayLegAsset('btc', 'BTC')).toBeNull();
+  });
+});
+
+describe('siblingRefusal', () => {
+  const lastLeg = {
+    legKind: 'cross-chain-swap',
+    legRef: DEPOSIT.toLowerCase(),
+  };
+  const bridge = { legKind: 'usdt0', legRef: 'hash_1' };
+
+  it('lets the first leg after a swap through, whichever it is', () => {
+    expect(siblingRefusal('usdt0', DEPOSIT, [])).toBeNull();
+    expect(siblingRefusal('cross-chain-swap', null, [])).toBeNull();
+    expect(siblingRefusal('cctp', null, [])).toBeNull();
+  });
+
+  it('binds the bridge to the deposit of the cross-chain leg opened before it', () => {
+    expect(siblingRefusal('usdt0', DEPOSIT, [lastLeg])).toBeNull();
+    expect(
+      siblingRefusal('usdt0', DEPOSIT.toUpperCase().replace('0X', '0x'), [
+        lastLeg,
+      ]),
+    ).toBeNull();
+    expect(
+      siblingRefusal('usdt0', '0x0000000000000000000000000000000000000001', [
+        lastLeg,
+      ]),
+    ).toMatch(/must pay its deposit address/);
+    expect(siblingRefusal('usdt0', null, [lastLeg])).toMatch(
+      /must pay its deposit address/,
+    );
+  });
+
+  it('refuses a cross-chain leg opened after the bridge: it cannot be what the bridge paid', () => {
+    expect(siblingRefusal('cross-chain-swap', null, [bridge])).toMatch(
+      /pays its own commission/,
+    );
   });
 });

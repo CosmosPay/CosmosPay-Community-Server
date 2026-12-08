@@ -1973,6 +1973,7 @@ Uma rota que encadeia etapas cobra a comissão do plano uma única vez, na etapa
 - um swap chegou ao ledger, cobrou comissão, comprou o ativo que a etapa seguinte envia, creditou a conta que a assina e entregou pelo menos o que ela envia; um swap cross-chain ainda espera o seu depósito, cobrou comissão, e a ponte de USDT0 paga exatamente o seu endereço de depósito, entregando no máximo o que esse swap recebe;
 - a etapa que pagou tem no máximo 30 minutos (`ROUTE_LEG_WINDOW_MS`);
 - cada etapa que pagou é continuada uma vez por tipo de etapa (`route_leg`): uma ponte reconstruída a partir da mesma conta com o mesmo número de sequência substitui o seu registro, porque só uma das duas transações pode chegar ao ledger.
+- depois de um swap para USDT0, a ponte USDT0 e o swap cross-chain ficam isentos juntos só como uma mesma rota: aberto o swap cross-chain, a ponte tem de pagar o seu endereço de depósito, e um swap cross-chain aberto depois da ponte paga a sua própria comissão.
 
 Qualquer outra coisa é `route_leg_refused` (400, ou 409 quando outra etapa já a continuou), nunca uma cobrança no lugar: quem chama mostrou uma única comissão. Um swap cross-chain reembolsado depois que a ponte de USDT0 pagou o seu depósito deixa essa rota sem comissão.
 

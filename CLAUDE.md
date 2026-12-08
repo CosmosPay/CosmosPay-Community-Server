@@ -681,8 +681,10 @@ Each of these was a real finding in this codebase, not a hypothetical:
   when created with `routeAfter` naming the leg that paid, checked by consumer and
   network (record token on the shared public key), bound to that leg's asset, account
   or deposit address and amount, inside `ROUTE_LEG_WINDOW_MS`, and claimed once per
-  anchor and kind of leg (`route_leg`, unique). `routeLeg` on a quote changes only the
-  price shown. Never waive a commission from a request flag alone, and never answer a
+  anchor and kind of leg (`route_leg`, unique); the relay's bridge and last leg after
+  one swap are one route (`siblingRefusal`: the bridge pays that leg's deposit
+  address). `routeLeg` on a quote changes only the price shown. Never waive a
+  commission from a request flag alone, and never answer a
   refused anchor by charging instead: the wallet holds the envelope to one commission.
 - **A plan commission with nowhere to be paid is a misconfiguration, not a free
   swap.** `commissionWithRecipient` (`src/common/plan-commission.ts`) answers

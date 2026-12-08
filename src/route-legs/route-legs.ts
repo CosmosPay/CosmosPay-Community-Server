@@ -188,6 +188,46 @@ export function deliveryRefusal(
     : `This leg delivers more than the cross-chain swap routeAfter names takes (${swap.amountIn}).`;
 }
 
+/** Another leg waived after the same anchor, as `route_leg` keeps it. */
+export interface RouteLegSibling {
+  legKind: string;
+  /** The built transaction's hash, or the cross-chain swap's deposit address. */
+  legRef: string;
+}
+
+/**
+ * Why `leg` cannot join the legs already waived after the same swap, or null.
+ * One swap into USDT0 waives two legs of the relay, the USDT0 bridge and the
+ * cross-chain swap from where it lands, and they are one route only when the
+ * bridge pays that swap's deposit address. The cross-chain leg is opened first
+ * (its deposit is where the bridge pays), so a bridge after it must pay it, and
+ * a cross-chain leg opened after the bridge cannot be what the bridge paid.
+ * Otherwise one paid swap would waive two unrelated legs.
+ */
+export function siblingRefusal(
+  leg: RouteLegKind,
+  recipient: string | null,
+  siblings: readonly RouteLegSibling[],
+): string | null {
+  if (
+    leg === 'cross-chain-swap' &&
+    siblings.some((s) => s.legKind === 'usdt0')
+  ) {
+    return 'The USDT0 bridge already continued the swap routeAfter names, so a cross-chain swap opened after it pays its own commission.';
+  }
+  if (leg === 'usdt0') {
+    const last = siblings.find((s) => s.legKind === 'cross-chain-swap');
+    if (
+      last &&
+      (recipient === null ||
+        recipient.toLowerCase() !== last.legRef.toLowerCase())
+    ) {
+      return 'A cross-chain swap already continued the swap routeAfter names: the USDT0 bridge after it must pay its deposit address.';
+    }
+  }
+  return null;
+}
+
 /**
  * The Stellar asset a cross-chain swap from `chain` selling `symbol` spends,
  * when it is a relay's last leg: what the USDT0 bridge delivers on one of its

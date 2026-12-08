@@ -2017,6 +2017,7 @@ Una ruta que encadena tramos cobra la comisión del plan una sola vez, en el tra
 - un swap llegó al ledger, cobró comisión, compró el activo que envía el tramo siguiente, acreditó a la cuenta que lo firma y entregó al menos lo que este envía; un swap cross-chain sigue esperando su depósito, cobró comisión, y el puente de USDT0 paga exactamente su dirección de depósito y entrega como mucho lo que ese swap recibe;
 - el tramo que pagó tiene como mucho 30 minutos (`ROUTE_LEG_WINDOW_MS`);
 - cada tramo que pagó se continúa una vez por tipo de tramo (`route_leg`): un puente reconstruido desde la misma cuenta con el mismo número de secuencia reemplaza su registro, porque solo una de las dos transacciones puede llegar al ledger.
+- después de un swap a USDT0, el puente USDT0 y el swap cross-chain quedan exentos juntos solo como una misma ruta: abierto el swap cross-chain, el puente tiene que pagar su dirección de depósito, y un swap cross-chain abierto después del puente paga su propia comisión.
 
 Cualquier otra cosa es `route_leg_refused` (400, o 409 cuando otro tramo ya lo continuó), nunca un cobro en su lugar: quien llama mostró una sola comisión. Un swap cross-chain reembolsado después de que el puente de USDT0 pagó su depósito deja esa ruta sin comisión.
 

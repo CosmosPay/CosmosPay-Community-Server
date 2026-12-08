@@ -91,7 +91,11 @@ function fakePrisma() {
   ];
   const legs: any[] = [];
   const matches = (row: any, where: any) =>
-    Object.entries(where).every(([k, v]) => row[k] === v);
+    Object.entries(where).every(([k, v]) =>
+      v !== null && typeof v === 'object' && 'not' in v
+        ? row[k] !== v.not
+        : row[k] === v,
+    );
   const reads = { swap: 0, crossChainSwap: 0 };
   const prisma = {
     swap: {
@@ -129,6 +133,15 @@ function fakePrisma() {
           legs.find((r) => matches(r, where.anchorKind_anchorId_legKind)) ??
           null,
       ),
+      findMany: jest.fn(async ({ where }: any) =>
+        legs.filter((r) => matches(r, where)),
+      ),
+      deleteMany: jest.fn(async ({ where }: any) => {
+        const keep = legs.filter((r) => !matches(r, where));
+        const count = legs.length - keep.length;
+        legs.splice(0, legs.length, ...keep);
+        return { count };
+      }),
       updateMany: jest.fn(async ({ where, data }: any) => {
         const hit = legs.filter((r) => matches(r, where));
         hit.forEach((r) => Object.assign(r, data));
@@ -136,11 +149,17 @@ function fakePrisma() {
       }),
     },
   };
-  return { prisma: prisma as unknown as PrismaService, legs, reads, swaps };
+  return {
+    prisma: prisma as unknown as PrismaService,
+    raw: prisma,
+    legs,
+    reads,
+    swaps,
+  };
 }
 
 function setup() {
-  const { prisma, legs, reads, swaps } = fakePrisma();
+  const { prisma, raw, legs, reads, swaps } = fakePrisma();
   const consumers = { resolveId: jest.fn().mockResolvedValue('consumer_1') };
   const tokens = new PublicRecordTokens({
     get: () => ({ publicConsumer: 'cosmos_public', gatewaySecret: SECRET }),
@@ -150,7 +169,7 @@ function setup() {
     consumers as unknown as ConsumerResolverService,
     tokens,
   );
-  return { service, legs, reads, swaps, consumers };
+  return { service, raw, legs, reads, swaps, consumers };
 }
 
 async function rejection(promise: Promise<unknown>): Promise<ApiError> {
@@ -314,5 +333,91 @@ describe('RouteLegsService', () => {
     const err = await rejection(service.verify(prod, after, leg, NOW));
     expect(err.code).toBe(ApiErrorCode.RouteLegRefused);
     expect(err.getStatus()).toBe(409);
+  });
+
+  describe('the relay after one swap: the bridge and the last leg are one route', () => {
+    const LAST_LEG: RouteLegRequest = {
+      kind: 'cross-chain-swap',
+      source: null,
+      asset: STELLAR_USDT0,
+      amount: '10',
+    };
+    const ELSEWHERE = '0x0000000000000000000000000000000000000001';
+
+    function usdt0Swap() {
+      const ctx = setup();
+      ctx.swaps[0].destAsset = STELLAR_USDT0.code;
+      ctx.swaps[0].destAssetIssuer = STELLAR_USDT0.issuer;
+      return ctx;
+    }
+
+    it('waives the bridge after the cross-chain leg only when it pays that deposit', async () => {
+      const { service, legs } = usdt0Swap();
+      await service.claim(await service.verify(prod, after, LAST_LEG, NOW), {
+        sequence: null,
+        legRef: DEPOSIT,
+      });
+      const err = await rejection(
+        service.verify(
+          prod,
+          after,
+          { ...USDT0_LEG, delivery: { chain: 'arb', recipient: ELSEWHERE } },
+          NOW,
+        ),
+      );
+      expect(err.code).toBe(ApiErrorCode.RouteLegRefused);
+      expect(err.getStatus()).toBe(409);
+
+      const paysIt = {
+        ...USDT0_LEG,
+        delivery: {
+          chain: 'arb',
+          recipient: DEPOSIT.toUpperCase().replace('0X', '0x'),
+        },
+      };
+      await service.claim(await service.verify(prod, after, paysIt, NOW), {
+        sequence: '4101',
+        legRef: 'hash_1',
+      });
+      expect(legs.map((r) => r.legKind)).toEqual(['cross-chain-swap', 'usdt0']);
+    });
+
+    it('refuses a cross-chain leg after the bridge, also when both were verified first', async () => {
+      const { service, legs } = usdt0Swap();
+      const lastLeg = await service.verify(prod, after, LAST_LEG, NOW);
+      const bridge = await service.verify(
+        prod,
+        after,
+        { ...USDT0_LEG, delivery: { chain: 'arb', recipient: ELSEWHERE } },
+        NOW,
+      );
+      await service.claim(bridge, { sequence: '4101', legRef: 'hash_1' });
+      const err = await rejection(
+        service.claim(lastLeg, { sequence: null, legRef: DEPOSIT }),
+      );
+      expect(err.getStatus()).toBe(409);
+      expect(legs.map((r) => r.legKind)).toEqual(['usdt0']);
+    });
+
+    it('when two legs land at the same moment, the one that checks last steps back', async () => {
+      const { service, raw, legs } = usdt0Swap();
+      const lastLeg = await service.verify(prod, after, LAST_LEG, NOW);
+      // A bridge to elsewhere is claimed between the last leg's check and its
+      // insert: the check before the insert saw nothing.
+      legs.push({
+        anchorKind: 'swap',
+        anchorId: 'swap_1',
+        legKind: 'usdt0',
+        source: ACCOUNT,
+        sequence: '4101',
+        legRef: 'hash_1',
+      });
+      raw.routeLeg.findMany.mockResolvedValueOnce([]);
+      const err = await rejection(
+        service.claim(lastLeg, { sequence: null, legRef: DEPOSIT }),
+      );
+      expect(err.getStatus()).toBe(409);
+      expect(legs.map((r) => r.legKind)).toEqual(['usdt0']);
+    });
   });
 });

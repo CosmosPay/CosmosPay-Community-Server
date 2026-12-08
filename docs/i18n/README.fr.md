@@ -2015,6 +2015,7 @@ Une route qui enchaîne des étapes prélève la commission du plan une seule fo
 - un swap a atteint le ledger, a prélevé une commission, a acheté l'actif que l'étape suivante envoie, a crédité le compte qui la signe et a livré au moins ce qu'elle envoie ; un swap cross-chain attend encore son dépôt, a prélevé une commission, et le pont USDT0 paie exactement son adresse de dépôt en livrant au plus ce qu'il reçoit ;
 - l'étape qui a payé a au plus 30 minutes (`ROUTE_LEG_WINDOW_MS`) ;
 - chaque étape qui a payé est prolongée une fois par type d'étape (`route_leg`) : un pont reconstruit depuis le même compte avec le même numéro de séquence remplace son enregistrement, car une seule des deux transactions peut atteindre le ledger.
+- après un swap vers USDT0, le pont USDT0 et le swap cross-chain ne sont exonérés ensemble que comme une seule route : une fois le swap cross-chain ouvert, le pont doit payer son adresse de dépôt, et un swap cross-chain ouvert après le pont paie sa propre commission.
 
 Tout le reste est `route_leg_refused` (400, ou 409 quand une autre étape l'a déjà prolongée), jamais un prélèvement à la place : l'appelant a affiché une seule commission. Un swap cross-chain remboursé après que le pont USDT0 a payé son dépôt laisse cette route sans commission.
 

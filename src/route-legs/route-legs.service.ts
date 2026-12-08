@@ -15,6 +15,7 @@ import {
   anchorKindRefusal,
   crossChainAnchorRefusal,
   deliveryRefusal,
+  siblingRefusal,
   swapAnchorRefusal,
   type RouteLegRequest,
 } from '@/route-legs/route-legs';
@@ -26,6 +27,8 @@ export interface RouteLegWaiver {
   anchorId: string;
   legKind: RouteLegKind;
   source: string | null;
+  /** The address the USDT0 bridge pays; null for the other legs. */
+  recipient: string | null;
   /** For a cross-chain anchor: the most the bridge may deliver. */
   deliversAtMost: Pick<CrossChainSwap, 'amountIn'> | null;
 }
@@ -139,6 +142,7 @@ export class RouteLegsService {
       anchorId: after.id,
       legKind: leg.kind,
       source: leg.source,
+      recipient: leg.delivery?.recipient ?? null,
       deliversAtMost,
     };
     // Refused before the leg is priced when a claim already rules it out: a
@@ -147,6 +151,7 @@ export class RouteLegsService {
     if (claimed && (leg.source === null || claimed.source !== leg.source)) {
       throw this.taken();
     }
+    await this.assertOneRoute(waiver);
     return waiver;
   }
 
@@ -162,6 +167,8 @@ export class RouteLegsService {
       const refusal = deliveryRefusal(built.received, waiver.deliversAtMost);
       if (refusal) throw this.refused(refusal);
     }
+    await this.assertOneRoute(waiver);
+    let created = false;
     try {
       await this.prisma.routeLeg.create({
         data: {
@@ -174,6 +181,7 @@ export class RouteLegsService {
           legRef: built.legRef,
         },
       });
+      created = true;
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
       const rebuilt =
@@ -191,10 +199,48 @@ export class RouteLegsService {
         }));
       if (!rebuilt || rebuilt.count === 0) throw this.taken();
     }
+    // Two legs of one swap claimed at the same moment both passed the check
+    // above; whichever checks last sees the other's row, so at least one of
+    // them steps back and the pair never stands unbound.
+    if (created) {
+      try {
+        await this.assertOneRoute(waiver);
+      } catch (err) {
+        await this.prisma.routeLeg.deleteMany({
+          where: {
+            anchorKind: waiver.anchorKind,
+            anchorId: waiver.anchorId,
+            legKind: waiver.legKind,
+            legRef: built.legRef,
+          },
+        });
+        throw err;
+      }
+    }
     this.logger.log(
       `Waived the commission of a ${waiver.legKind} leg (${built.legRef}): ` +
         `${waiver.anchorKind} ${waiver.anchorId} paid the route's`,
     );
+  }
+
+  /**
+   * The relay's bridge and its last leg, both waived after one swap, must be
+   * one route ({@link siblingRefusal}); a 409 otherwise.
+   */
+  private async assertOneRoute(waiver: RouteLegWaiver): Promise<void> {
+    if (waiver.anchorKind !== 'swap') return;
+    const siblings = await this.prisma.routeLeg.findMany({
+      where: {
+        anchorKind: waiver.anchorKind,
+        anchorId: waiver.anchorId,
+        legKind: { not: waiver.legKind },
+      },
+      select: { legKind: true, legRef: true },
+    });
+    const refusal = siblingRefusal(waiver.legKind, waiver.recipient, siblings);
+    if (refusal) {
+      throw ApiError.conflict(ApiErrorCode.RouteLegRefused, refusal);
+    }
   }
 
   private claimOf(waiver: RouteLegWaiver): Promise<RouteLeg | null> {

@@ -1945,6 +1945,7 @@ requests प्रति second से ऊपर किसी address को blo
 - swap ledger तक पहुँचा, उसने commission लिया, वह asset खरीदा जो अगला leg भेजता है, उस account को credit किया जो उसे sign करता है, और कम से कम उतना दिया जितना वह भेजता है; cross-chain swap अभी भी अपने deposit का इंतज़ार कर रहा है, उसने commission लिया, और USDT0 bridge ठीक उसके deposit address को भुगतान करता है, और उतने से ज़्यादा नहीं देता जितना वह swap लेता है;
 - भुगतान करने वाला leg ज़्यादा से ज़्यादा 30 मिनट पुराना है (`ROUTE_LEG_WINDOW_MS`);
 - भुगतान करने वाला हर leg हर तरह के leg के लिए एक बार आगे बढ़ाया जाता है (`route_leg`): उसी account से उसी sequence number पर दोबारा बना bridge अपना claim बदल देता है, क्योंकि दोनों transactions में से सिर्फ़ एक ही ledger तक पहुँच सकता है।
+- USDT0 में एक swap के बाद, USDT0 bridge और cross-chain swap सिर्फ़ एक ही route के रूप में साथ में commission से छूटते हैं: cross-chain swap खुलने के बाद bridge को उसका deposit address ही pay करना होगा, और bridge के बाद खोला गया cross-chain swap अपना commission ख़ुद देता है।
 
 बाकी सब `route_leg_refused` है (400, या 409 जब कोई दूसरा leg उसे पहले ही आगे बढ़ा चुका हो), उसकी जगह कभी charge नहीं: caller ने एक ही commission दिखाया। USDT0 bridge के deposit भुगतान के बाद refund हुआ cross-chain swap उस route को बिना commission के छोड़ देता है।
 

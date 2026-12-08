@@ -1938,6 +1938,7 @@ A route that chains legs charges the plan commission once, on the leg that runs 
 - a swap reached the ledger, charged a commission, bought the asset the next leg sends, credited the account that signs it and delivered at least what it sends; a cross-chain swap still waits for its deposit, charged a commission, and the USDT0 bridge pays exactly its deposit address, delivering at most what it takes;
 - the paying leg is at most 30 minutes old (`ROUTE_LEG_WINDOW_MS`);
 - each paying leg is continued once per kind of leg (`route_leg`): a bridge rebuilt from the same account on the same sequence number replaces its claim, because only one of the two transactions can reach the ledger.
+- after one swap into USDT0, the USDT0 bridge and the cross-chain swap are waived together only as one route: once the cross-chain swap is open, the bridge must pay its deposit address, and a cross-chain swap opened after the bridge pays its own commission.
 
 Anything else is `route_leg_refused` (400, or 409 when another leg already continued it), never charged instead: the caller showed one commission. A cross-chain swap refunded after the USDT0 bridge paid its deposit leaves that route without a commission.
 
