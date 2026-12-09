@@ -124,6 +124,8 @@ src/
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
   admin/                          cross-tenant platform admin (console-only), audited
+  platform-metrics/               the platform's own daily figures for the console's monthly and yearly summaries
+                                  (aggregates only): sources, the daily job, the Stellar wallets' on-chain moves
   audit/                          audit-trail writer, called inside other modules' transactions
   payment-request-rails/          ponto de extensão entre o plugin dono das solicitações de pagamento (seu livro)
                                   e os plugins que as cobram de outra forma (um trilho, p. ex. `transfer`)
@@ -151,6 +153,7 @@ prisma/schema.prisma              Consumer, PaymentIntent, Swap, ChainSwap, Cros
                                   PluginInstallation, PluginRecord
                                   ProtectedPayment, ProtectedPaymentTransaction
                                   OnrampP2pSession
+                                  PlatformMetricDaily, PlatformMetricCursor, PlatformMetricSnapshot
 test/                             e2e suites: gateway gate, admin + alias console gates,
                                   payment intents, swaps, liquidity pools, KYC, webhooks
 plugins/                          THE plugins folder: one <slug>/ per plugin (plugin.json, index.ts, signature.json)
@@ -229,6 +232,8 @@ console chega até ela. Os caminhos usam a forma `{param}` do OpenAPI.
 | GET | `/v1/admin/consumers` | console da plataforma |  |
 | GET | `/v1/admin/cross-chain-swaps` | console da plataforma |  |
 | GET | `/v1/admin/customers` | console da plataforma |  |
+| GET | `/v1/admin/metrics/daily` | console da plataforma |  |
+| GET | `/v1/admin/metrics/summary` | console da plataforma |  |
 | GET | `/v1/admin/payins` | console da plataforma |  |
 | GET | `/v1/admin/payment-intents` | console da plataforma |  |
 | GET | `/v1/admin/payouts` | console da plataforma |  |
@@ -692,6 +697,61 @@ avisos *e* erros.
 `activity_event` guarda um IP, um user agent e o que mais o cliente tiver anexado,
 então é limpo pelo mesmo job e nos mesmos lotes limitados que `request_log` —
 `ACTIVITY_RETENTION_DAYS`, padrão **30**, `0` para manter os eventos para sempre.
+
+### Métricas da plataforma (os números mensais e anuais do console)
+
+A análise web guarda 30 dias e os dois logs acima são podados, então os números
+próprios da plataforma são guardados à parte para os resumos mensais e anuais:
+`PlatformMetricsJob` (ligado por padrão, `PLATFORM_METRICS_ENABLED`) grava uma
+linha por dia UTC, fonte, número e dimensão em `platform_metric_daily`. Só
+agregados: nenhum endereço, hash, id de consumidor ou IP entra numa linha, numa
+linha de log ou numa resposta, e não há linha por transferência. Cada execução
+(`PLATFORM_METRICS_INTERVAL_MS`, 15 minutos) completa o dia que acabou de
+terminar; executá-lo de novo grava os mesmos valores, e uma réplica por vez o
+executa (um lease tomado sob o advisory lock `881_027`). Uma fonte que falha ou
+não está configurada nunca para as outras.
+
+| Fonte | Números | A primeira execução começa em |
+| ----- | ------- | ----------------------------- |
+| `prices` | o preço diário do XLM (negociações no Horizon contra o USDC da Circle); SOL, ETH e BTC a partir da primeira execução | 2026-01-01 (XLM) |
+| `payments`, `swaps`, `liquidity` | registros criados, por status e concluídos; USD tentado e concluído. `swaps` é o DEX da Stellar, Solana e Monad, os swaps cross-chain e o USDT0 | 2026-01-01; os últimos 7 dias são recalculados a cada dia |
+| `checkout` | sessões de checkout por status, só contadas (o valor vai nos seus payment links) | 2026-01-01 |
+| `fiat_ramps`, `p2p_ramps`, `protected_payments` | o mesmo que `payments`, registradas pelo seu plugin nativo quando está habilitado (os valores da BlindPay são centavos) | 2026-01-01 |
+| `wallets` | contas por realm, método e chain, backups, endereços registrados, aliases, wallet apps e seus usuários, totais acumulados | 2026-01-01 |
+| `api`, `events` | requisições por classe de status e recurso, consumidores distintos, envios à ponte de USDC; eventos por tipo, plataforma e cliente, dispositivos e sessões distintos | o dia mais antigo que o log ainda guarda inteiro |
+| `packages` | downloads de cada pacote publicado | 2026-01-01 |
+| `web` | requisições, visualizações de página, visitas, visitantes únicos, bytes e ameaças por zona | até onde o plano guarda (30 dias no plano gratuito) |
+| `stellar_wallets` | USD movidos por carteiras Cosmos na Stellar, transferências, operações, carteiras ativas | 2026-01-01 |
+
+- **Volume é toda tentativa.** Na mainnet, um payment link, swap, rampa ou
+  pagamento protegido conta em `attemptedUsd` qualquer que tenha sido o resultado,
+  e `completedUsd` ao lado é a parte concluída. Redes de teste são contadas, nunca
+  valoradas. Um token de dólar vale 1 e é reconhecido só pelo seu contrato (na
+  Stellar, por código E emissor); uma moeda vale o preço guardado daquele dia;
+  qualquer outra coisa é contada como `unpriced`. Uma fonte de registros espera o
+  preço do XLM do dia antes de calculá-lo.
+- **Os movimentos on-chain são lidos carteira por carteira no Horizon**: cada conta
+  de carteira e endereço registrado na Stellar, `STELLAR_SWAP_FEE_WALLET` e
+  `PLATFORM_METRICS_STELLAR_WALLETS`. Contam pagamentos, path payments (o lado
+  enviado), criações de conta, claimable balances, depósitos e saques de pools e
+  os movimentos de ativos das chamadas a contratos; só o USDC da Circle, o USDT0 e
+  o XLM são valorados. Uma transferência entre duas carteiras Cosmos conta uma vez,
+  valores 0 nunca, e uma transferência recebida de fora abaixo de 0.01 USDC ou
+  USDT0 (0.1 XLM) é poeira. Cada carteira tem um cursor (com chave no SHA-256 do
+  seu endereço) que avança dia a dia; uma execução lê no máximo 1500 páginas de
+  200 operações, com 250 ms entre elas, então um backfill grande leva várias
+  execuções.
+- **Os logs são contados antes de serem podados.** As podas do log de acessos e da
+  atividade esperam por um dia que o job ainda não contou, por 7 dias no máximo
+  (`RETENTION_HOLD_MAX_DAYS`). Um dia em que a poda já cortou é pulado, nunca
+  gravado como se estivesse inteiro.
+
+Lendo os números (só o console da plataforma, auditado, fora do contrato OpenAPI):
+
+| Rota | Retorna |
+| ---- | ------- |
+| `GET /v1/admin/metrics/summary?period=2026-11` | Um mês (`YYYY-MM`) ou um ano (`YYYY`) ao lado do anterior, e até onde cada fonte chegou (`coverage`). Um período fechado é congelado em `platform_metric_snapshot` pela primeira execução após o seu fim, assim que cada fonte habilitada o concluiu (3 dias depois no máximo), e servido congelado a partir daí; `live=true` o recalcula |
+| `GET /v1/admin/metrics/daily?source=payments&metric=attempted_usd&from=2026-11-01&to=2026-11-30` | As linhas diárias de uma fonte, `metric` opcional, no máximo 1100 dias |
 
 ### Webhooks (notificando integradores)
 
@@ -3020,6 +3080,14 @@ serviço em `src/native-plugins/<slug>/`, ligados pela mesma lista
 
 ## Atualização — mudanças incompatíveis e notas de deploy
 
+### Métricas da plataforma: um módulo novo, três tabelas e um job ligado por padrão
+
+- **A migração `20261209000000_platform_metrics`** cria `platform_metric_daily`, `platform_metric_cursor` e `platform_metric_snapshot`, três tabelas novas e vazias; nada existente é reescrito. Rode `migrate deploy` antes que o build novo atenda.
+- **O job é ligado por padrão** (`PLATFORM_METRICS_ENABLED=false` o para). A primeira execução preenche 2026 a partir do banco de dados, do preço do XLM e do registro de pacotes; a varredura das carteiras Stellar lê no máximo 1500 páginas do Horizon por execução (cerca de uma requisição por carteira por dia, mais uma a cada 200 operações), então se atualiza em várias execuções. O `coverage` do resumo diz onde cada fonte está. Veja *Métricas da plataforma*.
+- **O tráfego web precisa de `PLATFORM_METRICS_CLOUDFLARE_API_TOKEN`**, um token de API da Cloudflare com Zone > Analytics > Read em `PLATFORM_METRICS_CLOUDFLARE_ZONES` (mais Zone > Zone > Read para uma zona dada só pelo nome). Sem ele os números `web` ficam desligados e nada mais muda.
+- **As podas do log de acessos e da atividade podem guardar até 7 dias a mais** enquanto o job não contou um dia.
+- **Novas rotas do console** `GET /v1/admin/metrics/summary` e `GET /v1/admin/metrics/daily`, atrás do mesmo guard e da mesma auditoria de leitura que o resto de `/v1/admin`. Nenhum scope novo e nenhum código de erro novo.
+
 ### Endereços da carteira: uma rota nova e uma tabela nova
 
 - **A migração `20261208230643_wallet_account_addresses`** cria `wallet_account_address`, uma tabela nova e vazia; nada existente é reescrito. Rode `migrate deploy` antes que o build novo atenda.
@@ -4305,6 +4373,11 @@ Toda variável lida de `process.env` em `src/` é validada no boot por
 | `REQUEST_LOG_PRUNE_INTERVAL_MS` | não | `3600000` | Intervalo do timer de retenção (ms) |
 | `REQUEST_LOG_PRUNE_BATCH_SIZE` | não | `1000` | Linhas por lote de exclusão (mantém cada lock curto) |
 | `REQUEST_LOG_PRUNE_MAX_PER_CYCLE` | não | `50000` | Limite rígido de linhas examinadas por ciclo |
+| `PLATFORM_METRICS_ENABLED` | não | `true` | O job de métricas da plataforma (veja *Métricas da plataforma*). `false` o para; as rotas do console continuam servindo o que está guardado |
+| `PLATFORM_METRICS_INTERVAL_MS` | não | `900000` | A cada quanto ele roda (ms, mín. 60000). Cada execução completa o dia que terminou e varre as carteiras Stellar por no máximo 1500 páginas |
+| `PLATFORM_METRICS_STELLAR_WALLETS` | não | — | Mais contas Stellar (`G...`, separadas por vírgula) contadas como carteiras Cosmos on-chain, além de cada conta de carteira, endereço registrado e `STELLAR_SWAP_FEE_WALLET`. Uma inválida impede o boot |
+| `PLATFORM_METRICS_CLOUDFLARE_API_TOKEN` | não | — | Liga os números de tráfego web: um token de API da Cloudflare com Zone > Analytics > Read (mais Zone > Zone > Read para uma zona dada só pelo nome) |
+| `PLATFORM_METRICS_CLOUDFLARE_ZONES` | não | `cosmospay.lat,cosmosapp.lat` | As zonas, separadas por vírgula: `name` ou `name:<32-hex id>` |
 | `SWAGGER_ENABLED` | não | desligado em `production` | Publica `/docs` (middleware do Express, sem guards) |
 | `OPENAPI_SERVER_URL` | não | — | Host do gateway gravado no OpenAPI exportado |
 | `BLINDPAY_API_KEY` | não | — | API key da instância de produção do BlindPay, usada pelas keys `prod` |

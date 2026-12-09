@@ -5,6 +5,7 @@ import { ConsumerResolverService } from '@/common/services/consumer-resolver.ser
 import { RateLimitPruneService } from '@/common/services/rate-limit-prune.service';
 import { RateLimitService } from '@/common/services/rate-limit.service';
 import { RequestLogRetentionService } from '@/common/services/request-log-retention.service';
+import { RetentionHolds } from '@/common/services/retention-holds';
 
 /**
  * Hosts background jobs that belong to common infra (not a domain module), plus
@@ -19,6 +20,9 @@ import { RequestLogRetentionService } from '@/common/services/request-log-retent
 @Module({
   providers: [
     RequestLogRetentionService,
+    // What may hold that prune back: a module that counts a day of the logs
+    // before it is deleted (the platform metrics) registers here.
+    RetentionHolds,
     AdvisoryLockService,
     ConsumerResolverService,
     // The shared rate-limit counter, plus the job that clears rolled-over
@@ -32,6 +36,7 @@ import { RequestLogRetentionService } from '@/common/services/request-log-retent
   ],
   exports: [
     AdvisoryLockService,
+    RetentionHolds,
     ConsumerResolverService,
     RateLimitService,
     PublicRecordTokens,

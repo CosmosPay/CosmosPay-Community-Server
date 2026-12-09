@@ -3580,3 +3580,53 @@ model RouteLeg {
   @@index([consumerId, createdAt])
   @@map("route_leg")
 }
+
+// ─── Platform metrics (`src/platform-metrics/`) ──────────────────────────────
+//
+// Product owner, 2026-12-08: the statistics a yearly "wrapped" and the monthly
+// and annual summaries need are snapshotted every day, because the sources do
+// not keep them (web traffic is kept about 30 days upstream, `request_log` and
+// `activity_event` are pruned by retention). Aggregates only: no address, hash,
+// consumer id or IP is ever written to these tables' figures.
+
+/// One figure of one UTC day: `value` of `metric` from `source`, split by
+/// `dimension` ('' when the figure has none, else e.g. `public:stellar`).
+/// Written by upsert on the primary key, so recomputing a day rewrites the
+/// same rows instead of adding to them.
+model PlatformMetricDaily {
+  day       DateTime @db.Date
+  source    String
+  metric    String
+  dimension String   @default("")
+  value     Decimal  @db.Decimal(38, 10)
+  updatedAt DateTime @updatedAt
+
+  @@id([day, source, metric, dimension])
+  @@index([source, metric, day])
+  @@map("platform_metric_daily")
+}
+
+/// Where a metrics source stands: `through` is the last UTC day it completed
+/// (`key` '' for the source itself). The on-chain source also keeps one row per
+/// scanned wallet, keyed by the SHA-256 of its address (never the address),
+/// whose `cursor` is the last operation it consumed.
+model PlatformMetricCursor {
+  source    String
+  key       String    @default("")
+  cursor    String    @default("")
+  through   DateTime? @db.Date
+  updatedAt DateTime  @updatedAt
+
+  @@id([source, key])
+  @@map("platform_metric_cursor")
+}
+
+/// A closed month (`2026-11`) or year (`2026`) summary, frozen once it closed so
+/// a published figure never changes silently afterwards.
+model PlatformMetricSnapshot {
+  period    String   @id
+  summary   Json
+  createdAt DateTime @default(now())
+
+  @@map("platform_metric_snapshot")
+}

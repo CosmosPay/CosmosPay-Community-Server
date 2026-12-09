@@ -16,6 +16,8 @@ import { P2pWebhooksController } from '@/native-plugins/eldorado/p2p-webhooks.co
 import { PaymentRequestRailsModule } from '@/payment-request-rails/payment-request-rails.module';
 import { ExplorerActivityModule } from '@/explorer/explorer-activity.module';
 import { P2pExplorerActivity } from '@/native-plugins/eldorado/p2p-explorer-activity';
+import { P2pRampsMetricSource } from '@/native-plugins/eldorado/p2p-ramps-metric-source';
+import { PlatformMetricSourcesModule } from '@/platform-metrics/platform-metric-sources.module';
 
 /**
  * The `eldorado` native plugin: stablecoins traded for local money with P2P
@@ -31,10 +33,15 @@ import { P2pExplorerActivity } from '@/native-plugins/eldorado/p2p-explorer-acti
  * only through the core's `PaymentRequestRails`, where this plugin registers
  * its ledger. Without any of them, a request is paid through the marketplace
  * alone, as it always was. The sessions a consumer opened itself are its share
- * of the Cosmos Explorer's activity feed (`ExplorerActivityModule`).
+ * of the Cosmos Explorer's activity feed (`ExplorerActivityModule`), and every
+ * session counts in the platform metrics (`P2pRampsMetricSource`).
  */
 @Module({
-  imports: [PaymentRequestRailsModule, ExplorerActivityModule],
+  imports: [
+    PaymentRequestRailsModule,
+    ExplorerActivityModule,
+    PlatformMetricSourcesModule,
+  ],
   controllers: [
     P2pOnrampController,
     P2pOfframpController,
@@ -53,6 +60,7 @@ import { P2pExplorerActivity } from '@/native-plugins/eldorado/p2p-explorer-acti
     P2pDirectService,
     P2pDirectProcessingSweepService,
     P2pExplorerActivity,
+    P2pRampsMetricSource,
   ],
 })
 export class EldoradoModule {}
