@@ -2,6 +2,12 @@
 
 All notable changes to the Cosmos Pay Community Server are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org) by [git-cliff](https://git-cliff.org).
+## [1.21.0] - 2026-12-10
+
+### Features
+- Record a wallet's signed addresses on every chain (4fe914b)
+- Daily platform figures and the console's monthly and yearly summaries (3c478d4)
+
 ## [1.20.0] - 2026-12-08
 
 ### Features
