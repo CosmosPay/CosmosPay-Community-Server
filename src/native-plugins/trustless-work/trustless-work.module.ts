@@ -16,6 +16,8 @@ import { ProtectedPaymentSyncService } from '@/native-plugins/trustless-work/pro
 import { ProtectedPaymentTransactionsService } from '@/native-plugins/trustless-work/protected-payment-transactions.service';
 import { ProtectedPaymentsController } from '@/native-plugins/trustless-work/protected-payments.controller';
 import { ProtectedPaymentsService } from '@/native-plugins/trustless-work/protected-payments.service';
+import { ProtectedPaymentsMetricSource } from '@/native-plugins/trustless-work/protected-payments-metric-source';
+import { PlatformMetricSourcesModule } from '@/platform-metrics/platform-metric-sources.module';
 import { TrustlessWorkClient } from '@/native-plugins/trustless-work/trustless-work.client';
 import { assertTrustlessWorkConfigConsistent } from '@/native-plugins/trustless-work/trustless-work-config';
 import { TrustlessWorkKeys } from '@/native-plugins/trustless-work/trustless-work-keys';
@@ -27,10 +29,11 @@ import { TrustlessWorkKeys } from '@/native-plugins/trustless-work/trustless-wor
  * keys that do not parse or that share an account. Owns the `protected_payment`
  * and `protected_payment_transaction` tables; imports the core AdminModule for
  * its guard, read-audit interceptor and audit trail, and registers the payments
- * a consumer created as its share of the Cosmos Explorer's activity feed.
+ * a consumer created as its share of the Cosmos Explorer's activity feed, and
+ * every payment as its share of the platform metrics.
  */
 @Module({
-  imports: [AdminModule, ExplorerActivityModule],
+  imports: [AdminModule, ExplorerActivityModule, PlatformMetricSourcesModule],
   controllers: [
     ProtectedPaymentsController,
     ProtectedPaymentLinksController,
@@ -49,6 +52,7 @@ import { TrustlessWorkKeys } from '@/native-plugins/trustless-work/trustless-wor
     ProtectedPaymentExpiryService,
     ProtectedPaymentDeadlineService,
     ProtectedPaymentExplorerActivity,
+    ProtectedPaymentsMetricSource,
   ],
 })
 export class TrustlessWorkModule {

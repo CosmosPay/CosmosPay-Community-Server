@@ -57,6 +57,7 @@ import {
 import { parseEvmTokenFees } from '@/config/evm-token-fees';
 import { assertIdentityConfigConsistent } from '@/config/identity-env';
 import { assertP2pDirectConfigConsistent } from '@/config/p2p-direct-env';
+import { assertPlatformMetricsConfigConsistent } from '@/config/platform-metrics-env';
 import { assertZkPaymentsConfigConsistent } from '@/config/zk-payments-env';
 
 /**
@@ -493,6 +494,28 @@ class EnvironmentVariables {
   @IsInt()
   @Min(0)
   ACTIVITY_RETENTION_DAYS?: number;
+
+  // --- Platform metrics (daily aggregates for the monthly and annual summaries) ---
+  @IsOptional()
+  @IsBooleanString()
+  PLATFORM_METRICS_ENABLED?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(60_000)
+  PLATFORM_METRICS_INTERVAL_MS?: number;
+
+  @IsOptional()
+  @IsString()
+  PLATFORM_METRICS_STELLAR_WALLETS?: string;
+
+  @IsOptional()
+  @IsString()
+  PLATFORM_METRICS_CLOUDFLARE_API_TOKEN?: string;
+
+  @IsOptional()
+  @IsString()
+  PLATFORM_METRICS_CLOUDFLARE_ZONES?: string;
 
   @IsOptional()
   @IsInt()
@@ -1077,6 +1100,9 @@ export function validateEnv(config: Record<string, unknown>) {
 
   // Private payments (ZK payments) are optional per network, but all-or-nothing within one.
   assertZkPaymentsConfigConsistent(config);
+
+  // The platform metrics' extra wallets and web zones: every entry well formed.
+  assertPlatformMetricsConfigConsistent(config);
 
   // Parsed here as well, so a malformed value fails the boot naming its
   // variable instead of surfacing from the configuration factory.

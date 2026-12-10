@@ -29,6 +29,8 @@ import {
   DEFAULT_NEAR_INTENTS_TIMEOUT_MS,
   DEFAULT_SANDBOX_RPC_TIMEOUT_MS,
   DEFAULT_PAYMENT_LINK_CHECKOUT_URL,
+  DEFAULT_PLATFORM_METRICS_INTERVAL_MS,
+  DEFAULT_PLATFORM_METRICS_WEB_ZONES,
   DEFAULT_RATE_LIMIT_PRUNE_INTERVAL_MS,
   DEFAULT_RECOVERY_SWEEP_INTERVAL_MS,
   DEFAULT_RECOVERY_TIMEOUT_MS,
@@ -810,6 +812,25 @@ export interface AppConfig {
   explorer: {
     oidcIssuer: string;
     oidcClientId: string;
+  };
+  /**
+   * The daily platform metrics (`src/platform-metrics/`): aggregates the yearly
+   * "wrapped" and the monthly and annual summaries read. On by default.
+   */
+  platformMetrics: {
+    enabled: boolean;
+    intervalMs: number;
+    /**
+     * Stellar wallets of the team and treasury whose on-chain movements count
+     * beside every Cosmos wallet's (checked at boot: each a valid `G...` key).
+     */
+    stellarWallets: string[];
+    /** Web traffic: off while the token is empty. */
+    web: {
+      apiToken: string;
+      /** `name` or `name:zoneId` entries (the id is looked up when absent). */
+      zones: string[];
+    };
   };
 }
 
@@ -1596,4 +1617,30 @@ export default (): AppConfig => ({
     oidcIssuer: process.env.EXPLORER_OIDC_ISSUER?.trim() ?? '',
     oidcClientId: process.env.EXPLORER_OIDC_CLIENT_ID?.trim() ?? '',
   },
+  platformMetrics: {
+    enabled:
+      (process.env.PLATFORM_METRICS_ENABLED ?? 'true').trim().toLowerCase() !==
+      'false',
+    intervalMs: parseInt(
+      process.env.PLATFORM_METRICS_INTERVAL_MS ??
+        String(DEFAULT_PLATFORM_METRICS_INTERVAL_MS),
+      10,
+    ),
+    stellarWallets: csvList(process.env.PLATFORM_METRICS_STELLAR_WALLETS),
+    web: {
+      apiToken: process.env.PLATFORM_METRICS_CLOUDFLARE_API_TOKEN?.trim() ?? '',
+      zones: csvList(
+        process.env.PLATFORM_METRICS_CLOUDFLARE_ZONES ??
+          DEFAULT_PLATFORM_METRICS_WEB_ZONES,
+      ),
+    },
+  },
 });
+
+/** A comma-separated list, trimmed, empty entries dropped. */
+function csvList(raw: string | undefined): string[] {
+  return (raw ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}

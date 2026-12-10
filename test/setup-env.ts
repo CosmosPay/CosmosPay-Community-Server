@@ -18,6 +18,10 @@ process.env.OBSERVER_ENABLED = 'false';
 process.env.WEBHOOK_SWEEP_ENABLED = 'false';
 // Keep request-log prune off during tests (no background deleteMany).
 process.env.REQUEST_LOG_RETENTION_DAYS = '0';
+// Keep the platform metrics job off during tests (no Horizon, registry or web traffic call).
+process.env.PLATFORM_METRICS_ENABLED = 'false';
+// And no web traffic token from a developer .env (dotenv never overwrites a set value).
+process.env.PLATFORM_METRICS_CLOUDFLARE_API_TOKEN = '';
 // No 1Click call at boot: a suite that mocks fetch would see the prefetch take its answer.
 process.env.NEAR_INTENTS_TOKENS_PREFETCH = 'false';
 // No analytics cache: the suites call the same figure several times with different rows.

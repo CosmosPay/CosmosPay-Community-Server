@@ -78,6 +78,15 @@ export const PROVIDER_TERMS: readonly ProviderTerm[] = [
     noun: 'the regional payments partner',
     adjective: 'regional payments',
   },
+  // The platform metrics' web traffic upstream (`src/platform-metrics/`): an
+  // operator reads its name in logs and env vars, a client reads "web traffic".
+  // The package registry is not here: its name is also the CLI every operator
+  // message quotes (`npm run ...`), so the metrics simply never write it.
+  {
+    name: 'Cloudflare',
+    noun: 'the web traffic analytics',
+    adjective: 'web traffic',
+  },
 ];
 
 /**
@@ -163,11 +172,11 @@ export const PROVIDER_PHRASES: readonly (readonly [RegExp, string])[] = [
  * `KURU_MERCHANT_FEE_ROUTER`): an operator reads it in the logs, a client never.
  */
 export const PROVIDER_ENV_VAR =
-  /\b[A-Z0-9_]*(?:BLINDPAY|NEAR_INTENTS|ONECLICK|KURU|JUPITER|TRUSTLESS_WORK|DEFINDEX|ELDORADO|MANTECA|LAYERZERO|BITSO|SOROSWAP|ALLBRIDGE)[A-Z0-9_]*\b/g;
+  /\b[A-Z0-9_]*(?:BLINDPAY|NEAR_INTENTS|ONECLICK|KURU|JUPITER|TRUSTLESS_WORK|DEFINDEX|ELDORADO|MANTECA|LAYERZERO|BITSO|SOROSWAP|ALLBRIDGE|CLOUDFLARE)[A-Z0-9_]*\b/g;
 
 /** A provider's domain in a text it answered with (`docs.blindpay.com/…`), dropped before relaying it. */
 export const PROVIDER_DOMAIN =
-  /\b[\w.-]*(?:blindpay|defindex|trustlesswork|kuru|jup|layerzero|eldorado|manteca|chaindefuser|nearintents|near-intents|defuse)[\w.-]*\.(?:com|io|ag|xyz|finance|org|net|dev|app)\b\S*/gi;
+  /\b[\w.-]*(?:blindpay|defindex|trustlesswork|kuru|jup|layerzero|eldorado|manteca|chaindefuser|nearintents|near-intents|defuse|cloudflare|npmjs)[\w.-]*\.(?:com|io|ag|xyz|finance|org|net|dev|app)\b\S*/gi;
 
 /** What an env var named after a provider becomes in a message. */
 export const PROVIDER_ENV_VAR_STANDIN = 'this deployment’s configuration';

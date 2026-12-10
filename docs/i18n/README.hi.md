@@ -121,6 +121,8 @@ src/
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
   admin/                          cross-tenant platform admin (console-only), audited
+  platform-metrics/               the platform's own daily figures for the console's monthly and yearly summaries
+                                  (aggregates only): sources, the daily job, the Stellar wallets' on-chain moves
   audit/                          audit-trail writer, called inside other modules' transactions
   payment-request-rails/          extension point: payment requests का मालिक plugin (उसका ledger) और उन्हें
                                   दूसरे तरीके से चुकाने वाले plugins (एक rail, जैसे `transfer`) के बीच
@@ -148,6 +150,7 @@ prisma/schema.prisma              Consumer, PaymentIntent, Swap, ChainSwap, Cros
                                   PluginInstallation, PluginRecord
                                   ProtectedPayment, ProtectedPaymentTransaction
                                   OnrampP2pSession
+                                  PlatformMetricDaily, PlatformMetricCursor, PlatformMetricSnapshot
 test/                             e2e suites: gateway gate, admin + alias console gates,
                                   payment intents, swaps, liquidity pools, KYC, webhooks
 plugins/                          THE plugins folder: one <slug>/ per plugin (plugin.json, index.ts, signature.json)
@@ -225,6 +228,8 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | GET | `/v1/admin/consumers` | प्लेटफ़ॉर्म कंसोल |  |
 | GET | `/v1/admin/cross-chain-swaps` | प्लेटफ़ॉर्म कंसोल |  |
 | GET | `/v1/admin/customers` | प्लेटफ़ॉर्म कंसोल |  |
+| GET | `/v1/admin/metrics/daily` | प्लेटफ़ॉर्म कंसोल |  |
+| GET | `/v1/admin/metrics/summary` | प्लेटफ़ॉर्म कंसोल |  |
 | GET | `/v1/admin/payins` | प्लेटफ़ॉर्म कंसोल |  |
 | GET | `/v1/admin/payment-intents` | प्लेटफ़ॉर्म कंसोल |  |
 | GET | `/v1/admin/payouts` | प्लेटफ़ॉर्म कंसोल |  |
@@ -684,6 +689,60 @@ warnings *और* errors दोनों लौटाता है।
 `activity_event` में एक IP, एक user agent और client ने जो कुछ भी जोड़ा हो, वह रहता है, इसलिए
 उसे `request_log` वाले ही job द्वारा और उन्हीं सीमित batches में prune किया जाता है —
 `ACTIVITY_RETENTION_DAYS`, डिफ़ॉल्ट **30**, events को हमेशा रखने के लिए `0`।
+
+### प्लेटफ़ॉर्म metrics (कंसोल के मासिक और वार्षिक आँकड़े)
+
+Web analytics 30 दिन रखते हैं और ऊपर के दोनों logs prune होते हैं, इसलिए मासिक
+और वार्षिक summaries के लिए प्लेटफ़ॉर्म के अपने आँकड़े अलग रखे जाते हैं:
+`PlatformMetricsJob` (default रूप से चालू, `PLATFORM_METRICS_ENABLED`)
+`platform_metric_daily` में हर UTC दिन, source, आँकड़े और dimension की एक row
+रखता है। सिर्फ़ aggregates: कोई address, hash, consumer id या IP किसी row, log
+line या जवाब में नहीं जाता, और हर transfer की कोई row नहीं होती। हर run
+(`PLATFORM_METRICS_INTERVAL_MS`, 15 मिनट) अभी खत्म हुए दिन को पूरा करता है;
+दोबारा चलाने पर वही values लिखी जाती हैं, और एक समय में एक ही replica इसे
+चलाती है (advisory lock `881_027` के तहत लिया गया lease)। जो source fail हो या
+configure न हो, वह बाकी को कभी नहीं रोकता।
+
+| Source | आँकड़े | पहला run कहाँ से शुरू होता है |
+| ------ | ------ | ---------------------------- |
+| `prices` | XLM की दैनिक कीमत (Circle के USDC के मुकाबले Horizon trades); SOL, ETH और BTC पहले run से | 2026-01-01 (XLM) |
+| `payments`, `swaps`, `liquidity` | बनाए गए records, status के अनुसार और पूरे हुए; attempted और completed USD। `swaps` में Stellar DEX, Solana और Monad, cross-chain swaps और USDT0 शामिल हैं | 2026-01-01; आखिरी 7 दिन हर दिन दोबारा गिने जाते हैं |
+| `checkout` | status के अनुसार checkout sessions, सिर्फ़ गिने जाते हैं (रकम उनके payment links में होती है) | 2026-01-01 |
+| `fiat_ramps`, `p2p_ramps`, `protected_payments` | `payments` जैसा ही, उनके native plugin द्वारा register किया गया जब वह enabled हो (BlindPay की रकम cents में होती है) | 2026-01-01 |
+| `wallets` | realm, method और chain के अनुसार accounts, backups, दर्ज addresses, aliases, wallet apps और उनके users, running totals | 2026-01-01 |
+| `api`, `events` | status class और resource के अनुसार requests, अलग-अलग consumers, USDC bridge submits; type, platform और client के अनुसार events, अलग-अलग devices और sessions | सबसे पुराना दिन जो log में अभी भी पूरा है |
+| `packages` | हर published package के downloads | 2026-01-01 |
+| `web` | हर zone के requests, page views, visits, unique visitors, bytes और threats | जितना plan रखता है (free plan पर 30 दिन) |
+| `stellar_wallets` | Stellar पर Cosmos wallets द्वारा moved USD, transfers, operations, active wallets | 2026-01-01 |
+
+- **Volume हर attempt है।** Mainnet पर एक payment link, swap, ramp या protected
+  payment `attemptedUsd` में गिना जाता है, नतीजा चाहे जो हो, और उसके बगल में
+  `completedUsd` पूरा हुआ हिस्सा है। Test networks गिने जाते हैं, उनकी कीमत कभी
+  नहीं लगाई जाती। एक dollar token की कीमत 1 है और वह सिर्फ़ अपने contract से
+  पहचाना जाता है (Stellar पर, code AND issuer से); एक coin की कीमत उस दिन की
+  stored कीमत है; बाकी सब `unpriced` गिना जाता है। एक record source किसी दिन को
+  गिनने से पहले उस दिन की XLM कीमत का इंतज़ार करता है।
+- **On-chain movements Horizon से wallet-दर-wallet पढ़े जाते हैं**: Stellar पर हर
+  wallet account और दर्ज address, `STELLAR_SWAP_FEE_WALLET` और
+  `PLATFORM_METRICS_STELLAR_WALLETS`। Payments, path payments (भेजा गया पक्ष),
+  account creations, claimable balances, pool deposits और withdrawals और contract
+  calls के asset movements गिने जाते हैं; सिर्फ़ Circle का USDC, USDT0 और XLM की
+  कीमत लगाई जाती है। दो Cosmos wallets के बीच का transfer एक बार गिना जाता है,
+  0 की रकम कभी नहीं, और बाहर से आया 0.01 USDC या USDT0 (0.1 XLM) से कम का
+  transfer dust है। हर wallet का एक cursor है (उसके address के SHA-256 से keyed)
+  जो दिन-ब-दिन आगे बढ़ता है; एक run अधिकतम 1500 pages (200 operations प्रति page)
+  पढ़ता है, हर page के बीच 250 ms, इसलिए बड़ा backfill कई runs लेता है।
+- **Logs prune होने से पहले गिने जाते हैं।** Access log और activity के prunes उस
+  दिन का इंतज़ार करते हैं जिसे job ने अभी नहीं गिना, अधिकतम 7 दिन
+  (`RETENTION_HOLD_MAX_DAYS`)। जिस दिन में prune पहले ही काट चुका है उसे छोड़
+  दिया जाता है, कभी पूरा मानकर store नहीं किया जाता।
+
+आँकड़े पढ़ना (सिर्फ़ प्लेटफ़ॉर्म कंसोल, audited, OpenAPI contract से बाहर):
+
+| Route | लौटाता है |
+| ----- | --------- |
+| `GET /v1/admin/metrics/summary?period=2026-11` | एक महीना (`YYYY-MM`) या एक साल (`YYYY`) पिछले वाले के बगल में, और हर source कहाँ तक पहुँचा (`coverage`)। एक बंद period उसके खत्म होने के बाद के पहले run द्वारा `platform_metric_snapshot` में freeze होता है, जैसे ही हर enabled source ने उसे पूरा कर लिया हो (ज़्यादा से ज़्यादा 3 दिन बाद), और उसके बाद frozen ही serve होता है; `live=true` उसे दोबारा गिनता है |
+| `GET /v1/admin/metrics/daily?source=payments&metric=attempted_usd&from=2026-11-01&to=2026-11-30` | एक source की दैनिक rows, `metric` वैकल्पिक, अधिकतम 1100 दिन |
 
 ### Webhooks (integrators को सूचित करना)
 
@@ -2947,6 +3006,14 @@ seal होती हैं और कभी लौटाई नहीं जा
 
 ## अपग्रेड — breaking changes और deploy नोट्स
 
+### प्लेटफ़ॉर्म metrics: एक नया module, तीन tables और default रूप से चालू एक job
+
+- **Migration `20261209000000_platform_metrics`** `platform_metric_daily`, `platform_metric_cursor` और `platform_metric_snapshot` बनाता है, तीन नई खाली tables; कुछ भी मौजूदा rewrite नहीं होता। नया build serve करने से पहले `migrate deploy` चलाएँ।
+- **Job default रूप से चालू है** (`PLATFORM_METRICS_ENABLED=false` उसे रोकता है)। उसका पहला run database, XLM की कीमत और package registry से 2026 भरता है; Stellar wallets का scan प्रति run अधिकतम 1500 Horizon pages पढ़ता है (लगभग प्रति wallet प्रति दिन एक request, और हर 200 operations पर एक), इसलिए वह कई runs में बराबर होता है। Summary का `coverage` बताता है कि हर source कहाँ है। देखें *प्लेटफ़ॉर्म metrics*।
+- **Web traffic के लिए `PLATFORM_METRICS_CLOUDFLARE_API_TOKEN` चाहिए**, `PLATFORM_METRICS_CLOUDFLARE_ZONES` पर Zone > Analytics > Read वाला एक Cloudflare API token (और सिर्फ़ नाम से दी गई zone के लिए Zone > Zone > Read)। इसके बिना `web` आँकड़े बंद रहते हैं और बाकी कुछ नहीं बदलता।
+- **Access log और activity के prunes 7 दिन तक ज़्यादा रख सकते हैं** जब तक job ने कोई दिन नहीं गिना।
+- **कंसोल के नए routes** `GET /v1/admin/metrics/summary` और `GET /v1/admin/metrics/daily`, बाकी `/v1/admin` जैसे ही guard और read audit के पीछे। कोई नया scope नहीं और कोई नया error code नहीं।
+
 ### Wallet addresses: एक नया route और एक नई table
 
 - **Migration `20261208230643_wallet_account_addresses`** `wallet_account_address` बनाता है, एक नई खाली table; कुछ भी मौजूदा rewrite नहीं होता। नया build serve करने से पहले `migrate deploy` चलाएँ।
@@ -4198,6 +4265,11 @@ type दोबारा बनाए बिना enum value drop नहीं �
 | `REQUEST_LOG_PRUNE_INTERVAL_MS` | नहीं | `3600000` | Retention timer interval (ms) |
 | `REQUEST_LOG_PRUNE_BATCH_SIZE` | नहीं | `1000` | प्रति delete batch rows (हर lock को छोटा रखता है) |
 | `REQUEST_LOG_PRUNE_MAX_PER_CYCLE` | नहीं | `50000` | प्रति tick जाँची जाने वाली rows की सख्त सीमा |
+| `PLATFORM_METRICS_ENABLED` | नहीं | `true` | प्लेटफ़ॉर्म metrics job (देखें *प्लेटफ़ॉर्म metrics*)। `false` उसे रोकता है; कंसोल routes stored आँकड़े serve करते रहते हैं |
+| `PLATFORM_METRICS_INTERVAL_MS` | नहीं | `900000` | कितनी बार चलता है (ms, न्यूनतम 60000)। हर run खत्म हुए दिन को पूरा करता है और Stellar wallets को अधिकतम 1500 pages तक scan करता है |
+| `PLATFORM_METRICS_STELLAR_WALLETS` | नहीं | — | और Stellar accounts (`G...`, comma से अलग) जो on-chain Cosmos wallets के रूप में गिने जाते हैं, हर wallet account, दर्ज address और `STELLAR_SWAP_FEE_WALLET` के अलावा। एक अमान्य account boot रोक देता है |
+| `PLATFORM_METRICS_CLOUDFLARE_API_TOKEN` | नहीं | — | Web traffic आँकड़े चालू करता है: Zone > Analytics > Read वाला एक Cloudflare API token (और सिर्फ़ नाम से दी गई zone के लिए Zone > Zone > Read) |
+| `PLATFORM_METRICS_CLOUDFLARE_ZONES` | नहीं | `cosmospay.lat,cosmosapp.lat` | Zones, comma से अलग: `name` या `name:<32-hex id>` |
 | `SWAGGER_ENABLED` | नहीं | `production` में बंद | `/docs` प्रकाशित करना (Express middleware, कोई guards नहीं) |
 | `OPENAPI_SERVER_URL` | नहीं | — | export किए गए OpenAPI में डाला जाने वाला gateway host |
 | `BLINDPAY_API_KEY` | नहीं | — | BlindPay production instance की API key, `prod` keys के लिए |
