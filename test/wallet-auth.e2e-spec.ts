@@ -5,10 +5,13 @@ import {
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import { Keypair } from '@stellar/stellar-sdk';
 import { AppModule } from '@/app.module';
+import { encodeBase58 } from '@/chains/chain-address';
 import { AllExceptionsFilter } from '@/common/filters/all-exceptions.filter';
 import { PrismaService } from '@/prisma/prisma.service';
 import { CALLBACK_PAGE_CSP } from '@/wallet-auth/wallet-auth-page';
+import { addressesMessage } from '@/wallet-auth/wallet-auth-core';
 import { CALLBACK_CLOSE_SCRIPT } from '@/wallet-auth/wallet-auth.constants';
 
 /**
@@ -69,8 +72,12 @@ describe('Wallet sign-in guards (e2e)', () => {
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     walletAccount: {
+      findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn().mockResolvedValue(null),
       upsert: jest.fn().mockResolvedValue({ id: 'acc_1' }),
+    },
+    walletAccountAddress: {
+      upsert: jest.fn((args: unknown) => Promise.resolve(args)),
     },
     walletBackup: {
       findFirst: jest.fn().mockResolvedValue(null),
@@ -108,6 +115,8 @@ describe('Wallet sign-in guards (e2e)', () => {
     counters.clear();
     prismaMock.walletAuthHandshake.findUnique.mockClear();
     prismaMock.walletAuthHandshake.create.mockClear();
+    prismaMock.walletAccount.findMany.mockClear();
+    prismaMock.walletAccountAddress.upsert.mockClear();
   });
 
   const http = () => app.getHttpServer();
@@ -303,6 +312,148 @@ describe('Wallet sign-in guards (e2e)', () => {
 
       expect(res.status).toBe(401);
       expect(res.body.message).toBe('This sign-in has expired. Start again.');
+    });
+  });
+
+  /* PUT /v1/wallet/addresses: no session, the signatures are the credential, so
+     the shared public key must reach it, and nothing reaches the database before
+     the body is valid and every key signed. */
+  describe('the wallet addresses', () => {
+    const path = '/v1/wallet/addresses';
+    const account = Keypair.random();
+    const solana = Keypair.random();
+    const solanaAddress = encodeBase58(solana.rawPublicKey());
+
+    /** A body the account and its Solana address both really signed. */
+    const signedBody = () => {
+      const signedAt = new Date().toISOString();
+      const message = addressesMessage(
+        account.publicKey(),
+        [{ chain: 'solana', address: solanaAddress }],
+        signedAt,
+      );
+      return {
+        account: account.publicKey(),
+        signedAt,
+        signature: Buffer.from(account.sign(Buffer.from(message))).toString(
+          'base64',
+        ),
+        addresses: [
+          {
+            chain: 'solana',
+            address: solanaAddress,
+            signature: encodeBase58(solana.sign(Buffer.from(message))),
+          },
+        ],
+      };
+    };
+
+    it('admits the shared public key and stores a list every key signed', async () => {
+      prismaMock.walletAccount.findMany.mockResolvedValueOnce([
+        { id: 'acc_1' },
+      ]);
+      const res = await asPublicKey(
+        request(http()).put(path).send(signedBody()),
+      ).expect(200);
+
+      expect(res.body).toEqual({ stored: 1 });
+      expect(prismaMock.walletAccountAddress.upsert).toHaveBeenCalledWith({
+        where: {
+          walletAccountId_chain: { walletAccountId: 'acc_1', chain: 'solana' },
+        },
+        create: {
+          walletAccountId: 'acc_1',
+          chain: 'solana',
+          address: solanaAddress,
+        },
+        update: { address: solanaAddress },
+      });
+    });
+
+    it('refuses the whole list when one address did not sign it', async () => {
+      const body = signedBody();
+      body.addresses[0].signature = encodeBase58(
+        Keypair.random().sign(Buffer.from('anything')),
+      );
+      const res = await asPublicKey(
+        request(http()).put(path).send(body),
+      ).expect(400);
+
+      expect(res.body.code).toBe('wallet_signature_invalid');
+      expect(prismaMock.walletAccount.findMany).not.toHaveBeenCalled();
+      expect(prismaMock.walletAccountAddress.upsert).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 for a wallet with no account, after the signatures', async () => {
+      const res = await asPublicKey(
+        request(http()).put(path).send(signedBody()),
+      ).expect(404);
+
+      expect(res.body.code).toBe('wallet_account_mismatch');
+      expect(prismaMock.walletAccountAddress.upsert).not.toHaveBeenCalled();
+    });
+
+    it('refuses a call that did not come through the gateway', async () => {
+      const res = await request(http())
+        .put(path)
+        .set('x-consumer-username', 'cosmos_public')
+        .send(signedBody())
+        .expect(403);
+      expect(res.body.code).toBe('gateway_required');
+    });
+
+    it('refuses a key without payments:write', async () => {
+      const res = await request(http())
+        .put(path)
+        .set('x-gateway-secret', SECRET)
+        .set('x-consumer-username', 'cosmos_public')
+        .set('x-consumer-role', 'public')
+        .set('x-consumer-permissions', 'payments:read')
+        .send(signedBody())
+        .expect(403);
+      expect(res.body.code).toBe('insufficient_scope');
+    });
+
+    const invalid: [string, (body: any) => unknown][] = [
+      ['a chain listed twice', (b) => [...b.addresses, b.addresses[0]]],
+      ['an empty list', () => []],
+      [
+        'more entries than the ceiling',
+        (b) => Array.from({ length: 9 }, () => b.addresses[0]),
+      ],
+      [
+        'an address that is not one on its chain',
+        (b) => [{ ...b.addresses[0], address: account.publicKey() }],
+      ],
+      [
+        'a chain the wallet does not derive',
+        (b) => [{ ...b.addresses[0], chain: 'bitcoin' }],
+      ],
+      [
+        'an entry with no signature',
+        (b) => [{ chain: 'solana', address: b.addresses[0].address }],
+      ],
+    ];
+    for (const [label, addresses] of invalid) {
+      it(`refuses ${label} before verifying anything`, async () => {
+        const body = signedBody();
+        const res = await asPublicKey(
+          request(http())
+            .put(path)
+            .send({ ...body, addresses: addresses(body) }),
+        ).expect(400);
+        expect(res.body.code).toBe('validation_failed');
+        expect(prismaMock.walletAccount.findMany).not.toHaveBeenCalled();
+      });
+    }
+
+    it('refuses a field the contract does not name', async () => {
+      const res = await asPublicKey(
+        request(http())
+          .put(path)
+          .send({ ...signedBody(), email: 'ada@example.com' }),
+      ).expect(400);
+      expect(res.body.code).toBe('validation_failed');
     });
   });
 });

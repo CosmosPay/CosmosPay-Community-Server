@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { RequestLogRetentionService } from '@/common/services/request-log-retention.service';
+import { RetentionHolds } from '@/common/services/retention-holds';
 
 describe('RequestLogRetentionService', () => {
   const retentionCfg = {
@@ -11,7 +12,10 @@ describe('RequestLogRetentionService', () => {
     activityEventDays: 0,
   };
 
-  function build(cfg: typeof retentionCfg = retentionCfg) {
+  function build(
+    cfg: typeof retentionCfg = retentionCfg,
+    holds = new RetentionHolds(),
+  ) {
     const prisma = {
       requestLog: {
         findMany: jest.fn().mockResolvedValue([]),
@@ -39,6 +43,7 @@ describe('RequestLogRetentionService', () => {
       config,
       prisma as any,
       lock as any,
+      holds,
     );
     return { service, prisma, lock };
   }
@@ -296,6 +301,39 @@ describe('RequestLogRetentionService', () => {
     // maxPerCycle / batchSize = 3 passes, then it stops. Without the
     // `examined` counter this loop never terminates.
     expect(prisma.requestLog.findMany).toHaveBeenCalledTimes(3);
+  });
+
+  it('waits for a holder that has not counted a day yet, by a bounded number of days', async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const holds = new RetentionHolds();
+    let keepFrom = new Date(now - 33 * DAY);
+    holds.register({
+      key: 'metrics',
+      keepFrom: (log) =>
+        Promise.resolve(log === 'request_log' ? keepFrom : null),
+    });
+    const { service, prisma } = build(
+      { ...retentionCfg, activityEventDays: 30 },
+      holds,
+    );
+    const cutoffOf = (calls: unknown[][]) =>
+      (calls.at(-1)?.[0] as { where: { createdAt: { lt: Date } } }).where
+        .createdAt.lt;
+
+    await (service as unknown as { tick: () => Promise<void> }).tick();
+    // The access log waits for the holder (three days back); the activity
+    // feed, which it does not hold, is pruned at its own 30 days.
+    const held = cutoffOf(prisma.requestLog.findMany.mock.calls);
+    expect(Math.abs(held.getTime() - keepFrom.getTime())).toBeLessThan(1000);
+    const own = cutoffOf(prisma.activityEvent.findMany.mock.calls);
+    expect(Math.abs(own.getTime() - (now - 30 * DAY))).toBeLessThan(60_000);
+
+    // A holder stalled for months holds nothing past the bound.
+    keepFrom = new Date(now - 200 * DAY);
+    await (service as unknown as { tick: () => Promise<void> }).tick();
+    const bounded = cutoffOf(prisma.requestLog.findMany.mock.calls);
+    expect(Math.abs(bounded.getTime() - (now - 37 * DAY))).toBeLessThan(60_000);
   });
 
   it('skips the whole cycle when another replica holds the lock', async () => {

@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { WalletAuthMethod, WalletAuthProvider } from '@generated/prisma/client';
 import {
+  addressList,
+  addressesMessage,
+  addressesRefusal,
   authentikProvedInbox,
   authorizationUrl,
   bindingMatches,
@@ -230,6 +233,117 @@ describe('wallet-auth-core', () => {
       const first = message.split('\n')[0];
       expect(first).not.toBe('Cosmos Pay Wallet sign-in');
       expect(first).not.toBe('Cosmos Pay Wallet backup');
+    });
+
+    /* `PUT /v1/wallet/addresses`: the account AND every listed address sign
+       these bytes. The wallet pins the same list, digest and challenge. The
+       Monad and Arc addresses go in lowercase and uppercase, and come out in
+       their EIP-55 spelling (the EIP's own test vectors). */
+    const WALLET_ADDRESSES = [
+      {
+        chain: 'stellar',
+        address: 'GDVEU3DD4KOFECV66VIHWEZOYX4ZKR3WV27L464SIIPOU2IUI3JCZA57',
+      },
+      { chain: 'monad', address: '0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed' },
+      {
+        chain: 'solana',
+        address: '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV',
+      },
+      { chain: 'arc', address: '0xFB6916095CA1DF60BB79CE92CE3EA74C37C5D359' },
+    ] as const;
+    const WALLET_ADDRESS_LIST =
+      'arc:0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359\n' +
+      'monad:0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed\n' +
+      'solana:7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV\n' +
+      'stellar:GDVEU3DD4KOFECV66VIHWEZOYX4ZKR3WV27L464SIIPOU2IUI3JCZA57';
+    const WALLET_ADDRESS_DIGEST =
+      'cb2ca16b5e621d7023cdf208abddf099395eb75a0019d580e55cfa712353cb72';
+
+    it('pins the addresses list: chain:address, stored spelling, sorted, one per line', () => {
+      expect(addressList(WALLET_ADDRESSES)).toBe(WALLET_ADDRESS_LIST);
+      expect(sha256Hex(WALLET_ADDRESS_LIST)).toBe(WALLET_ADDRESS_DIGEST);
+      // The order the wallet lists them in changes nothing.
+      expect(addressList([...WALLET_ADDRESSES].reverse())).toBe(
+        WALLET_ADDRESS_LIST,
+      );
+    });
+
+    it('pins the addresses challenge', () => {
+      expect(
+        addressesMessage(
+          'GDVEU3DD4KOFECV66VIHWEZOYX4ZKR3WV27L464SIIPOU2IUI3JCZA57',
+          WALLET_ADDRESSES,
+          '2026-01-02T03:04:05Z',
+        ),
+      ).toBe(
+        'Cosmos Pay Wallet addresses\n' +
+          'account: GDVEU3DD4KOFECV66VIHWEZOYX4ZKR3WV27L464SIIPOU2IUI3JCZA57\n' +
+          `addresses: ${WALLET_ADDRESS_DIGEST}\n` +
+          'at: 2026-01-02T03:04:05Z',
+      );
+    });
+
+    it('pins the addresses challenge of a Monad account inside a wallet app', () => {
+      const message = addressesMessage(
+        '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed',
+        WALLET_ADDRESSES,
+        '2026-01-02T03:04:05Z',
+        'monad',
+        APP,
+      );
+      expect(message).toBe(
+        'Cosmos Pay Wallet addresses\n' +
+          `app: ${APP}\n` +
+          'chain: monad\n' +
+          'account: 0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed\n' +
+          `addresses: ${WALLET_ADDRESS_DIGEST}\n` +
+          'at: 2026-01-02T03:04:05Z',
+      );
+      const first = message.split('\n')[0];
+      expect([
+        'Cosmos Pay Wallet sign-in',
+        'Cosmos Pay Wallet backup',
+        'Cosmos Pay Wallet session',
+        'Cosmos Pay Wallet recovery setup',
+      ]).not.toContain(first);
+    });
+  });
+
+  describe('addressesRefusal', () => {
+    const account = {
+      chain: 'monad' as const,
+      address: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed',
+    };
+    const solana = {
+      chain: 'solana' as const,
+      address: '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV',
+    };
+
+    it('takes other chains, and the account itself in any spelling', () => {
+      expect(addressesRefusal(account, [solana])).toBeNull();
+      expect(
+        addressesRefusal(account, [
+          solana,
+          { chain: 'monad', address: account.address.toLowerCase() },
+        ]),
+      ).toBeNull();
+    });
+
+    it('refuses a chain listed twice', () => {
+      expect(addressesRefusal(account, [solana, solana])).toMatch(
+        /solana appears more than once/,
+      );
+    });
+
+    it('refuses another wallet on the account’s own chain', () => {
+      expect(
+        addressesRefusal(account, [
+          {
+            chain: 'monad',
+            address: '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359',
+          },
+        ]),
+      ).toMatch(/must be the account itself/);
     });
   });
 

@@ -499,7 +499,8 @@ export class WalletAppsService {
     await this.prisma.$transaction([
       this.prisma.walletLoginCode.deleteMany({ where: { realm: app.id } }),
       this.prisma.walletAuthHandshake.deleteMany({ where: { realm: app.id } }),
-      // Cascades to each account's backups and its row in wallet_app_user.
+      // Cascades to each account's backups, its addresses on every chain and
+      // its row in wallet_app_user.
       this.prisma.walletAccount.deleteMany({ where: { realm: app.id } }),
       // Cascades to the users left (a shared app's links to Cosmos accounts),
       // the app's signing keys and its OAuth client rows.

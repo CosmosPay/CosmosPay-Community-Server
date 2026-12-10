@@ -69,8 +69,9 @@ function placesFor(chain: string): number {
  * `chain`, so SOL never lands in XLM's row and a token of one name on two
  * chains is two rows. `Prisma.raw` over constants of our own (the network ids
  * and tickers in `PAYMENT_NETWORK_RULES`), never over anything a caller sent.
+ * The platform metrics group payment intents by the same label.
  */
-const ASSET_LABEL_SQL = Prisma.raw(`
+export const ASSET_LABEL_SQL = Prisma.raw(`
   CASE WHEN "asset" IN ('', 'native') THEN
     CASE "chain"
 ${Object.entries(PAYMENT_NETWORK_RULES)
@@ -136,7 +137,7 @@ function settledRow(row: SettledAssetSqlRow): SettledRow {
  * The table each kind of swap lives in, with the table of outcomes its statuses map to. A
  * `Record` over `SERIES_SWAP_KINDS`, so a new kind does not compile until it names both.
  */
-const SWAP_SOURCES: Record<
+export const SWAP_SOURCES: Record<
   SeriesSwapKind,
   {
     table: string;

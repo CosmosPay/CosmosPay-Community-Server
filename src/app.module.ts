@@ -23,6 +23,7 @@ import { WalletAppsApiModule } from '@/wallet-apps/wallet-apps-api.module';
 import { CheckoutSessionsModule } from '@/checkout-sessions/checkout-sessions.module';
 import { EasyRecoveryModule } from '@/easy-recovery/easy-recovery.module';
 import { ExplorerModule } from '@/explorer/explorer.module';
+import { PlatformMetricsModule } from '@/platform-metrics/platform-metrics.module';
 import { AssetsModule } from '@/assets/assets.module';
 import { PublicKeyModule } from '@/public-key/public-key.module';
 import { LiquidityPoolsModule } from '@/liquidity-pools/liquidity-pools.module';
@@ -116,6 +117,10 @@ import { NativePluginsModule } from '@/native-plugins/native-plugins.module';
     // (/v1/explorer/account), behind the explorer's own access token. Last, so
     // the spec's existing paths keep their order.
     ExplorerModule,
+    // The platform's own daily figures and the console's monthly and annual
+    // summaries (/v1/admin/metrics, out of the contract). Last, so the spec's
+    // existing paths keep their order.
+    PlatformMetricsModule,
   ],
   providers: [
     // Persist a RequestLog row per request (powers the API logs view).

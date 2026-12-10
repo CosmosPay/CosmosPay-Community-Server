@@ -760,10 +760,18 @@ that breaks two boundaries.
   (`sponsorableDeviceKey` returns a key that is not the account) the last
   `setOptions` omits `masterWeight`: raising the retired master hands the account
   back to the lost device.
-- **`finishMessage`, `backupMessage` and `recoverySetupMessage` are a cross-repo
-  contract**, pinned as literals in `src/wallet-auth/wallet-auth-core.spec.ts` and
-  in the wallet's `tests/unit/signIn.test.ts` / `tests/unit/recovery.test.ts`.
-  Change one side and no sign-in or setup can finish.
+- **`finishMessage`, `backupMessage`, `addressesMessage` and `recoverySetupMessage`
+  are a cross-repo contract**, pinned as literals in
+  `src/wallet-auth/wallet-auth-core.spec.ts` and in the wallet's
+  `tests/unit/signIn.test.ts` / `tests/unit/recovery.test.ts`. Change one side and
+  no sign-in or setup can finish.
+- **A wallet's addresses on the other chains are proven, never asserted**
+  (`PUT /v1/wallet/addresses`, `wallet_account_address`, product owner 2026-12-08:
+  on-chain metrics per wallet). The account and every listed address sign the same
+  `addressesMessage` (its `addresses:` line is the SHA-256 of the sorted
+  `{chain}:{address}` list), one bad signature refuses the whole list, and every
+  signature is checked before the account lookup, so the 404 is no oracle. A PUT
+  upserts the chains it lists and never deletes one it leaves out.
 - **Wallet apps are realms** (`src/wallet-apps/`). `wallet_account`,
   `wallet_auth_handshake` and `wallet_login_code` carry `realm`: `cosmos` for the
   Cosmos Pay Wallet, the app id for an `isolated` app. Accounts are unique on
@@ -820,7 +828,7 @@ that breaks two boundaries.
   nothing pointing at it. The sponsored recovery setup and
   Authentik's own login page are refused in apps. Deleting an app
   (`WalletAppsService.remove`) deletes its realm in the same transaction (login
-  codes, handshakes, accounts, which cascade to backups and app users): a new table
+  codes, handshakes, accounts, which cascade to backups, addresses and app users): a new table
   keyed by `realm` joins that transaction, or a deleted app leaves rows behind.
 - **Easy recovery (`/v1/wallet/easy-recovery`, `src/easy-recovery/`) is a mailbox
   this service cannot open.** It stores the wallet sealed on the old device to the

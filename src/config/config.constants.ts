@@ -314,3 +314,14 @@ export const DEFAULT_SWAP_AGGREGATOR_TIMEOUT_MS = 15_000;
  * shows up in the next poll. 0 turns the cache off.
  */
 export const DEFAULT_ANALYTICS_CACHE_TTL_MS = 10_000;
+
+/**
+ * How often the platform metrics job wakes up. Each daily source runs once a day
+ * (once the day before is over, then only to retry a failure), so a wake-up with
+ * nothing due costs one small read; a quarter of an hour completes "yesterday"
+ * soon after midnight UTC and lets a long on-chain backfill go on in steps.
+ */
+export const DEFAULT_PLATFORM_METRICS_INTERVAL_MS = 15 * 60_000;
+
+/** The web zones whose daily traffic is kept when `PLATFORM_METRICS_CLOUDFLARE_ZONES` is unset. */
+export const DEFAULT_PLATFORM_METRICS_WEB_ZONES = 'cosmospay.lat,cosmosapp.lat';

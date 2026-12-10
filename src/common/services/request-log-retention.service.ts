@@ -10,6 +10,7 @@ import {
   AdvisoryLockKey,
   AdvisoryLockService,
 } from '@/common/services/advisory-lock.service';
+import { RetentionHolds } from '@/common/services/retention-holds';
 import { JobSchedule, ScheduledJob } from '@/common/services/scheduled-job';
 
 /**
@@ -39,6 +40,10 @@ import { JobSchedule, ScheduledJob } from '@/common/services/scheduled-job';
  * backlog is empty or `maxPerCycle` is hit, so a large history can catch up
  * without waiting one batch per hour.
  *
+ * A module that counts a day of the access log or the activity feed after it
+ * is over (the platform metrics) can hold those two prunes back until it has
+ * ({@link RetentionHolds}), by a bounded number of days at most.
+ *
  * The timer, the no-overlap latch, `unref`, the advisory lock and the
  * swallow-at-the-boundary all come from {@link ScheduledJob}.
  */
@@ -51,6 +56,7 @@ export class RequestLogRetentionService extends ScheduledJob {
     private readonly config: ConfigService<AppConfig, true>,
     private readonly prisma: PrismaService,
     locks: AdvisoryLockService,
+    private readonly holds: RetentionHolds,
   ) {
     super(locks);
   }
@@ -87,7 +93,11 @@ export class RequestLogRetentionService extends ScheduledJob {
     );
     if (retentionDays <= 0) return;
 
-    const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+    const cutoff = await this.holds.cutoff(
+      'request_log',
+      retentionDays,
+      new Date(),
+    );
     const take = Math.max(1, batchSize);
     const cap = Math.max(take, maxPerCycle);
     let deleted = 0;
@@ -142,8 +152,10 @@ export class RequestLogRetentionService extends ScheduledJob {
     );
     if (activityEventDays <= 0) return;
 
-    const cutoff = new Date(
-      Date.now() - activityEventDays * 24 * 60 * 60 * 1000,
+    const cutoff = await this.holds.cutoff(
+      'activity_event',
+      activityEventDays,
+      new Date(),
     );
     const take = Math.max(1, batchSize);
     const cap = Math.max(take, maxPerCycle);

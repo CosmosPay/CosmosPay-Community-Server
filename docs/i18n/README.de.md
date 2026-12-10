@@ -124,6 +124,8 @@ src/
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
   admin/                          cross-tenant platform admin (console-only), audited
+  platform-metrics/               the platform's own daily figures for the console's monthly and yearly summaries
+                                  (aggregates only): sources, the daily job, the Stellar wallets' on-chain moves
   audit/                          audit-trail writer, called inside other modules' transactions
   payment-request-rails/          Erweiterungspunkt zwischen dem Plugin, dem die Zahlungsanforderungen gehören (sein Ledger),
                                   und den Plugins, die sie anders bezahlen (eine Schiene, z. B. `transfer`)
@@ -151,6 +153,7 @@ prisma/schema.prisma              Consumer, PaymentIntent, Swap, ChainSwap, Cros
                                   PluginInstallation, PluginRecord
                                   ProtectedPayment, ProtectedPaymentTransaction
                                   OnrampP2pSession
+                                  PlatformMetricDaily, PlatformMetricCursor, PlatformMetricSnapshot
 test/                             e2e suites: gateway gate, admin + alias console gates,
                                   payment intents, swaps, liquidity pools, KYC, webhooks
 plugins/                          THE plugins folder: one <slug>/ per plugin (plugin.json, index.ts, signature.json)
@@ -229,6 +232,8 @@ Konsolen-Backend erreicht sie. Pfade verwenden die OpenAPI-Form `{param}`.
 | GET | `/v1/admin/consumers` | Plattform-Konsole |  |
 | GET | `/v1/admin/cross-chain-swaps` | Plattform-Konsole |  |
 | GET | `/v1/admin/customers` | Plattform-Konsole |  |
+| GET | `/v1/admin/metrics/daily` | Plattform-Konsole |  |
+| GET | `/v1/admin/metrics/summary` | Plattform-Konsole |  |
 | GET | `/v1/admin/payins` | Plattform-Konsole |  |
 | GET | `/v1/admin/payment-intents` | Plattform-Konsole |  |
 | GET | `/v1/admin/payouts` | Plattform-Konsole |  |
@@ -484,6 +489,7 @@ Konsolen-Backend erreicht sie. Pfade verwenden die OpenAPI-Form `{param}`.
 | POST | `/v1/wallet/auth/finish` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/token` | `payments:write` | ✓ |
 | PUT | `/v1/wallet/backup` | `payments:write` | ✓ |
+| PUT | `/v1/wallet/addresses` | `payments:write` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions` | `payments:write` | ✓ |
 | GET | `/v1/wallet/easy-recovery/sessions/{id}` | `payments:read` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions/{id}/claim` | `payments:write` | ✓ |
@@ -698,6 +704,63 @@ liefert Warnungen *und* Fehler.
 hat, und wird daher vom selben Job und in denselben begrenzten Batches bereinigt wie
 `request_log` — `ACTIVITY_RETENTION_DAYS`, Standard **30**, `0`, um Events dauerhaft
 aufzubewahren.
+
+### Plattform-Metriken (die Monats- und Jahreszahlen der Konsole)
+
+Web-Analytics bewahren 30 Tage auf und die beiden Logs oben werden bereinigt,
+darum werden die eigenen Zahlen der Plattform für die Monats- und
+Jahresübersichten getrennt aufbewahrt: `PlatformMetricsJob` (standardmäßig an,
+`PLATFORM_METRICS_ENABLED`) speichert eine Zeile pro UTC-Tag, Quelle, Kennzahl und
+Dimension in `platform_metric_daily`. Nur Aggregate: keine Adresse, kein Hash,
+keine Consumer-ID und keine IP gelangt in eine Zeile, eine Logzeile oder eine
+Antwort, und es gibt keine Zeile pro Überweisung. Jeder Lauf
+(`PLATFORM_METRICS_INTERVAL_MS`, 15 Minuten) schließt den gerade beendeten Tag ab;
+ein erneuter Lauf schreibt dieselben Werte, und nur eine Replica führt ihn
+gleichzeitig aus (ein Lease unter dem Advisory Lock `881_027`). Eine Quelle, die
+fehlschlägt oder nicht konfiguriert ist, hält die anderen nie auf.
+
+| Quelle | Kennzahlen | Der erste Lauf beginnt am |
+| ------ | ---------- | ------------------------- |
+| `prices` | der Tagespreis von XLM (Horizon-Trades gegen Circles USDC); SOL, ETH und BTC ab dem ersten Lauf | 2026-01-01 (XLM) |
+| `payments`, `swaps`, `liquidity` | angelegte Datensätze, nach Status und abgeschlossen; versuchte und abgeschlossene USD. `swaps` umfasst die Stellar-DEX, Solana und Monad, Cross-Chain-Swaps und USDT0 | 2026-01-01; die letzten 7 Tage werden täglich neu berechnet |
+| `checkout` | Checkout-Sessions nach Status, nur gezählt (den Betrag tragen ihre Payment Links) | 2026-01-01 |
+| `fiat_ramps`, `p2p_ramps`, `protected_payments` | dasselbe wie `payments`, registriert von ihrem nativen Plugin, wenn es aktiviert ist (BlindPay-Beträge sind Cent) | 2026-01-01 |
+| `wallets` | Konten nach Realm, Methode und Chain, Backups, erfasste Adressen, Aliase, Wallet-Apps und ihre Nutzer, laufende Summen | 2026-01-01 |
+| `api`, `events` | Requests nach Statusklasse und Ressource, verschiedene Consumer, Übermittlungen an die USDC-Bridge; Ereignisse nach Typ, Plattform und Client, verschiedene Geräte und Sessions | der älteste Tag, den das Log noch vollständig enthält |
+| `packages` | Downloads jedes veröffentlichten Pakets | 2026-01-01 |
+| `web` | Requests, Seitenaufrufe, Besuche, eindeutige Besucher, Bytes und Bedrohungen pro Zone | so weit zurück, wie der Tarif aufbewahrt (30 Tage im kostenlosen Tarif) |
+| `stellar_wallets` | von Cosmos-Wallets auf Stellar bewegte USD, Überweisungen, Operationen, aktive Wallets | 2026-01-01 |
+
+- **Volumen ist jeder Versuch.** Im Mainnet zählt ein Payment Link, Swap, Ramp oder
+  eine geschützte Zahlung in `attemptedUsd`, egal was daraus wurde, und
+  `completedUsd` daneben ist der abgeschlossene Teil. Testnetze werden gezählt, nie
+  bewertet. Ein Dollar-Token ist 1 wert und wird nur an seinem Contract erkannt (auf
+  Stellar an Code UND Issuer); eine Coin ist den gespeicherten Preis dieses Tages
+  wert; alles andere wird als `unpriced` gezählt. Eine Datensatzquelle wartet mit
+  der Berechnung eines Tages auf dessen XLM-Preis.
+- **On-Chain-Bewegungen werden Wallet für Wallet aus Horizon gelesen**: jedes
+  Wallet-Konto und jede erfasste Adresse auf Stellar, `STELLAR_SWAP_FEE_WALLET` und
+  `PLATFORM_METRICS_STELLAR_WALLETS`. Es zählen Zahlungen, Path Payments (die
+  gesendete Seite), Kontoerstellungen, Claimable Balances, Pool-Einzahlungen und
+  -Abhebungen sowie die Asset-Bewegungen von Contract-Aufrufen; bewertet werden nur
+  Circles USDC, USDT0 und XLM. Eine Überweisung zwischen zwei Cosmos-Wallets zählt
+  einmal, Beträge von 0 nie, und eine eingehende Überweisung von außen unter
+  0.01 USDC oder USDT0 (0.1 XLM) ist Staub. Jede Wallet hat einen Cursor (mit dem
+  SHA-256 ihrer Adresse als Schlüssel), der Tag für Tag vorrückt; ein Lauf liest
+  höchstens 1500 Seiten zu 200 Operationen im Abstand von 250 ms, ein großer
+  Backfill braucht also mehrere Läufe.
+- **Die Logs werden gezählt, bevor sie bereinigt werden.** Die Bereinigungen von
+  Zugriffslog und Aktivität warten auf einen Tag, den der Job noch nicht gezählt
+  hat, höchstens 7 Tage (`RETENTION_HOLD_MAX_DAYS`). Ein Tag, in den die
+  Bereinigung schon geschnitten hat, wird übersprungen und nie gespeichert, als wäre
+  er vollständig.
+
+Die Zahlen lesen (nur die Plattform-Konsole, auditiert, außerhalb des OpenAPI-Vertrags):
+
+| Route | Liefert |
+| ----- | ------- |
+| `GET /v1/admin/metrics/summary?period=2026-11` | Einen Monat (`YYYY-MM`) oder ein Jahr (`YYYY`) neben dem vorherigen und wie weit jede Quelle ist (`coverage`). Ein abgeschlossener Zeitraum wird vom ersten Lauf nach seinem Ende in `platform_metric_snapshot` eingefroren, sobald jede aktivierte Quelle ihn abgeschlossen hat (spätestens 3 Tage danach), und ab dann eingefroren ausgeliefert; `live=true` berechnet ihn neu |
+| `GET /v1/admin/metrics/daily?source=payments&metric=attempted_usd&from=2026-11-01&to=2026-11-30` | Die Tageszeilen einer Quelle, `metric` optional, höchstens 1100 Tage |
 
 ### Webhooks (Benachrichtigung der Integratoren)
 
@@ -1197,6 +1260,37 @@ Stellar-only. Die Keys des Kontos werden auf jeder Chain gleich ausgestellt (sie
 
 Arc-Konten melden sich wie Monad-Konten an: eine Zeile `chain: arc`, EIP-191 `personal_sign` und die EIP-55-Schreibweise.
 
+### Die Adressen eines Wallets auf jeder Chain
+
+Das Wallet leitet aus einem einzigen Seed eine Adresse auf Stellar, Solana, Monad und
+Arc ab, meldet sich aber mit einer davon an und zahlt direkt vom Gerät, daher kennt
+dieser Dienst sonst nur diese Anmeldeadresse. `PUT /v1/wallet/addresses` speichert die
+übrigen neben dem Konto (`wallet_account_address`, eine Zeile pro Konto und Chain),
+damit sich die öffentliche On-Chain-Aktivität jedes Wallets (Volumen, aktive Wallets)
+später zählen lässt.
+
+- **Jede Adresse beweist sich selbst.** Das Konto signiert die Herausforderung wie
+  beim Backup (einschließlich des aktuellen Signers eines wiederhergestellten
+  Stellar-Kontos), und jede aufgeführte Adresse signiert dieselben Bytes mit ihrem
+  eigenen Schlüssel: `Cosmos Pay Wallet addresses`, dann `app:` in einer Wallet-App,
+  `chain:` für ein Konto, das nicht auf Stellar ist, `account:`, `addresses:` (der
+  SHA-256 in Hex der Zeilen `{chain}:{address}`, sortiert und mit `\n`
+  verbunden) und `at:`. Eine einzige Signatur, die nicht verifiziert, lehnt die ganze
+  Liste ab (`400 wallet_signature_invalid`), und `signedAt` hat das
+  Zehn-Minuten-Fenster der Anmeldung.
+- **Eine Adresse pro Chain.** Höchstens 8 Einträge und einer pro Chain; ein Eintrag
+  auf der eigenen Chain des Kontos muss das Konto selbst sein
+  (`400 validation_failed`). Jede aufgeführte Chain wird angelegt oder aktualisiert,
+  ein neu importierter Seed überschreibt sie also, und eine Chain, die die Liste
+  auslässt, behält ihre Adresse. Monad- und Arc-Adressen werden in ihrer
+  EIP-55-Schreibweise gespeichert.
+- **Nur für ein Konto, das existiert.** Die Liste geht an jedes Konto des Realms (dem
+  des Cosmos Pay Wallet oder dem der Wallet-App, die `X-Cosmos-App` nennt), dessen
+  Anmeldeadresse `account` ist; ohne eines ist es `404 wallet_account_mismatch`,
+  beantwortet erst, nachdem jede Signatur verifiziert wurde. Das Budget ist
+  `wallet-addresses` (20 alle zehn Minuten pro Client-Adresse), und das Löschen einer
+  Wallet-App löscht die Zeilen ihrer Konten.
+
 ### Einfache Wiederherstellung: ein Wallet zwischen zwei Geräten umziehen
 
 `/v1/wallet/easy-recovery` zieht ein Wallet von dem Gerät, das es hält (dem
@@ -1339,7 +1433,7 @@ Die Seiten der App rufen dieselben Routen `/v1/wallet/auth/*` mit dem gemeinsame
   Wallets auf den Chains der App: Die anderen bleiben mit ihren Backups im Konto und
   kommen zurück, wenn die Chain zurückkommt.
 - **Die App-Zeile.** In einer App trägt jede Herausforderung, die das Gerät signiert
-  (`finish`, `PUT /v1/wallet/backup`), direkt nach ihrer ersten Zeile und vor
+  (`finish`, `PUT /v1/wallet/backup`, `PUT /v1/wallet/addresses`), direkt nach ihrer ersten Zeile und vor
   `chain:` die Zeile `app: {appId}`, sodass eine Signatur für eine App weder eine
   andere App noch das Cosmos Pay Wallet öffnet, dessen Herausforderungen byte-genau
   unverändert bleiben. Ein Sitzungstoken trägt sein Realm, und `finish` lehnt eines
@@ -3093,6 +3187,19 @@ eingeschaltet werden.
 
 ## Upgrade — Breaking Changes und Deploy-Hinweise
 
+### Plattform-Metriken: ein neues Modul, drei Tabellen und ein standardmäßig aktiver Job
+
+- **Die Migration `20261209000000_platform_metrics`** legt `platform_metric_daily`, `platform_metric_cursor` und `platform_metric_snapshot` an, drei neue, leere Tabellen; nichts Bestehendes wird umgeschrieben. `migrate deploy` ausführen, bevor der neue Build bedient.
+- **Der Job ist standardmäßig an** (`PLATFORM_METRICS_ENABLED=false` stoppt ihn). Sein erster Lauf füllt 2026 aus der Datenbank, dem XLM-Preis und der Paket-Registry nach; der Scan der Stellar-Wallets liest höchstens 1500 Horizon-Seiten pro Lauf (etwa ein Request pro Wallet und Tag plus einer pro 200 Operationen) und holt daher über mehrere Läufe auf. Das `coverage` der Übersicht zeigt, wo jede Quelle steht. Siehe *Plattform-Metriken*.
+- **Web-Traffic braucht `PLATFORM_METRICS_CLOUDFLARE_API_TOKEN`**, ein Cloudflare-API-Token mit Zone > Analytics > Read auf `PLATFORM_METRICS_CLOUDFLARE_ZONES` (plus Zone > Zone > Read für eine nur per Name angegebene Zone). Ohne es bleiben die `web`-Kennzahlen aus, und sonst ändert sich nichts.
+- **Die Bereinigungen von Zugriffslog und Aktivität können bis zu 7 Tage länger aufbewahren**, solange der Job einen Tag nicht gezählt hat.
+- **Neue Konsolen-Routen** `GET /v1/admin/metrics/summary` und `GET /v1/admin/metrics/daily`, hinter demselben Guard und demselben Lese-Audit wie der Rest von `/v1/admin`. Kein neuer Scope und kein neuer Fehlercode.
+
+### Wallet-Adressen: eine neue Route und eine neue Tabelle
+
+- **Die Migration `20261208230643_wallet_account_addresses`** legt `wallet_account_address` an, eine neue, leere Tabelle; nichts Bestehendes wird umgeschrieben. `migrate deploy` ausführen, bevor der neue Build bedient.
+- **Neue Route `PUT /v1/wallet/addresses`** (`payments:write`, gemeinsamer öffentlicher Key zugelassen, optional `X-Cosmos-App`, Budget `wallet-addresses`: 20 alle zehn Minuten pro Client-Adresse): siehe *Die Adressen eines Wallets auf jeder Chain*. Keine neue Variable und kein neuer Fehlercode; die Route mit Schlüssel des Gateways bedient sie bereits.
+
 ### Cosmos Explorer: Wallets und Aktivität der angemeldeten Person
 
 - **Neue Route `GET /v1/explorer/account`** (`@Public()`, Budget `explorer:account`: 300 pro Minute pro Client-Adresse) für den Server des Cosmos Explorers. Sie nimmt keinen API-Key: ihre Autorität ist das eigene OIDC-Access-Token des Explorers in `Authorization: Bearer`, hier geprüft (nur RS256, ein Schlüssel, den das JWKS des Issuers veröffentlicht, exaktes `iss`, `aud` gleich `EXPLORER_OIDC_CLIENT_ID`, `exp` und `nbf` mit 30 s Toleranz). Sie antwortet mit `Cache-Control: no-store`, `wallets` (die Wallets des Cosmos-Wallet-Kontos, eines pro Netzwerk und Adresse) und `activity` (seine letzten 50 Ereignisse). Neue Fehlercodes: `invalid_token` (401, für jedes Problem mit dem Token, ohne Details) und `explorer_link_disabled` (503).
@@ -4412,6 +4519,11 @@ passen Sie mindestens `DATABASE_URL` und `APISIX_GATEWAY_SECRET` an.
 | `REQUEST_LOG_PRUNE_INTERVAL_MS` | nein | `3600000` | Intervall des Aufbewahrungs-Timers (ms) |
 | `REQUEST_LOG_PRUNE_BATCH_SIZE` | nein | `1000` | Zeilen pro Lösch-Batch (hält jeden Lock kurz) |
 | `REQUEST_LOG_PRUNE_MAX_PER_CYCLE` | nein | `50000` | Harte Obergrenze für pro Tick untersuchte Zeilen |
+| `PLATFORM_METRICS_ENABLED` | nein | `true` | Der Plattform-Metriken-Job (siehe *Plattform-Metriken*). `false` stoppt ihn; die Konsolen-Routen liefern weiter, was gespeichert ist |
+| `PLATFORM_METRICS_INTERVAL_MS` | nein | `900000` | Wie oft er läuft (ms, min. 60000). Jeder Lauf schließt den beendeten Tag ab und scannt die Stellar-Wallets für höchstens 1500 Seiten |
+| `PLATFORM_METRICS_STELLAR_WALLETS` | nein | — | Weitere Stellar-Konten (`G...`, kommagetrennt), die on-chain als Cosmos-Wallets zählen, neben jedem Wallet-Konto, jeder erfassten Adresse und `STELLAR_SWAP_FEE_WALLET`. Ein ungültiges verhindert den Start |
+| `PLATFORM_METRICS_CLOUDFLARE_API_TOKEN` | nein | — | Schaltet die Web-Traffic-Kennzahlen ein: ein Cloudflare-API-Token mit Zone > Analytics > Read (plus Zone > Zone > Read für eine nur per Name angegebene Zone) |
+| `PLATFORM_METRICS_CLOUDFLARE_ZONES` | nein | `cosmospay.lat,cosmosapp.lat` | Die Zonen, kommagetrennt: `name` oder `name:<32-hex id>` |
 | `SWAGGER_ENABLED` | nein | aus in `production` | `/docs` veröffentlichen (Express-Middleware, keine Guards) |
 | `OPENAPI_SERVER_URL` | nein | — | In die exportierte OpenAPI-Spezifikation eingetragener Gateway-Host |
 | `BLINDPAY_API_KEY` | nein | — | API-Key der BlindPay-Produktionsinstanz, genutzt von `prod`-Keys |

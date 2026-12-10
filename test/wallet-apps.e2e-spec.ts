@@ -502,6 +502,28 @@ describe('Wallet apps (e2e)', () => {
       expect(res.body.code).toBe('wallet_app_origin_not_allowed');
     });
 
+    it('refuses the addresses of an app’s wallet from any other page', async () => {
+      const res = await asPublicKey(
+        request(http())
+          .put('/v1/wallet/addresses')
+          .set('x-cosmos-app', APP_ID)
+          .set('origin', 'https://phish.example')
+          .send({
+            account: 'GDVEU3DD4KOFECV66VIHWEZOYX4ZKR3WV27L464SIIPOU2IUI3JCZA57',
+            signedAt: new Date().toISOString(),
+            signature: 'x',
+            addresses: [
+              {
+                chain: 'solana',
+                address: '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV',
+                signature: 'x',
+              },
+            ],
+          }),
+      ).expect(403);
+      expect(res.body.code).toBe('wallet_app_origin_not_allowed');
+    });
+
     it('issues identity tokens only to an app', async () => {
       const res = await asPublicKey(
         request(http()).post('/v1/wallet/auth/token').send({

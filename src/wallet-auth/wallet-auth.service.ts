@@ -57,6 +57,8 @@ import {
 import {
   PROVIDER_ENDPOINTS,
   PROVIDER_WIRE,
+  addressesMessage,
+  addressesRefusal,
   appSessionMessage,
   authorizationUrl,
   sourceFlowUrl,
@@ -94,6 +96,7 @@ import {
   ClaimWalletOauthDto,
   FinishWalletSignInDto,
   RenewWalletAppTokenDto,
+  ReplaceWalletAddressesDto,
   ReplaceWalletBackupDto,
   SponsorRecoverySetupDto,
   StartWalletEmailDto,
@@ -1320,6 +1323,125 @@ export class WalletAuthService {
       // The field's original name, kept for the wallets that read it.
       stellarAddress: updated.address,
     };
+  }
+
+  /* -------------------------------- addresses ------------------------------ */
+
+  /**
+   * Record the wallet's address on every chain it derives one on, so the public
+   * on-chain history of each wallet can be counted later: the wallet pays
+   * straight from the device, and this service otherwise knows only the sign-in
+   * address.
+   *
+   * No sign-in, as for a backup: the account's signature is the credential, and
+   * every listed address signs the SAME challenge with its own key, so nobody
+   * attaches an address they do not hold. The challenge covers the list's hash,
+   * so the signatures store exactly the list they were made for. One signature
+   * that does not verify refuses the whole request: half a list is never stored.
+   */
+  async replaceAddresses(
+    dto: ReplaceWalletAddressesDto,
+    client: AppRequest = {},
+  ) {
+    const app = await this.resolveApp(client);
+    if (!signedAtFresh(dto.signedAt)) {
+      throw ApiError.badRequest(
+        ApiErrorCode.WalletSignatureInvalid,
+        'The signed timestamp is outside the accepted window.',
+      );
+    }
+    const chain = dto.chain ?? DEFAULT_CHAIN;
+    const account = normalizeAddress(chain, dto.account);
+    const entries = dto.addresses.map((entry) => ({
+      chain: entry.chain,
+      address: normalizeAddress(entry.chain, entry.address),
+      signature: entry.signature,
+    }));
+    const refusal = addressesRefusal({ chain, address: account }, entries);
+    if (refusal) {
+      throw ApiError.badRequest(ApiErrorCode.ValidationFailed, refusal);
+    }
+
+    const message = addressesMessage(
+      account,
+      entries,
+      dto.signedAt,
+      chain,
+      app?.id ?? null,
+    );
+    if (
+      !(await this.signedForAccount(
+        chain,
+        account,
+        message,
+        dto.signature,
+        dto.network,
+      ))
+    ) {
+      throw ApiError.badRequest(
+        ApiErrorCode.WalletSignatureInvalid,
+        'The signature does not verify against that account.',
+      );
+    }
+    for (const entry of entries) {
+      // The account's own address is the account: on a recovered Stellar
+      // account its current signer signs for it, exactly as above (and the same
+      // signature over the same bytes needs no second check).
+      const own = entry.chain === chain && entry.address === account;
+      const verified = own
+        ? entry.signature === dto.signature ||
+          (await this.signedForAccount(
+            chain,
+            account,
+            message,
+            entry.signature,
+            dto.network,
+          ))
+        : verifyMessageSignature(
+            entry.chain,
+            entry.address,
+            message,
+            entry.signature,
+          );
+      if (!verified) {
+        throw ApiError.badRequest(
+          ApiErrorCode.WalletSignatureInvalid,
+          `The signature of the ${entry.chain} address does not verify against it.`,
+        );
+      }
+    }
+
+    // The signatures first, the lookup after: without the keys, nobody learns
+    // whether a wallet has an account here. Every account of the realm whose
+    // sign-in address is this one gets the list: one email per account, and one
+    // wallet may be signed in to several.
+    const accounts = await this.prisma.walletAccount.findMany({
+      where: { realm: realmOf(app), chain, address: account },
+      select: { id: true },
+    });
+    if (!accounts.length) {
+      throw ApiError.notFound(
+        'No account is attached to that wallet.',
+        ApiErrorCode.WalletAccountMismatch,
+      );
+    }
+
+    // Upserted per chain: a re-imported seed overwrites that chain's address,
+    // and a chain the list leaves out keeps what it had.
+    await this.prisma.$transaction(
+      accounts.flatMap(({ id }) =>
+        entries.map(({ chain: entryChain, address }) =>
+          this.prisma.walletAccountAddress.upsert({
+            where: {
+              walletAccountId_chain: { walletAccountId: id, chain: entryChain },
+            },
+            create: { walletAccountId: id, chain: entryChain, address },
+            update: { address },
+          }),
+        ),
+      ),
+    );
+    return { stored: entries.length };
   }
 
   /* ------------------------------ app tokens ------------------------------- */

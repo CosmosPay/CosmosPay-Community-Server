@@ -96,6 +96,8 @@ src/
   analytics/                      summary, balances, API logs, webhook logs
   activity/                       client telemetry ingest + feed (wallet, dashboard)
   admin/                          cross-tenant platform admin (console-only), audited
+  platform-metrics/               the platform's own daily figures for the console's monthly and yearly summaries
+                                  (aggregates only): sources, the daily job, the Stellar wallets' on-chain moves
   audit/                          audit-trail writer, called inside other modules' transactions
   payment-request-rails/          扩展点：拥有付款请求的插件（其账本）与以其他方式支付它们的插件
                                   （一条通道，例如 `transfer`）之间的接口
@@ -123,6 +125,7 @@ prisma/schema.prisma              Consumer, PaymentIntent, Swap, ChainSwap, Cros
                                   PluginInstallation, PluginRecord
                                   ProtectedPayment, ProtectedPaymentTransaction
                                   OnrampP2pSession
+                                  PlatformMetricDaily, PlatformMetricCursor, PlatformMetricSnapshot
 test/                             e2e suites: gateway gate, admin + alias console gates,
                                   payment intents, swaps, liquidity pools, KYC, webhooks
 plugins/                          THE plugins folder: one <slug>/ per plugin (plugin.json, index.ts, signature.json)
@@ -192,6 +195,8 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | GET | `/v1/admin/consumers` | 平台控制台 |  |
 | GET | `/v1/admin/cross-chain-swaps` | 平台控制台 |  |
 | GET | `/v1/admin/customers` | 平台控制台 |  |
+| GET | `/v1/admin/metrics/daily` | 平台控制台 |  |
+| GET | `/v1/admin/metrics/summary` | 平台控制台 |  |
 | GET | `/v1/admin/payins` | 平台控制台 |  |
 | GET | `/v1/admin/payment-intents` | 平台控制台 |  |
 | GET | `/v1/admin/payouts` | 平台控制台 |  |
@@ -447,6 +452,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | POST | `/v1/wallet/auth/finish` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/token` | `payments:write` | ✓ |
 | PUT | `/v1/wallet/backup` | `payments:write` | ✓ |
+| PUT | `/v1/wallet/addresses` | `payments:write` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions` | `payments:write` | ✓ |
 | GET | `/v1/wallet/easy-recovery/sessions/{id}` | `payments:read` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions/{id}/claim` | `payments:write` | ✓ |
@@ -570,6 +576,33 @@ platform 的 `COSMOS_API_URL`，用逗号分隔，然后在那里运行 `npm run
 事件流上的 `level` 是一个**最低级别**，而不是精确匹配：`level=warn` 会返回警告*和*错误。
 
 `activity_event` 保存 IP、user agent 以及客户端附加的任何内容，因此它由同一个任务、以与 `request_log` 相同的有界批次进行清理——`ACTIVITY_RETENTION_DAYS`，默认 **30**，设为 `0` 则永久保留事件。
+
+### 平台指标（控制台的月度与年度数据）
+
+网站分析只保留 30 天，上面两种日志也会被清理，因此平台自己的数据单独保存，用于月度和年度汇总：`PlatformMetricsJob`（默认开启，`PLATFORM_METRICS_ENABLED`）在 `platform_metric_daily` 中为每个 UTC 日、数据源、指标和维度保存一行。只保存聚合值：任何地址、哈希、consumer id 或 IP 都不会进入数据行、日志行或响应，也没有按转账记录的行。每次运行（`PLATFORM_METRICS_INTERVAL_MS`，15 分钟）补全刚结束的那一天；重新运行会写入相同的值，并且同一时间只有一个副本运行它（在 advisory lock `881_027` 下获取的租约）。失败或未配置的数据源绝不会阻止其他数据源。
+
+| 数据源 | 指标 | 首次运行的起点 |
+| ------ | ---- | -------------- |
+| `prices` | XLM 的每日价格（Horizon 上对 Circle USDC 的成交）；SOL、ETH 和 BTC 从首次运行起 | 2026-01-01（XLM） |
+| `payments`、`swaps`、`liquidity` | 创建的记录、按状态统计和已完成的记录；尝试和完成的 USD。`swaps` 包括 Stellar DEX、Solana 与 Monad、跨链兑换和 USDT0 | 2026-01-01；最近 7 天每天重新计算 |
+| `checkout` | 按状态统计的 checkout 会话，只计数（金额由其支付链接承载） | 2026-01-01 |
+| `fiat_ramps`、`p2p_ramps`、`protected_payments` | 与 `payments` 相同，由各自的原生插件在启用时注册（BlindPay 的金额以分为单位） | 2026-01-01 |
+| `wallets` | 按 realm、方式和链统计的账户、备份、登记的地址、别名、wallet apps 及其用户、累计总数 | 2026-01-01 |
+| `api`、`events` | 按状态类别和资源统计的请求、不同的 consumer、USDC 桥提交；按类型、平台和客户端统计的事件、不同的设备和会话 | 日志仍完整保留的最早一天 |
+| `packages` | 每个已发布包的下载量 | 2026-01-01 |
+| `web` | 每个 zone 的请求、页面浏览、访问、独立访客、字节数和威胁 | 套餐保留的范围（免费套餐为 30 天） |
+| `stellar_wallets` | Cosmos 钱包在 Stellar 上转移的 USD、转账、操作、活跃钱包 | 2026-01-01 |
+
+- **交易量是每一次尝试。** 在主网上，支付链接、兑换、出入金或受保护支付无论结果如何都计入 `attemptedUsd`，旁边的 `completedUsd` 是已完成的部分。测试网络只计数，从不估值。美元代币价值 1，且只按其合约识别（在 Stellar 上按代码和发行方）；币按当天存储的价格估值；其他一律计为 `unpriced`。记录类数据源会等到当天的 XLM 价格后再计算。
+- **链上转移从 Horizon 逐个钱包读取**：Stellar 上的每个钱包账户和登记地址、`STELLAR_SWAP_FEE_WALLET` 和 `PLATFORM_METRICS_STELLAR_WALLETS`。计入支付、path payment（发送方）、账户创建、claimable balance、资金池存入与取出以及合约调用的资产变动；只对 Circle 的 USDC、USDT0 和 XLM 估值。两个 Cosmos 钱包之间的转账只计一次，金额为 0 的从不计入，来自外部且低于 0.01 USDC 或 USDT0（0.1 XLM）的入账转账视为粉尘。每个钱包有一个游标（以其地址的 SHA-256 为键），逐日推进；一次运行最多读取 1500 页、每页 200 个操作，页与页之间间隔 250 ms，因此大量回填需要多次运行。
+- **日志在清理之前被统计。** 访问日志和活动的清理会等待作业尚未统计的那一天，最多 7 天（`RETENTION_HOLD_MAX_DAYS`）。已被清理切入的那一天会被跳过，绝不会被当作完整的一天保存。
+
+读取数据（仅限平台控制台，有审计，不在 OpenAPI 契约中）：
+
+| 路由 | 返回 |
+| ---- | ---- |
+| `GET /v1/admin/metrics/summary?period=2026-11` | 一个月（`YYYY-MM`）或一年（`YYYY`）及其上一期，以及每个数据源的进度（`coverage`）。已结束的时段会在其结束后的第一次运行中、在每个已启用的数据源都完成它后（最迟 3 天后）冻结到 `platform_metric_snapshot`，此后按冻结版本提供；`live=true` 会重新计算 |
+| `GET /v1/admin/metrics/daily?source=payments&metric=attempted_usd&from=2026-11-01&to=2026-11-30` | 某个数据源的每日数据行，`metric` 可选，最多 1100 天 |
 
 ### Webhooks（通知集成方）
 
@@ -867,6 +900,14 @@ EIP-55 写法保存。恢复设置（`POST /v1/wallet/recovery/setup`）仍仅�
 
 Arc 账户的登录方式与 Monad 账户相同：一行 `chain: arc`、EIP-191 `personal_sign`，以及 EIP-55 写法。
 
+### 钱包在每条链上的地址
+
+钱包用同一个种子在 Stellar、Solana、Monad 和 Arc 上各派生一个地址，但只用其中一个登录，并且直接从设备付款，因此本服务原本只知道那个登录地址。`PUT /v1/wallet/addresses` 把其他地址存放在账户旁边（`wallet_account_address`，每个账户每条链一行），以便日后统计每个钱包公开的链上活动（交易量、活跃钱包）。
+
+- **每个地址自证。** 账户对挑战签名（与备份相同，包括已恢复的 Stellar 账户的当前签名者），每个列出的地址也用自己的密钥对同样的字节签名：`Cosmos Pay Wallet addresses`，然后在钱包应用中是 `app:`，不在 Stellar 上的账户是 `chain:`，接着是 `account:`、`addresses:`（各行 `{chain}:{address}` 排序后以 `\n` 连接，再取 SHA-256 十六进制）和 `at:`。只要有一个签名验证失败，整个列表都会被拒绝（`400 wallet_signature_invalid`），`signedAt` 适用登录的十分钟窗口。
+- **每条链一个地址。** 最多 8 项，每条链一项；账户自身所在链上的条目必须就是账户本身（`400 validation_failed`）。每条列出的链都会被插入或更新，因此重新导入的种子会覆盖它，列表未列出的链保留原有地址。Monad 和 Arc 地址以 EIP-55 写法存储。
+- **只针对已存在的账户。** 列表会写入该 realm（Cosmos Pay Wallet 的，或 `X-Cosmos-App` 指定的钱包应用的）中登录地址为 `account` 的每个账户；一个都没有时返回 `404 wallet_account_mismatch`，且只在所有签名都验证通过后才返回。其预算为 `wallet-addresses`（每个客户端地址每十分钟 20 次），删除钱包应用会一并删除其账户的这些行。
+
 ### 轻松恢复：在两台设备之间迁移钱包
 
 `/v1/wallet/easy-recovery` 把钱包从持有它的设备（旧设备）迁移到另一台设备（新设备），途经一个只存在五分钟、本服务无法打开的信箱：
@@ -906,7 +947,7 @@ Arc 账户的登录方式与 Monad 账户相同：一行 `chain: arc`、EIP-191 
 - **登录方式取决于应用和本部署。** 带上 `X-Cosmos-App` 时，`GET /v1/wallet/auth/providers` 列出应用启用的（`methods`）且能够提供的方式，`oauth/authorize` 和 `email/start` 拒绝其他任何方式。Authentik 自己的登录页永远不会提供给应用，因为它列出运营方拥有的每一扇门；也永远不会把应用直接送往某个 OAuth 提供方：每种 OAuth 方式都经过一个 Authentik source。`x` 和 `discord` 是本部署的 sources（`WALLET_AUTH_OIDC_SOURCES`）。验证码邮件会写出应用的名称，并说明登录由 Cosmos Pay 提供。
 - **除非应用自带客户端，否则 Google 和 GitHub 使用 Cosmos Pay 的登录。** 没有任何设置的应用会通过本部署的 Google 和 GitHub sources 让用户登录，与 X 和 Discord 一样，因此创建后即可使用（但仍在它自己的 realm 中：它的账户、钱包和身份 token 都是它自己的）。`PUT /v1/wallet-apps/{id}/oauth/{method}`（`google` 或 `github`）接收开发者的 `clientId` 和 `clientSecret`，并通过 Authentik 的 API 创建一个只属于该应用的 source，其 flow 为 `wallet-source-wa-<app>-<method>`；它只会找到通过它自己注册进来的用户，绝不会找到恰好持有相同邮箱的账户。secret 交给 Authentik，本服务从不存储，也从不在响应中返回它。`GET /v1/wallet-apps/{id}` 返回每种方式的 `clientId`，以及要在提供方控制台中登记的 `redirectUri`（在保存客户端之前就已确定），`DELETE /v1/wallet-apps/{id}/oauth/{method}` 删除该 source。保存了客户端时，该方式使用它；没有客户端时，使用本部署同名的 source，且只在 `WALLET_AUTH_OIDC_SOURCES` 列出它时提供。保存需要 `WALLET_AUTH_AUTHENTIK_API_TOKEN`；没有它时该路由返回 `503 misconfigured`，Authentik 出错时返回 `502 provider_unavailable`（再次保存可以修复只完成了一半的保存）。删除应用时会先删除它的 sources，Authentik 无法访问时则保留该应用。
 - **每个应用选择其用户持有钱包的链。** `chains`（`stellar`、`solana`、`monad`、`arc`，至少一个；创建时未指定则为 Stellar）在创建时设定，之后可以更改。带上 `X-Cosmos-App` 时，`GET /v1/wallet/auth/providers` 会返回它，因此应用的页面会创建这些钱包，并用 `finish` 逐一关联。在其他任何链上的新钱包会得到 `400 wallet_app_chain_not_allowed`；账户已有的钱包永远不会被拒绝，因此移除一条链不会让任何人失去访问。身份 token 和用户列表只列出应用所选链上的钱包：其他钱包连同其备份仍留在账户中，该链恢复后它们也会回来。
-- **应用行。** 在应用中，设备签名的每个挑战（`finish`、`PUT /v1/wallet/backup`）都在第一行之后、`chain:` 之前带有 `app: {appId}`，因此为一个应用所做的签名既打不开另一个应用，也打不开 Cosmos Pay Wallet，而后者的挑战逐字节保持不变。会话 token 携带它的 realm，`finish` 会拒绝在别处开始的会话 token（`401 wallet_session_invalid`）。
+- **应用行。** 在应用中，设备签名的每个挑战（`finish`、`PUT /v1/wallet/backup`、`PUT /v1/wallet/addresses`）都在第一行之后、`chain:` 之前带有 `app: {appId}`，因此为一个应用所做的签名既打不开另一个应用，也打不开 Cosmos Pay Wallet，而后者的挑战逐字节保持不变。会话 token 携带它的 realm，`finish` 会拒绝在别处开始的会话 token（`401 wallet_session_invalid`）。
 - **应用后端拿到什么。** 应用中的 `finish` 不签发网关 key：它返回 `userId` 和 `identityToken`，后者是一个 EdDSA（Ed25519）JWT，其中 `iss` = `WALLET_AUTH_PUBLIC_BASE_URL`，`aud` = 应用 id，`sub` = 用户在该应用中的 id（每个应用各不相同），以及 `email`、`email_verified`、`name`、`picture`、`auth_method` 和 `wallets`，有效期一小时。后端可用任何 JOSE 库根据应用自己的密钥集 `GET /v1/wallet-apps/jwks/{appId}`（无需 key，可缓存十分钟，作为应用的 `jwksUrl` 返回）验证它。设备用 `POST /v1/wallet/auth/token` 续期，用钱包密钥签名 `Cosmos Pay Wallet session` / `app:` / `account:` / `at:`；在该应用中没有账户的地址会得到 `404 wallet_account_mismatch`，且只在签名验证通过后才这样回答。
 - **每个应用都用自己的密钥签名。** 每个应用在创建时获得一个随机的 Ed25519 密钥，它从不由部署的秘密派生，也从不与其他应用共享，因此泄露的密钥只能为一个应用签名，轮换它也不会影响任何其他应用。它的种子用 `WALLET_BACKUP_ENCRYPTION_KEY` 封存后静态保存（绑定到该应用和密钥 id）；`kid` 是该密钥的 RFC 7638 指纹（thumbprint）。`GET /v1/wallet-apps/{id}/keys` 列出应用的密钥，`POST /v1/wallet-apps/{id}/keys/rotate` 生成一个新密钥：上一个密钥会在密钥集中保留 token 有效期加上缓存时间（70 分钟），因此没有人会被登出，除非 `revokePrevious: true` 立即将其移除，此时它签发的每个 token 都将无法再通过验证。没有 `WALLET_BACKUP_ENCRYPTION_KEY` 时，应用的 `finish`、token 续期和密钥集都返回 `503 misconfigured`。
 - **用户。** `GET /v1/wallet-apps/{id}/users` 分页列出应用的用户，最近出现的排在前面，附带邮箱、姓名、登录方式和钱包地址；`GET /v1/wallet-apps/{id}` 统计用户数（全部，以及最近 30 天）。
@@ -1984,6 +2025,19 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 
 ## 升级 — 破坏性变更与部署说明
 
+### 平台指标：一个新模块、三张表和一个默认开启的作业
+
+- **迁移 `20261209000000_platform_metrics`** 创建 `platform_metric_daily`、`platform_metric_cursor` 和 `platform_metric_snapshot` 三张新的空表；不会重写任何现有数据。在新构建提供服务前运行 `migrate deploy`。
+- **作业默认开启**（`PLATFORM_METRICS_ENABLED=false` 可停止）。首次运行会从数据库、XLM 价格和包注册表回填 2026 年；Stellar 钱包扫描每次运行最多读取 1500 个 Horizon 页面（大约每个钱包每天一个请求，另加每 200 个操作一个），因此会在多次运行中追上进度。汇总中的 `coverage` 显示每个数据源的进度。参见*平台指标*。
+- **网站流量需要 `PLATFORM_METRICS_CLOUDFLARE_API_TOKEN`**，即在 `PLATFORM_METRICS_CLOUDFLARE_ZONES` 上具有 Zone > Analytics > Read 权限的 Cloudflare API 令牌（只按名称给出的 zone 还需要 Zone > Zone > Read）。没有它，`web` 指标保持关闭，其他一切不变。
+- **访问日志和活动的清理最多可多保留 7 天**，直到作业统计完某一天。
+- **新的控制台路由** `GET /v1/admin/metrics/summary` 和 `GET /v1/admin/metrics/daily`，与 `/v1/admin` 的其他路由使用相同的守卫和读取审计。没有新的 scope，也没有新的错误码。
+
+### 钱包地址：一条新路由和一张新表
+
+- **迁移 `20261208230643_wallet_account_addresses`** 创建 `wallet_account_address`，一张新的空表；不会重写任何现有数据。在新构建提供服务前运行 `migrate deploy`。
+- **新路由 `PUT /v1/wallet/addresses`**（`payments:write`，允许共享公共 key，可选 `X-Cosmos-App`，预算 `wallet-addresses`：每个客户端地址每十分钟 20 次）：见 *钱包在每条链上的地址*。没有新变量，也没有新错误码；网关现有的带密钥路由已经能提供它。
+
 ### Cosmos Explorer：已登录用户的钱包和活动
 
 - **新路由 `GET /v1/explorer/account`**（`@Public()`，预算 `explorer:account`：每个客户端地址每分钟 300 次），供 Cosmos Explorer 的服务器调用。它不接受 API key：它的授权来自 `Authorization: Bearer` 中 explorer 自己的 OIDC 访问令牌，并在本服务内校验（仅 RS256，签名密钥须由 issuer 的 JWKS 发布，`iss` 完全一致，`aud` 等于 `EXPLORER_OIDC_CLIENT_ID`，`exp` 和 `nbf` 允许 30 s 偏差）。它以 `Cache-Control: no-store` 返回 `wallets`（该 Cosmos Wallet 账户的钱包，每个网络和地址一条）和 `activity`（最近 50 个事件）。新增错误码：`invalid_token`（401，任何令牌问题都返回它，不带细节）和 `explorer_link_disabled`（503）。
@@ -2852,6 +2906,11 @@ curl -H "X-Gateway-Secret: $APISIX_GATEWAY_SECRET" -H "X-Consumer-Username: ops"
 | `REQUEST_LOG_PRUNE_INTERVAL_MS` | 否 | `3600000` | 保留期定时器间隔（ms） |
 | `REQUEST_LOG_PRUNE_BATCH_SIZE` | 否 | `1000` | 每个删除批次的行数（让每次加锁保持短暂） |
 | `REQUEST_LOG_PRUNE_MAX_PER_CYCLE` | 否 | `50000` | 每个周期检查行数的硬上限 |
+| `PLATFORM_METRICS_ENABLED` | 否 | `true` | 平台指标作业（见*平台指标*）。`false` 停止它；控制台路由仍提供已存储的数据 |
+| `PLATFORM_METRICS_INTERVAL_MS` | 否 | `900000` | 运行间隔（毫秒，最小 60000）。每次运行补全已结束的一天，并扫描 Stellar 钱包最多 1500 页 |
+| `PLATFORM_METRICS_STELLAR_WALLETS` | 否 | — | 额外的 Stellar 账户（`G...`，逗号分隔），在链上计为 Cosmos 钱包，此外还有每个钱包账户、登记的地址和 `STELLAR_SWAP_FEE_WALLET`。无效的账户会阻止启动 |
+| `PLATFORM_METRICS_CLOUDFLARE_API_TOKEN` | 否 | — | 开启网站流量指标：具有 Zone > Analytics > Read 权限的 Cloudflare API 令牌（只按名称给出的 zone 还需要 Zone > Zone > Read） |
+| `PLATFORM_METRICS_CLOUDFLARE_ZONES` | 否 | `cosmospay.lat,cosmosapp.lat` | zone 列表，逗号分隔：`name` 或 `name:<32-hex id>` |
 | `SWAGGER_ENABLED` | 否 | 在 `production` 中关闭 | 发布 `/docs`（Express 中间件，无 guard） |
 | `OPENAPI_SERVER_URL` | 否 | — | 写入导出的 OpenAPI 的网关主机 |
 | `BLINDPAY_API_KEY` | 否 | — | BlindPay 生产实例的 API key，供 `prod` key 使用 |
