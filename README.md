@@ -484,6 +484,7 @@ Paths use the OpenAPI `{param}` form.
 | POST | `/v1/wallet/auth/finish` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/token` | `payments:write` | ✓ |
 | PUT | `/v1/wallet/backup` | `payments:write` | ✓ |
+| PUT | `/v1/wallet/addresses` | `payments:write` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions` | `payments:write` | ✓ |
 | GET | `/v1/wallet/easy-recovery/sessions/{id}` | `payments:read` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions/{id}/claim` | `payments:write` | ✓ |
@@ -1153,6 +1154,31 @@ minted the same way on every chain (see
 
 Arc accounts sign in as Monad's do: a `chain: arc` line, EIP-191 `personal_sign`, and the EIP-55 spelling.
 
+### A wallet's addresses on every chain
+
+The wallet derives an address on Stellar, Solana, Monad and Arc from one seed but signs
+in with one of them, and it pays straight from the device, so this service would know
+only that sign-in address. `PUT /v1/wallet/addresses` stores the others beside the
+account (`wallet_account_address`, one row per account and chain), so the public
+on-chain activity of every wallet (volume, active wallets) can be counted later.
+
+- **Every address proves itself.** The account signs the challenge, as for the backup
+  (a recovered Stellar account's current signer included), and every listed address
+  signs the same bytes with its own key: `Cosmos Pay Wallet addresses`, then `app:` in
+  a wallet app, `chain:` for an account that is not on Stellar, `account:`, `addresses:`
+  (the SHA-256 hex of the `{chain}:{address}` lines, sorted and joined by `\n`) and
+  `at:`. One signature that does not verify refuses the whole list
+  (`400 wallet_signature_invalid`), and `signedAt` has the sign-in's ten-minute window.
+- **One address per chain.** At most 8 entries and one per chain; an entry on the
+  account's own chain must be the account itself (`400 validation_failed`). Each listed
+  chain is upserted, so a re-imported seed overwrites it, and a chain the list leaves
+  out keeps its address. Monad and Arc addresses are stored in their EIP-55 spelling.
+- **Only for an account that exists.** The list goes to every account of the realm
+  (the Cosmos Pay Wallet's, or the wallet app's named by `X-Cosmos-App`) whose sign-in
+  address is `account`; with none it is `404 wallet_account_mismatch`, answered only
+  after every signature verified. Its budget is `wallet-addresses` (20 every ten
+  minutes per client address), and deleting a wallet app deletes its accounts' rows.
+
 ### Easy recovery: moving a wallet between two devices
 
 `/v1/wallet/easy-recovery` moves a wallet from the device that holds it (the old
@@ -1275,7 +1301,7 @@ and `X-Cosmos-App: {appId}`.
   identity token and the users list name only the wallets on the app's chains: the
   others stay in the account, with their backups, and come back if the chain does.
 - **The app line.** In an app, every challenge the device signs (`finish`, `PUT
-  /v1/wallet/backup`) carries `app: {appId}` right after its first line and before
+  /v1/wallet/backup`, `PUT /v1/wallet/addresses`) carries `app: {appId}` right after its first line and before
   `chain:`, so a signature for one app opens neither another app nor the Cosmos Pay
   Wallet, whose challenges are unchanged byte for byte. A session token carries its
   realm, and `finish` refuses one started elsewhere (`401 wallet_session_invalid`).
@@ -2918,6 +2944,11 @@ the service under `src/native-plugins/<slug>/`, switched on by the same
   are the one native plugin route group that takes no API key.
 
 ## Upgrading — breaking changes and deploy notes
+
+### Wallet addresses: a new route and a new table
+
+- **Migration `20261208230643_wallet_account_addresses`** creates `wallet_account_address`, a new empty table; nothing existing is rewritten. Run `migrate deploy` before the new build serves.
+- **New route `PUT /v1/wallet/addresses`** (`payments:write`, the shared public key admitted, optional `X-Cosmos-App`, budget `wallet-addresses`: 20 every ten minutes per client address): see *A wallet's addresses on every chain*. No new variable and no new error code; the gateway's keyed route already serves it.
 
 ### Cosmos Explorer: the signed-in person's wallets and activity
 

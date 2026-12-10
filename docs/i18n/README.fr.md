@@ -482,6 +482,7 @@ Les chemins utilisent la forme OpenAPI `{param}`.
 | POST | `/v1/wallet/auth/finish` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/token` | `payments:write` | ✓ |
 | PUT | `/v1/wallet/backup` | `payments:write` | ✓ |
+| PUT | `/v1/wallet/addresses` | `payments:write` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions` | `payments:write` | ✓ |
 | GET | `/v1/wallet/easy-recovery/sessions/{id}` | `payments:read` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions/{id}/claim` | `payments:write` | ✓ |
@@ -1175,6 +1176,38 @@ réservée à Stellar. Les clés du compte sont émises de la même façon sur c
 
 Les comptes Arc se connectent comme ceux de Monad : une ligne `chain: arc`, EIP-191 `personal_sign` et l'orthographe EIP-55.
 
+### Les adresses d'un portefeuille sur chaque chaîne
+
+Le portefeuille dérive une adresse sur Stellar, Solana, Monad et Arc à partir d'une
+seule graine, mais se connecte avec l'une d'elles et paie directement depuis
+l'appareil : ce service ne connaîtrait donc que cette adresse de connexion.
+`PUT /v1/wallet/addresses` enregistre les autres à côté du compte
+(`wallet_account_address`, une ligne par compte et par chaîne), pour que l'activité
+on-chain publique de chaque portefeuille (volume, portefeuilles actifs) puisse être
+comptée plus tard.
+
+- **Chaque adresse fait sa propre preuve.** Le compte signe le défi, comme pour la
+  sauvegarde (le signataire actuel d'un compte Stellar récupéré compris), et chaque
+  adresse listée signe les mêmes octets avec sa propre clé :
+  `Cosmos Pay Wallet addresses`, puis `app:` dans une application de portefeuille,
+  `chain:` pour un compte qui n'est pas sur Stellar, `account:`, `addresses:` (le
+  SHA-256 en hex des lignes `{chain}:{address}`, triées et jointes par `\n`) et
+  `at:`. Une seule signature qui ne se vérifie pas refuse toute la liste
+  (`400 wallet_signature_invalid`), et `signedAt` a la fenêtre de dix minutes de la
+  connexion.
+- **Une adresse par chaîne.** Au plus 8 entrées et une par chaîne ; une entrée sur la
+  chaîne du compte doit être le compte lui-même (`400 validation_failed`). Chaque
+  chaîne listée est créée ou mise à jour, si bien qu'une graine réimportée l'écrase,
+  et une chaîne que la liste omet garde son adresse. Les adresses Monad et Arc sont
+  enregistrées dans leur orthographe EIP-55.
+- **Seulement pour un compte qui existe.** La liste va à chaque compte du realm (celui
+  du Cosmos Pay Wallet, ou celui de l'application de portefeuille que nomme
+  `X-Cosmos-App`) dont l'adresse de connexion est `account` ; sans aucun, c'est
+  `404 wallet_account_mismatch`, répondu seulement après la vérification de chaque
+  signature. Son budget est `wallet-addresses` (20 toutes les dix minutes par adresse
+  client), et supprimer une application de portefeuille supprime les lignes de ses
+  comptes.
+
 ### Récupération facile : déplacer un portefeuille entre deux appareils
 
 `/v1/wallet/easy-recovery` déplace un portefeuille de l’appareil qui le détient
@@ -1320,7 +1353,7 @@ applications). Les pages de l’application appellent les mêmes routes
   les chaînes de l’application : les autres restent dans le compte, avec leurs
   sauvegardes, et reviennent si la chaîne revient.
 - **La ligne de l’application.** Dans une application, chaque défi que l’appareil
-  signe (`finish`, `PUT /v1/wallet/backup`) porte `app: {appId}` juste après sa
+  signe (`finish`, `PUT /v1/wallet/backup`, `PUT /v1/wallet/addresses`) porte `app: {appId}` juste après sa
   première ligne et avant `chain:`, si bien qu’une signature destinée à une
   application n’ouvre ni une autre application ni le Cosmos Pay Wallet, dont les
   défis restent inchangés à l’octet près. Un jeton de session porte son realm, et
@@ -3040,6 +3073,11 @@ plugins isolés.
   qui ne prend aucune clé API.
 
 ## Mise à niveau — changements incompatibles et notes de déploiement
+
+### Adresses du portefeuille : une nouvelle route et une nouvelle table
+
+- **La migration `20261208230643_wallet_account_addresses`** crée `wallet_account_address`, une nouvelle table vide ; rien d'existant n'est réécrit. Lancez `migrate deploy` avant que le nouveau build ne serve.
+- **Nouvelle route `PUT /v1/wallet/addresses`** (`payments:write`, clé publique partagée admise, `X-Cosmos-App` optionnel, budget `wallet-addresses` : 20 toutes les dix minutes par adresse client) : voir *Les adresses d'un portefeuille sur chaque chaîne*. Aucune nouvelle variable ni nouveau code d'erreur ; la route à clé de la passerelle la sert déjà.
 
 ### Cosmos Explorer : les portefeuilles et l'activité de la personne connectée
 

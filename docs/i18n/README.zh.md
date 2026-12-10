@@ -447,6 +447,7 @@ docs/i18n/                        this README in es, pt, de, fr, hi, zh
 | POST | `/v1/wallet/auth/finish` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/token` | `payments:write` | ✓ |
 | PUT | `/v1/wallet/backup` | `payments:write` | ✓ |
+| PUT | `/v1/wallet/addresses` | `payments:write` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions` | `payments:write` | ✓ |
 | GET | `/v1/wallet/easy-recovery/sessions/{id}` | `payments:read` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions/{id}/claim` | `payments:write` | ✓ |
@@ -867,6 +868,14 @@ EIP-55 写法保存。恢复设置（`POST /v1/wallet/recovery/setup`）仍仅�
 
 Arc 账户的登录方式与 Monad 账户相同：一行 `chain: arc`、EIP-191 `personal_sign`，以及 EIP-55 写法。
 
+### 钱包在每条链上的地址
+
+钱包用同一个种子在 Stellar、Solana、Monad 和 Arc 上各派生一个地址，但只用其中一个登录，并且直接从设备付款，因此本服务原本只知道那个登录地址。`PUT /v1/wallet/addresses` 把其他地址存放在账户旁边（`wallet_account_address`，每个账户每条链一行），以便日后统计每个钱包公开的链上活动（交易量、活跃钱包）。
+
+- **每个地址自证。** 账户对挑战签名（与备份相同，包括已恢复的 Stellar 账户的当前签名者），每个列出的地址也用自己的密钥对同样的字节签名：`Cosmos Pay Wallet addresses`，然后在钱包应用中是 `app:`，不在 Stellar 上的账户是 `chain:`，接着是 `account:`、`addresses:`（各行 `{chain}:{address}` 排序后以 `\n` 连接，再取 SHA-256 十六进制）和 `at:`。只要有一个签名验证失败，整个列表都会被拒绝（`400 wallet_signature_invalid`），`signedAt` 适用登录的十分钟窗口。
+- **每条链一个地址。** 最多 8 项，每条链一项；账户自身所在链上的条目必须就是账户本身（`400 validation_failed`）。每条列出的链都会被插入或更新，因此重新导入的种子会覆盖它，列表未列出的链保留原有地址。Monad 和 Arc 地址以 EIP-55 写法存储。
+- **只针对已存在的账户。** 列表会写入该 realm（Cosmos Pay Wallet 的，或 `X-Cosmos-App` 指定的钱包应用的）中登录地址为 `account` 的每个账户；一个都没有时返回 `404 wallet_account_mismatch`，且只在所有签名都验证通过后才返回。其预算为 `wallet-addresses`（每个客户端地址每十分钟 20 次），删除钱包应用会一并删除其账户的这些行。
+
 ### 轻松恢复：在两台设备之间迁移钱包
 
 `/v1/wallet/easy-recovery` 把钱包从持有它的设备（旧设备）迁移到另一台设备（新设备），途经一个只存在五分钟、本服务无法打开的信箱：
@@ -906,7 +915,7 @@ Arc 账户的登录方式与 Monad 账户相同：一行 `chain: arc`、EIP-191 
 - **登录方式取决于应用和本部署。** 带上 `X-Cosmos-App` 时，`GET /v1/wallet/auth/providers` 列出应用启用的（`methods`）且能够提供的方式，`oauth/authorize` 和 `email/start` 拒绝其他任何方式。Authentik 自己的登录页永远不会提供给应用，因为它列出运营方拥有的每一扇门；也永远不会把应用直接送往某个 OAuth 提供方：每种 OAuth 方式都经过一个 Authentik source。`x` 和 `discord` 是本部署的 sources（`WALLET_AUTH_OIDC_SOURCES`）。验证码邮件会写出应用的名称，并说明登录由 Cosmos Pay 提供。
 - **除非应用自带客户端，否则 Google 和 GitHub 使用 Cosmos Pay 的登录。** 没有任何设置的应用会通过本部署的 Google 和 GitHub sources 让用户登录，与 X 和 Discord 一样，因此创建后即可使用（但仍在它自己的 realm 中：它的账户、钱包和身份 token 都是它自己的）。`PUT /v1/wallet-apps/{id}/oauth/{method}`（`google` 或 `github`）接收开发者的 `clientId` 和 `clientSecret`，并通过 Authentik 的 API 创建一个只属于该应用的 source，其 flow 为 `wallet-source-wa-<app>-<method>`；它只会找到通过它自己注册进来的用户，绝不会找到恰好持有相同邮箱的账户。secret 交给 Authentik，本服务从不存储，也从不在响应中返回它。`GET /v1/wallet-apps/{id}` 返回每种方式的 `clientId`，以及要在提供方控制台中登记的 `redirectUri`（在保存客户端之前就已确定），`DELETE /v1/wallet-apps/{id}/oauth/{method}` 删除该 source。保存了客户端时，该方式使用它；没有客户端时，使用本部署同名的 source，且只在 `WALLET_AUTH_OIDC_SOURCES` 列出它时提供。保存需要 `WALLET_AUTH_AUTHENTIK_API_TOKEN`；没有它时该路由返回 `503 misconfigured`，Authentik 出错时返回 `502 provider_unavailable`（再次保存可以修复只完成了一半的保存）。删除应用时会先删除它的 sources，Authentik 无法访问时则保留该应用。
 - **每个应用选择其用户持有钱包的链。** `chains`（`stellar`、`solana`、`monad`、`arc`，至少一个；创建时未指定则为 Stellar）在创建时设定，之后可以更改。带上 `X-Cosmos-App` 时，`GET /v1/wallet/auth/providers` 会返回它，因此应用的页面会创建这些钱包，并用 `finish` 逐一关联。在其他任何链上的新钱包会得到 `400 wallet_app_chain_not_allowed`；账户已有的钱包永远不会被拒绝，因此移除一条链不会让任何人失去访问。身份 token 和用户列表只列出应用所选链上的钱包：其他钱包连同其备份仍留在账户中，该链恢复后它们也会回来。
-- **应用行。** 在应用中，设备签名的每个挑战（`finish`、`PUT /v1/wallet/backup`）都在第一行之后、`chain:` 之前带有 `app: {appId}`，因此为一个应用所做的签名既打不开另一个应用，也打不开 Cosmos Pay Wallet，而后者的挑战逐字节保持不变。会话 token 携带它的 realm，`finish` 会拒绝在别处开始的会话 token（`401 wallet_session_invalid`）。
+- **应用行。** 在应用中，设备签名的每个挑战（`finish`、`PUT /v1/wallet/backup`、`PUT /v1/wallet/addresses`）都在第一行之后、`chain:` 之前带有 `app: {appId}`，因此为一个应用所做的签名既打不开另一个应用，也打不开 Cosmos Pay Wallet，而后者的挑战逐字节保持不变。会话 token 携带它的 realm，`finish` 会拒绝在别处开始的会话 token（`401 wallet_session_invalid`）。
 - **应用后端拿到什么。** 应用中的 `finish` 不签发网关 key：它返回 `userId` 和 `identityToken`，后者是一个 EdDSA（Ed25519）JWT，其中 `iss` = `WALLET_AUTH_PUBLIC_BASE_URL`，`aud` = 应用 id，`sub` = 用户在该应用中的 id（每个应用各不相同），以及 `email`、`email_verified`、`name`、`picture`、`auth_method` 和 `wallets`，有效期一小时。后端可用任何 JOSE 库根据应用自己的密钥集 `GET /v1/wallet-apps/jwks/{appId}`（无需 key，可缓存十分钟，作为应用的 `jwksUrl` 返回）验证它。设备用 `POST /v1/wallet/auth/token` 续期，用钱包密钥签名 `Cosmos Pay Wallet session` / `app:` / `account:` / `at:`；在该应用中没有账户的地址会得到 `404 wallet_account_mismatch`，且只在签名验证通过后才这样回答。
 - **每个应用都用自己的密钥签名。** 每个应用在创建时获得一个随机的 Ed25519 密钥，它从不由部署的秘密派生，也从不与其他应用共享，因此泄露的密钥只能为一个应用签名，轮换它也不会影响任何其他应用。它的种子用 `WALLET_BACKUP_ENCRYPTION_KEY` 封存后静态保存（绑定到该应用和密钥 id）；`kid` 是该密钥的 RFC 7638 指纹（thumbprint）。`GET /v1/wallet-apps/{id}/keys` 列出应用的密钥，`POST /v1/wallet-apps/{id}/keys/rotate` 生成一个新密钥：上一个密钥会在密钥集中保留 token 有效期加上缓存时间（70 分钟），因此没有人会被登出，除非 `revokePrevious: true` 立即将其移除，此时它签发的每个 token 都将无法再通过验证。没有 `WALLET_BACKUP_ENCRYPTION_KEY` 时，应用的 `finish`、token 续期和密钥集都返回 `503 misconfigured`。
 - **用户。** `GET /v1/wallet-apps/{id}/users` 分页列出应用的用户，最近出现的排在前面，附带邮箱、姓名、登录方式和钱包地址；`GET /v1/wallet-apps/{id}` 统计用户数（全部，以及最近 30 天）。
@@ -1983,6 +1992,11 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 - **受保护付款同样遵守 DeFindex 的规则**：Trustless Work 构建的每个 envelope 在被记录或签名之前都会经过检查，其 submit 只转发这些记录（见*受保护付款（Trustless Work）*）。其买家路由是原生插件中唯一不需要 API key 的路由组。
 
 ## 升级 — 破坏性变更与部署说明
+
+### 钱包地址：一条新路由和一张新表
+
+- **迁移 `20261208230643_wallet_account_addresses`** 创建 `wallet_account_address`，一张新的空表；不会重写任何现有数据。在新构建提供服务前运行 `migrate deploy`。
+- **新路由 `PUT /v1/wallet/addresses`**（`payments:write`，允许共享公共 key，可选 `X-Cosmos-App`，预算 `wallet-addresses`：每个客户端地址每十分钟 20 次）：见 *钱包在每条链上的地址*。没有新变量，也没有新错误码；网关现有的带密钥路由已经能提供它。
 
 ### Cosmos Explorer：已登录用户的钱包和活动
 

@@ -484,6 +484,7 @@ console chega até ela. Os caminhos usam a forma `{param}` do OpenAPI.
 | POST | `/v1/wallet/auth/finish` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/token` | `payments:write` | ✓ |
 | PUT | `/v1/wallet/backup` | `payments:write` | ✓ |
+| PUT | `/v1/wallet/addresses` | `payments:write` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions` | `payments:write` | ✓ |
 | GET | `/v1/wallet/easy-recovery/sessions/{id}` | `payments:read` | ✓ |
 | POST | `/v1/wallet/easy-recovery/sessions/{id}/claim` | `payments:write` | ✓ |
@@ -1165,6 +1166,34 @@ conta são emitidas do mesmo jeito em todas as chains (veja
 
 As contas da Arc fazem login como as da Monad: uma linha `chain: arc`, EIP-191 `personal_sign` e a grafia EIP-55.
 
+### Os endereços de uma carteira em cada chain
+
+A carteira deriva um endereço na Stellar, Solana, Monad e Arc a partir de uma única
+seed, mas faz login com um deles e paga direto do dispositivo, então este serviço só
+conheceria esse endereço de login. `PUT /v1/wallet/addresses` guarda os outros junto à
+conta (`wallet_account_address`, uma linha por conta e chain), para que a atividade
+on-chain pública de cada carteira (volume, carteiras ativas) possa ser contada depois.
+
+- **Cada endereço prova a si mesmo.** A conta assina o desafio, como no backup
+  (incluído o signatário atual de uma conta Stellar recuperada), e cada endereço
+  listado assina os mesmos bytes com a própria chave: `Cosmos Pay Wallet addresses`,
+  depois `app:` num app de carteira, `chain:` para uma conta que não está na Stellar,
+  `account:`, `addresses:` (o SHA-256 em hex das linhas `{chain}:{address}`, ordenadas
+  e unidas por `\n`) e `at:`. Uma única assinatura que não verifica recusa a
+  lista inteira (`400 wallet_signature_invalid`), e `signedAt` tem a janela de dez
+  minutos do login.
+- **Um endereço por chain.** No máximo 8 entradas e uma por chain; uma entrada na
+  chain da própria conta tem de ser a própria conta (`400 validation_failed`). Cada
+  chain listada é criada ou atualizada, então uma seed reimportada a sobrescreve, e
+  uma chain que a lista omite mantém o seu endereço. Os endereços da Monad e da Arc
+  são guardados na grafia EIP-55.
+- **Só para uma conta que existe.** A lista vai para cada conta do realm (o da Cosmos
+  Pay Wallet, ou o do app de carteira nomeado por `X-Cosmos-App`) cujo endereço de
+  login é `account`; sem nenhuma, é `404 wallet_account_mismatch`, respondido só
+  depois de verificar cada assinatura. O orçamento é `wallet-addresses` (20 a cada dez
+  minutos por endereço de cliente), e apagar um app de carteira apaga as linhas das
+  suas contas.
+
 ### Recuperação fácil: mover uma carteira entre dois dispositivos
 
 `/v1/wallet/easy-recovery` move uma carteira do dispositivo que a guarda (o
@@ -1297,7 +1326,7 @@ API key pública compartilhada e `X-Cosmos-App: {appId}`.
   carteiras nas chains do app: as outras ficam na conta, com os seus backups, e
   voltam se a chain voltar.
 - **A linha do app.** Num app, todo desafio que o dispositivo assina (`finish`,
-  `PUT /v1/wallet/backup`) leva `app: {appId}` logo depois da primeira linha e antes
+  `PUT /v1/wallet/backup`, `PUT /v1/wallet/addresses`) leva `app: {appId}` logo depois da primeira linha e antes
   de `chain:`, então uma assinatura para um app não abre outro app nem a Cosmos Pay
   Wallet, cujos desafios não mudam um byte. Um token de sessão carrega o seu realm,
   e `finish` recusa um iniciado em outro lugar (`401 wallet_session_invalid`).
@@ -2990,6 +3019,11 @@ serviço em `src/native-plugins/<slug>/`, ligados pela mesma lista
   grupo de rotas de plugin nativo que não exige API key.
 
 ## Atualização — mudanças incompatíveis e notas de deploy
+
+### Endereços da carteira: uma rota nova e uma tabela nova
+
+- **A migração `20261208230643_wallet_account_addresses`** cria `wallet_account_address`, uma tabela nova e vazia; nada existente é reescrito. Rode `migrate deploy` antes que o build novo atenda.
+- **Rota nova `PUT /v1/wallet/addresses`** (`payments:write`, admite a API key pública compartilhada, `X-Cosmos-App` opcional, orçamento `wallet-addresses`: 20 a cada dez minutos por endereço de cliente): ver *Os endereços de uma carteira em cada chain*. Nenhuma variável nova e nenhum código de erro novo; a rota com chave do gateway já a atende.
 
 ### Cosmos Explorer: as carteiras e a atividade de quem entrou
 
