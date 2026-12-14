@@ -198,7 +198,8 @@ export class PublicPaymentLinkEntity {
       '(`/v1/payment-links/{id}/deposit-assets`, `/quote`, `/deposits`). ' +
       'Always true on the networks with no wallet link of their own, where it ' +
       'is the way to pay; on Stellar, Solana and Monad, true for a mainnet ' +
-      'link with an amount and no merchant fee; never on Arc, which the ' +
+      'link with no merchant fee, with or without an amount (not a Monad link ' +
+      'recognised by its amount); never on Arc, which the ' +
       'cross-chain route does not reach.',
   })
   crossChainPayment!: boolean;

@@ -181,11 +181,12 @@ const ON_NETWORK = new Set<Usdt0Transfer['status']>([
  * ({@link Usdt0TransferTracker}). The holder pays LayerZero's fee in XLM inside
  * the same transaction.
  *
- * **No Cosmos Pay commission, for now.** A Soroban transaction carries exactly
- * one operation, so no fee payment can ride along with `send` the way it does
- * in a path-payment swap; charging one would take a second transaction (and a
- * second signature) or an OFT compose call. The product owner decides; until
- * then this route moves the holder's USDT0 at LayerZero's price only.
+ * **The plan commission rides only through the fee wrapper.** A Soroban
+ * transaction carries exactly one operation, so no fee payment can ride along
+ * with the OFT's `send` the way it does in a path-payment swap: with
+ * `USDT0_FEE_WRAPPER` the operation calls the wrapper's `send`, which pays the
+ * commission (and a merchant fee) in USDT0 first (`priceFees`); without it the
+ * OFT is called directly and the transfer moves at LayerZero's price only.
  *
  * Mainnet only: USDT0 does not exist on Stellar testnet, so a dev key reads the
  * routes (`available: false`) and is refused everything else.

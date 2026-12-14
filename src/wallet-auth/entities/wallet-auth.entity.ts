@@ -399,7 +399,7 @@ export class WalletAppSignInFinishedEntity {
   userId!: string;
   @ApiProperty({
     description:
-      'An EdDSA JWT for the app’s backend: `aud` is the app id, `sub` the user id, with `email`, `name`, `picture` and `wallets`. Verify it against GET /v1/wallet-apps/jwks.json.',
+      'An EdDSA JWT for the app’s backend: `aud` is the app id, `sub` the user id, with `email`, `name`, `picture` and `wallets`. Verify it against the app’s key set, GET /v1/wallet-apps/jwks/{appId}.',
   })
   identityToken!: string;
   @ApiProperty({
@@ -423,7 +423,7 @@ export class WalletAppTokenEntity {
   userId!: string;
   @ApiProperty({
     description:
-      'An EdDSA JWT for the app’s backend, as `finish` answers it. Verify it against GET /v1/wallet-apps/jwks.json.',
+      'An EdDSA JWT for the app’s backend, as `finish` answers it. Verify it against the app’s key set, GET /v1/wallet-apps/jwks/{appId}.',
   })
   identityToken!: string;
   @ApiProperty({ example: 3600, description: 'Seconds the token is good for.' })
