@@ -257,14 +257,15 @@ paths:
         Solana and EIP-681 on Monad and Arc, on the key's network (a `prod` key
         gets mainnet, a `dev` key the test networks); on every other network the
         hosted checkout, where the payer pays a deposit address made for the
-        payment from any network (`amount` required, no `merchantFee` or
-        `callback`; with a `dev` key, only where the sandbox settles, in the
-        network's test stablecoin: `GET /v1/payment-intents/networks`). A
-        mainnet link with an amount and no merchant fee can also be paid from
-        another network on Stellar, Solana and Monad. `memo` (numeric, generated
-        when omitted) is the idempotency key: the same memo and terms return the
-        stored intent, other terms are `409 idempotency_conflict`. Emits
-        `PAYMENT_INTENT_CREATED`.
+        payment from any network (no `callback`; without an `amount` the payer
+        types it; a `merchantFee` needs an `amount` and a `prod` key; with a
+        `dev` key, only where the sandbox settles, in the network's test
+        stablecoin: `GET /v1/payment-intents/networks`). A mainnet link with no
+        merchant fee can also be paid from another network on Stellar, Solana
+        and Monad (`crossChainPayment` on its public read). `memo` (numeric,
+        generated when omitted) is the idempotency key: the same memo and terms
+        return the stored intent, other terms are `409 idempotency_conflict`.
+        Emits `PAYMENT_INTENT_CREATED`.
 
 
         Requires the `payments:write` scope. The shared public key may call it.
@@ -302,16 +303,18 @@ paths:
         "400":
           description: "`validation_failed`: the body failed validation, or a field the
             network does not take (`callback` off Stellar, no `amount` where one
-            is required). `invalid_amount`: more decimals than the asset has, or
-            not above zero. `invalid_memo`: not a numeric MEMO_ID.
-            `network_unsupported`: with a `dev` key, a network paid through
-            deposit addresses that the sandbox does not settle yet; or Arc on a
-            deployment that issues no Arc deposit addresses (an Arc link is paid
-            only to one, `GET /v1/payment-intents/networks` says so).
-            `asset_unsupported`: the cross-chain route does not trade that asset
-            on that network (in the sandbox: not the network's test stablecoin).
-            `merchant_fee_unsupported`: a merchant fee on such a network, or on
-            Monad without deposit addresses."
+            is required, a `merchantFee` without an `amount`). `invalid_amount`:
+            more decimals than the asset has, or not above zero. `invalid_memo`:
+            not a numeric MEMO_ID. `network_unsupported`: with a `dev` key, a
+            network paid through deposit addresses that the sandbox does not
+            settle yet; or Arc on a deployment that issues no Arc deposit
+            addresses (an Arc link is paid only to one, `GET
+            /v1/payment-intents/networks` says so). `asset_unsupported`: the
+            cross-chain route does not trade that asset on that network (in the
+            sandbox: not the network's test stablecoin).
+            `merchant_fee_unsupported`: a merchant fee with a `dev` key on a
+            network paid through deposit addresses, which the sandbox does not
+            settle yet, or on Monad without deposit addresses."
           content:
             application/json:
               schema:
@@ -369,15 +372,15 @@ paths:
                     path: /v1/payment-intents/pay
                     timestamp: 2026-09-01T12:00:00.000Z
                 merchant_fee_unsupported:
-                  summary: "merchant_fee_unsupported: A merchant fee on a network paid through
-                    deposit addresses"
+                  summary: "merchant_fee_unsupported: A merchant fee on a link the sandbox
+                    settles"
                   value:
                     statusCode: 400
                     code: merchant_fee_unsupported
                     error: Bad Request
-                    message: "A payment link on Bitcoin is paid through a deposit address made for
-                      each payment, which pays one recipient: a merchant fee is
-                      not supported there."
+                    message: "A payment link with a merchant fee is not settled in the sandbox yet:
+                      create it without merchantFee on a dev key, or use a prod
+                      key."
                     path: /v1/payment-intents/pay
                     timestamp: 2026-09-01T12:00:00.000Z
         "401":
@@ -12620,7 +12623,7 @@ paths:
           $ref: "#/components/responses/UpstreamError"
         "503":
           $ref: "#/components/responses/UpstreamUnavailable"
-      summary: Build an unsigned the vault protocol share withdrawal
+      summary: Build an unsigned vault share withdrawal
       tags:
         - Yield vaults
       x-cosmos-rate-limit:
@@ -20682,9 +20685,9 @@ paths:
   /v1/usdt0/routes:
     get:
       description: >-
-        USDT0 is Tether’s omnichain USDT. From Stellar it travels through bridge
-        contract: Ethereum receives native USDT (Tether’s bridge adapter unlocks
-        it), every other network receives USDT0. All routes take an EVM
+        USDT0 is Tether’s omnichain USDT. From Stellar it travels through the
+        bridge contract: Ethereum receives native USDT (Tether’s bridge adapter
+        unlocks it), every other network receives USDT0. All routes take an EVM
         recipient. USDT0 exists on Stellar mainnet only: a dev (testnet) key
         gets `available: false` and no routes.
 
@@ -20873,8 +20876,10 @@ paths:
         (Freighter, or the SEP-7 `uri`) and pays two fees in XLM: the bridge’s
         (`nativeFeeLimit` is offered, the unused part refunded in the same
         transaction) and the network’s (`networkFee`). A 7th decimal of `amount`
-        is `dust` and stays in the account. No Cosmos Pay commission is charged.
-        Mainnet only. Submit the signed XDR to `POST
+        is `dust` and stays in the account. Where this deployment charges the
+        plan commission, it is paid in USDT0 in the same transaction (`feeBps`,
+        `feeAmount`; none on a later leg of a chained route), else `feeBps` is
+        0. Mainnet only. Submit the signed XDR to `POST
         /v1/usdt0/transfers/{id}/submit`, then follow `GET
         /v1/usdt0/transfers/{id}`.
 
@@ -22962,11 +22967,13 @@ paths:
   /v1/wallet-apps/{id}/oauth/{method}:
     put:
       description: >-
-        Google and GitHub sign an app’s users in only with the app’s own OAuth
-        client, created in the provider’s console with `redirectUri` (from the
-        app’s read) as its redirect URI. The secret is handed to the sign-in
-        provider and never stored here or answered back; send both again to
-        change them.
+        Optional: without a client of its own, an app signs its users in to
+        Google and GitHub through Cosmos Pay’s own sign-in. A saved client,
+        created in the provider’s console with `redirectUri` (from the app’s
+        read) as its redirect URI, replaces it for that method, so the
+        provider’s screen shows the app’s name. The secret is handed to the
+        sign-in provider and never stored here or answered back; send both again
+        to change them.
 
 
         Requires the `wallet-apps:write` scope.
@@ -24708,10 +24715,11 @@ components:
           description: "Network the payment settles on. Omit for Stellar. On Stellar,
             Solana, Monad and Arc the network tier (mainnet or test network) is
             the one your API key is for. Every other network settles through a
-            cross-chain payment: it needs an `amount` and takes no `callback` or
-            `merchantFee`. With a `dev` key it settles in the sandbox, on the
-            networks `GET /v1/payment-intents/networks` marks available, in the
-            network's test stablecoin."
+            cross-chain payment: it takes no `callback`, and a `merchantFee`
+            there needs an `amount` and a `prod` key. With a `dev` key it
+            settles in the sandbox, on the networks `GET
+            /v1/payment-intents/networks` marks available, in the network's test
+            stablecoin."
         destination:
           type: string
           description: "Payee's account on that network, in its own format: Stellar G…,
@@ -24723,10 +24731,10 @@ components:
           description: Amount the destination should receive, in the asset’s own units
             (XLM, SOL, MON, or the token). Omit to let the user enter it (e.g.
             donations), except on Monad without deposit addresses, where the
-            amount is part of how the payment is recognised, and on the networks
-            paid through deposit addresses, where it is what the payment is
-            quoted for. At most 7 decimals on Stellar; elsewhere, at most the
-            asset’s own decimals.
+            amount is part of how the payment is recognised. On the networks
+            paid through deposit addresses an omitted amount is typed by the
+            payer, and each deposit is quoted for it. At most 7 decimals on
+            Stellar; elsewhere, at most the asset’s own decimals.
           example: "120.1234567"
         assetCode:
           type: string
@@ -24791,8 +24799,11 @@ components:
             existing account. Monad and Arc: need deposit addresses
             (`merchant_fee_unsupported` without them); the deposit address pays
             the fee (PaymentSplitForwarder) and the link asks for the amount,
-            plus the fee when the payer pays it. Not supported on the networks
-            paid through deposit addresses (`merchant_fee_unsupported`)."
+            plus the fee when the payer pays it. On the networks paid through
+            deposit addresses the cross-chain route pays it as its own fee, so
+            `wallet` is an account inside the route (a NEAR account id or an EVM
+            address), not an address of the link's network; not with a `dev` key
+            yet (`merchant_fee_unsupported`)."
           allOf:
             - $ref: "#/components/schemas/MerchantFeeDto"
         depositLimits:
@@ -26271,8 +26282,9 @@ components:
             (`/v1/payment-links/{id}/deposit-assets`, `/quote`, `/deposits`).
             Always true on the networks with no wallet link of their own, where
             it is the way to pay; on Stellar, Solana and Monad, true for a
-            mainnet link with an amount and no merchant fee; never on Arc, which
-            the cross-chain route does not reach.
+            mainnet link with no merchant fee, with or without an amount (not a
+            Monad link recognised by its amount); never on Arc, which the
+            cross-chain route does not reach.
         expiresAt:
           type: string
           nullable: true
@@ -29030,9 +29042,10 @@ components:
             - swap
             - cross-chain-swap
           example: swap
-          description: "`swap`: a Stellar swap (`POST /v1/swaps`). `cross-chain-swap`: a
-            cross-chain swap (`POST /v1/cross-chain-swaps`) whose deposit
-            address this USDT0 transfer pays."
+          description: "`swap`: a Stellar swap (`POST /v1/swaps`), on every route that
+            takes `routeAfter`. `cross-chain-swap`: a cross-chain swap (`POST
+            /v1/cross-chain-swaps`) whose deposit address this transfer pays, on
+            USDT0 transfers only (elsewhere `route_leg_refused`)."
         id:
           type: string
           example: cmd8x2k4p0001s60k9f3q7w2z
@@ -33893,7 +33906,7 @@ components:
           type: string
           description: "An EdDSA JWT for the app’s backend: `aud` is the app id, `sub` the
             user id, with `email`, `name`, `picture` and `wallets`. Verify it
-            against GET /v1/wallet-apps/jwks.json."
+            against the app’s key set, GET /v1/wallet-apps/jwks/{appId}."
         expiresInSeconds:
           type: number
           example: 3600
@@ -34286,7 +34299,7 @@ components:
         identityToken:
           type: string
           description: An EdDSA JWT for the app’s backend, as `finish` answers it. Verify
-            it against GET /v1/wallet-apps/jwks.json.
+            it against the app’s key set, GET /v1/wallet-apps/jwks/{appId}.
         expiresInSeconds:
           type: number
           example: 3600

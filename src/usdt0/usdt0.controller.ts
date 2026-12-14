@@ -126,7 +126,7 @@ export class Usdt0Controller {
       'The networks USDT0 can be sent to from Stellar, with what arrives there (mainnet only)',
     description:
       'USDT0 is Tether’s omnichain USDT. From Stellar it travels through ' +
-      'bridge contract: Ethereum receives native USDT (Tether’s bridge adapter ' +
+      'the bridge contract: Ethereum receives native USDT (Tether’s bridge adapter ' +
       'unlocks it), every other network receives USDT0. All routes take an EVM ' +
       'recipient. USDT0 exists on Stellar mainnet only: a dev (testnet) key ' +
       'gets `available: false` and no routes.',
@@ -229,8 +229,10 @@ export class Usdt0Controller {
       'or the SEP-7 `uri`) and pays two fees in XLM: the bridge’s ' +
       '(`nativeFeeLimit` is offered, the unused part refunded in the same ' +
       'transaction) and the network’s (`networkFee`). A 7th decimal of ' +
-      '`amount` is `dust` and stays in the account. No Cosmos Pay commission ' +
-      'is charged. Mainnet only. Submit the signed XDR to ' +
+      '`amount` is `dust` and stays in the account. Where this deployment ' +
+      'charges the plan commission, it is paid in USDT0 in the same ' +
+      'transaction (`feeBps`, `feeAmount`; none on a later leg of a chained ' +
+      'route), else `feeBps` is 0. Mainnet only. Submit the signed XDR to ' +
       '`POST /v1/usdt0/transfers/{id}/submit`, then follow ' +
       '`GET /v1/usdt0/transfers/{id}`.',
   })

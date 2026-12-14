@@ -126,7 +126,7 @@ export class DefindexController {
   @RateLimit(DEFINDEX_BUILD_RATE_LIMIT)
   @ApiOperation({
     operationId: 'VaultsController_withdraw_v1',
-    summary: 'Build an unsigned the vault protocol share withdrawal',
+    summary: 'Build an unsigned vault share withdrawal',
     description:
       'The vault protocol builds the burn of `shares` (an integer string, at most ' +
       "9007199254740991) for the vault's underlying assets, for `caller` on " +

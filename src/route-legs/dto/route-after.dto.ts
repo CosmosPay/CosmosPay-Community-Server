@@ -26,9 +26,10 @@ export class RouteAfterDto {
     enum: ROUTE_ANCHOR_KINDS,
     example: 'swap',
     description:
-      '`swap`: a Stellar swap (`POST /v1/swaps`). `cross-chain-swap`: a ' +
-      'cross-chain swap (`POST /v1/cross-chain-swaps`) whose deposit address ' +
-      'this USDT0 transfer pays.',
+      '`swap`: a Stellar swap (`POST /v1/swaps`), on every route that takes ' +
+      '`routeAfter`. `cross-chain-swap`: a cross-chain swap ' +
+      '(`POST /v1/cross-chain-swaps`) whose deposit address this transfer ' +
+      'pays, on USDT0 transfers only (elsewhere `route_leg_refused`).',
   })
   @IsIn(ROUTE_ANCHOR_KINDS)
   kind!: RouteAnchorKind;

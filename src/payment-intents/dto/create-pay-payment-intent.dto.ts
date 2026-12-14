@@ -54,8 +54,8 @@ export class CreatePayPaymentIntentDto {
       'Network the payment settles on. Omit for Stellar. On Stellar, Solana, ' +
       'Monad and Arc the network tier (mainnet or test network) is the one your ' +
       'API key is for. Every other network settles through a cross-chain ' +
-      'payment: it needs an `amount` and takes no `callback` or ' +
-      '`merchantFee`. With a `dev` key it settles in the sandbox, on the ' +
+      'payment: it takes no `callback`, and a `merchantFee` there needs an ' +
+      '`amount` and a `prod` key. With a `dev` key it settles in the sandbox, on the ' +
       'networks `GET /v1/payment-intents/networks` marks available, in the ' +
       "network's test stablecoin.",
   })
@@ -78,9 +78,9 @@ export class CreatePayPaymentIntentDto {
       'Amount the destination should receive, in the asset’s own units (XLM, ' +
       'SOL, MON, or the token). Omit to let the user enter it (e.g. ' +
       'donations), except on Monad without deposit addresses, where the ' +
-      'amount is part of how the payment is recognised, and on the networks ' +
-      'paid through deposit addresses, ' +
-      'where it is what the payment is quoted for. At most 7 decimals on ' +
+      'amount is part of how the payment is recognised. On the networks paid ' +
+      'through deposit addresses an omitted amount is typed by the payer, and ' +
+      'each deposit is quoted for it. At most 7 decimals on ' +
       'Stellar; elsewhere, at most the asset’s own decimals.',
     example: '120.1234567',
   })
@@ -183,8 +183,10 @@ export class CreatePayPaymentIntentDto {
       'account. Monad and Arc: need deposit addresses (`merchant_fee_unsupported` ' +
       'without them); the deposit address pays the fee (PaymentSplitForwarder) ' +
       'and the link asks for the amount, plus the fee when the payer pays it. ' +
-      'Not supported on the networks paid through deposit addresses ' +
-      '(`merchant_fee_unsupported`).',
+      'On the networks paid through deposit addresses the cross-chain route ' +
+      'pays it as its own fee, so `wallet` is an account inside the route (a ' +
+      'NEAR account id or an EVM address), not an address of the link\x27s ' +
+      'network; not with a `dev` key yet (`merchant_fee_unsupported`).',
   })
   @IsOptional()
   @ValidateNested()
