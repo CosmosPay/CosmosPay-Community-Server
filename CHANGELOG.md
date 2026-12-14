@@ -2,6 +2,11 @@
 
 All notable changes to the Cosmos Pay Community Server are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org) by [git-cliff](https://git-cliff.org).
+## [1.21.1] - 2026-12-14
+
+### Documentation
+- Correct stale route descriptions (c4c5845)
+
 ## [1.21.0] - 2026-12-10
 
 ### Features
