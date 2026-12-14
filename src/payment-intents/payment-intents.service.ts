@@ -905,8 +905,8 @@ export class PaymentIntentsService {
   /**
    * The plan commission a payment from another network will pay on a link on
    * Stellar, Solana or Monad, or null when that link cannot take one: a chain
-   * the cross-chain route does not reach (Arc), a test network, an open
-   * amount, a merchant fee, a link found on its chain by its amount alone, or a
+   * the cross-chain route does not reach (Arc), a test network, a merchant
+   * fee, a link found on its chain by its amount alone, or a
    * rate this deployment cannot charge right now (no plan header, no wallet for
    * the commission). Never in the way of the link: it is created as it always
    * was, only without payments from other networks.

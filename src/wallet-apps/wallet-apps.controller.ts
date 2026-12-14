@@ -269,11 +269,13 @@ export class WalletAppsController {
   @ApiOperation({
     summary: 'Save an app’s own OAuth client',
     description:
-      'Google and GitHub sign an app’s users in only with the app’s own OAuth ' +
-      'client, created in the provider’s console with `redirectUri` (from the ' +
-      'app’s read) as its redirect URI. The secret is handed to the sign-in ' +
-      'provider and never stored here or answered back; send both again to ' +
-      'change them.',
+      'Optional: without a client of its own, an app signs its users in to ' +
+      'Google and GitHub through Cosmos Pay’s own sign-in. A saved client, ' +
+      'created in the provider’s console with `redirectUri` (from the app’s ' +
+      'read) as its redirect URI, replaces it for that method, so the ' +
+      'provider’s screen shows the app’s name. The secret is handed to the ' +
+      'sign-in provider and never stored here or answered back; send both ' +
+      'again to change them.',
   })
   @ApiOkResponse({ type: WalletAppOAuthClientEntity })
   @Forbidden()

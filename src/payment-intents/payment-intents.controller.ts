@@ -162,12 +162,13 @@ export class PaymentIntentsController {
       "Solana and EIP-681 on Monad and Arc, on the key's network (a `prod` key gets " +
       'mainnet, a `dev` key the test networks); on every other network the ' +
       'hosted checkout, where the payer pays a deposit address made for the ' +
-      'payment from any network (`amount` required, no `merchantFee` or ' +
-      '`callback`; with a `dev` key, only where the sandbox settles, in the ' +
+      'payment from any network (no `callback`; without an `amount` the payer ' +
+      'types it; a `merchantFee` needs an `amount` and a `prod` key; with a ' +
+      '`dev` key, only where the sandbox settles, in the ' +
       "network's test stablecoin: `GET /v1/payment-intents/networks`). A " +
-      'mainnet link with an amount and no ' +
-      'merchant fee can also be paid from another network on Stellar, Solana ' +
-      'and Monad. `memo` (numeric, generated when omitted) is the idempotency ' +
+      'mainnet link with no merchant fee can also be paid from another ' +
+      'network on Stellar, Solana and Monad (`crossChainPayment` on its ' +
+      'public read). `memo` (numeric, generated when omitted) is the idempotency ' +
       'key: the same memo and terms return the stored intent, other terms are ' +
       '`409 idempotency_conflict`. Emits `PAYMENT_INTENT_CREATED`.',
   })
@@ -189,7 +190,7 @@ export class PaymentIntentsController {
     description:
       '`validation_failed`: the body failed validation, or a field the ' +
       'network does not take (`callback` off Stellar, no `amount` where one is ' +
-      'required). `invalid_amount`: more decimals than the asset has, or not ' +
+      'required, a `merchantFee` without an `amount`). `invalid_amount`: more decimals than the asset has, or not ' +
       'above zero. `invalid_memo`: not a numeric MEMO_ID. ' +
       '`network_unsupported`: with a `dev` key, a network paid through ' +
       'deposit addresses that the sandbox does not settle yet; or Arc on a ' +
@@ -197,8 +198,9 @@ export class PaymentIntentsController {
       'only to one, `GET /v1/payment-intents/networks` says so). ' +
       '`asset_unsupported`: the cross-chain route does not trade that asset ' +
       "on that network (in the sandbox: not the network's test stablecoin). " +
-      '`merchant_fee_unsupported`: a merchant fee on such a network, or on ' +
-      'Monad without deposit addresses.',
+      '`merchant_fee_unsupported`: a merchant fee with a `dev` key on a ' +
+      'network paid through deposit addresses, which the sandbox does not ' +
+      'settle yet, or on Monad without deposit addresses.',
     examples: {
       [ApiErrorCode.NetworkUnsupported]: {
         summary: 'A dev key on a network the sandbox does not settle yet',
@@ -213,9 +215,9 @@ export class PaymentIntentsController {
         path: '/v1/payment-intents/pay',
       },
       [ApiErrorCode.MerchantFeeUnsupported]: {
-        summary: 'A merchant fee on a network paid through deposit addresses',
+        summary: 'A merchant fee on a link the sandbox settles',
         message:
-          'A payment link on Bitcoin is paid through a deposit address made for each payment, which pays one recipient: a merchant fee is not supported there.',
+          'A payment link with a merchant fee is not settled in the sandbox yet: create it without merchantFee on a dev key, or use a prod key.',
         path: '/v1/payment-intents/pay',
       },
     },
