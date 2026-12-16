@@ -68,7 +68,10 @@ export const WALLET_APP_MAX_PER_ORG = 20;
 /** The longest app name: it goes into the subject of a sign-in email. */
 export const WALLET_APP_NAME_MAX_CHARS = 60;
 
-/** The longest logo URL kept. Shown by the developer platform only, never mailed. */
+/**
+ * The longest logo URL kept. The developer platform shows it; the sign-in code email
+ * shows it only from one of the app's origins (`mailableLogoUrl`).
+ */
 export const WALLET_APP_LOGO_URL_MAX_CHARS = 500;
 
 /** Origins per app. A product with more front ends than this has a wildcard problem. */

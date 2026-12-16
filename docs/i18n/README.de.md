@@ -1402,6 +1402,9 @@ Die Seiten der App rufen dieselben Routen `/v1/wallet/auth/*` mit dem gemeinsame
   OAuth-Provider geschickt: Jede OAuth-Methode läuft über eine Authentik-Source. `x`
   und `discord` sind die Sources des Deployments (`WALLET_AUTH_OIDC_SOURCES`). Die
   Code-E-Mail nennt die App und sagt, dass Cosmos Pay die Anmeldung bereitstellt.
+  Das Logo der App zeigt sie neben dem Namen nur, wenn es eine https-URL auf einem
+  der `allowedOrigins` der App ist: Niemand prüft das Logo einer isolierten App,
+  also bleibt eines, das woanders liegt, auf der Developer Platform.
 - **Google und GitHub sind die Anmeldung von Cosmos Pay, außer die App bringt
   ihren eigenen Client mit.** Eine App, bei der nichts eingerichtet ist, meldet
   ihre Nutzer über die Google- und GitHub-Sources des Deployments an, wie bei

@@ -644,11 +644,31 @@ describe('WalletAppsService', () => {
       ).resolves.toEqual({
         id: APP_ID,
         name: 'Acme',
+        emailLogoUrl: null,
         methods: ['google', 'email'],
         chains: ['stellar'],
         returnUrls: ['https://acme.example/auth/done'],
         oauthSources: { google: GOOGLE_SLUG },
       });
+    });
+
+    it('hands the sign-in email the logo only when it is on one of the app’s origins', async () => {
+      const { service, prisma } = makeService();
+      prisma.walletApp.findUnique.mockResolvedValueOnce(
+        appRow({ logoUrl: 'https://acme.example/logo.png' }),
+      );
+      await expect(
+        service.resolveForSignIn(APP_ID, 'https://acme.example'),
+      ).resolves.toMatchObject({
+        emailLogoUrl: 'https://acme.example/logo.png',
+      });
+
+      prisma.walletApp.findUnique.mockResolvedValueOnce(
+        appRow({ logoUrl: 'https://images.example/acme.png' }),
+      );
+      await expect(
+        service.resolveForSignIn(APP_ID, 'https://acme.example'),
+      ).resolves.toMatchObject({ emailLogoUrl: null });
     });
 
     it.each([WalletAppReview.PENDING, WalletAppReview.REJECTED])(

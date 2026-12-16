@@ -7,6 +7,7 @@ import {
   WALLET_APP_ID_BYTES,
   WALLET_APP_ID_PREFIX,
   WALLET_APP_ID_RE,
+  WALLET_APP_LOGO_URL_MAX_CHARS,
   WALLET_APP_LOOPBACK_HOSTS,
   WALLET_APP_METHODS,
   WALLET_APP_OAUTH_METHODS,
@@ -87,6 +88,33 @@ export function originAllowed(
 ): boolean {
   if (!origin || origin === 'null') return false;
   return allowed.includes(origin);
+}
+
+/**
+ * The logo the sign-in code email may show beside the app's name, or null for the
+ * name alone.
+ *
+ * Nobody reviews an isolated app's logo, and the email goes out under Cosmos Pay's
+ * domain, so the image has to come from where the app itself runs: an https URL on
+ * one of its origins (product owner, 2026-12-16). Those are the pages its developer
+ * serves sign-in from. A logo anywhere else (another brand's site, an image host)
+ * stays on the developer platform. A remote image still tells its host when the
+ * email is opened; on the app's own origin that host is the app the person asked to
+ * sign in to, never a third party.
+ */
+export function mailableLogoUrl(
+  logoUrl: string | null | undefined,
+  allowedOrigins: readonly string[],
+): string | null {
+  if (!logoUrl || logoUrl.length > WALLET_APP_LOGO_URL_MAX_CHARS) return null;
+  let url: URL;
+  try {
+    url = new URL(logoUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) return null;
+  return allowedOrigins.includes(url.origin) ? url.href : null;
 }
 
 /** Problems in a list of origins, one sentence each, or an empty list. */

@@ -5,6 +5,7 @@ import {
   isWalletAppId,
   knownChains,
   knownMethods,
+  mailableLogoUrl,
   newWalletAppId,
   originAllowed,
   originListProblems,
@@ -88,6 +89,44 @@ describe('wallet-app-rules', () => {
       expect(originAllowed('https://acme.example.evil', allowed)).toBe(false);
       expect(originAllowed('http://acme.example', allowed)).toBe(false);
       expect(originAllowed('https://acme.example:443', allowed)).toBe(false);
+    });
+
+    describe('the logo the sign-in email may show', () => {
+      const origins = ['https://acme.example', 'http://localhost:4330'];
+
+      it('shows an https logo hosted on one of the app’s origins', () => {
+        expect(
+          mailableLogoUrl('https://acme.example/brand/logo.png?v=2', origins),
+        ).toBe('https://acme.example/brand/logo.png?v=2');
+      });
+
+      it.each([
+        ['another site', 'https://bank.example/logo.png'],
+        ['a subdomain of the origin', 'https://cdn.acme.example/logo.png'],
+        ['a lookalike host', 'https://acme.example.evil/logo.png'],
+        ['another port', 'https://acme.example:8443/logo.png'],
+        [
+          'plain http, even on a loopback origin',
+          'http://localhost:4330/l.png',
+        ],
+        ['credentials in the URL', 'https://user:pass@acme.example/logo.png'],
+        ['a data URL', 'data:image/png;base64,AAAA'],
+        ['something that is not a URL', 'logo.png'],
+      ])('keeps out a logo on %s', (_, logo) => {
+        expect(mailableLogoUrl(logo, origins)).toBeNull();
+      });
+
+      it('keeps out an app with no logo, and an overlong one', () => {
+        expect(mailableLogoUrl(null, origins)).toBeNull();
+        expect(mailableLogoUrl(undefined, origins)).toBeNull();
+        expect(mailableLogoUrl('', origins)).toBeNull();
+        expect(
+          mailableLogoUrl(
+            `https://acme.example/${'a'.repeat(600)}.png`,
+            origins,
+          ),
+        ).toBeNull();
+      });
     });
 
     it('refuses a request with no Origin, or the opaque `null` one', () => {

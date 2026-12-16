@@ -1380,6 +1380,9 @@ API key pública compartida y `X-Cosmos-App: {appId}`.
   OAuth directo: todo método OAuth pasa por una source de Authentik. `x` y
   `discord` son las sources del despliegue (`WALLET_AUTH_OIDC_SOURCES`). El email
   con el código nombra a la app y dice que Cosmos Pay provee el inicio de sesión.
+  Muestra el logo de la app junto al nombre solo cuando el logo es una URL https en
+  uno de los `allowedOrigins` de la app: nadie revisa el logo de una app aislada, así
+  que uno alojado en otro lado queda solo en la plataforma de desarrolladores.
 - **Google y GitHub son el inicio de sesión de Cosmos Pay salvo que la app
   traiga su propio cliente.** Una app sin nada configurado inicia la sesión
   de sus usuarios con las sources de Google y GitHub del despliegue, como con

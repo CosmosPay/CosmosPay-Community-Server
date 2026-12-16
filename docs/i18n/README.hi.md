@@ -1338,7 +1338,10 @@ apps हो सकते हैं)। App के pages वही `/v1/wallet/au
   operator के हर दरवाज़े को list करता है, और कोई app कभी किसी direct OAuth provider
   पर नहीं भेजा जाता: हर OAuth method एक Authentik source से होकर जाता है। `x` और
   `discord` deployment के sources हैं (`WALLET_AUTH_OIDC_SOURCES`)। Code वाला ईमेल
-  app का नाम लेता है और बताता है कि sign-in Cosmos Pay देता है।
+  app का नाम लेता है और बताता है कि sign-in Cosmos Pay देता है। नाम के साथ app का
+  logo वह तभी दिखाता है जब logo app के किसी `allowedOrigins` पर https URL हो: isolated
+  app का logo कोई review नहीं करता, इसलिए कहीं और hosted logo सिर्फ़ developer
+  platform पर रहता है।
 - **Google और GitHub Cosmos Pay का sign-in हैं, जब तक app अपना client न लाए।**
   जिस app में कुछ भी set up नहीं है, वह अपने users को deployment के Google और
   GitHub sources से sign in कराता है, जैसे X और Discord के साथ, इसलिए वह बनते ही

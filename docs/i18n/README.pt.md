@@ -1357,7 +1357,10 @@ API key pública compartilhada e `X-Cosmos-App: {appId}`.
   todas as portas que o operador tem, e nenhum app é enviado a um provedor OAuth
   direto: todo método OAuth passa por uma source do Authentik. `x` e `discord` são
   as sources do deploy (`WALLET_AUTH_OIDC_SOURCES`). O e-mail com o código nomeia o
-  app e diz que a Cosmos Pay fornece o login.
+  app e diz que a Cosmos Pay fornece o login. Ele mostra o logo do app ao lado do
+  nome só quando o logo é uma URL https em um dos `allowedOrigins` do app: ninguém
+  revisa o logo de um app isolado, então um hospedado em outro lugar fica só na
+  plataforma de desenvolvedores.
 - **Google e GitHub são o login da Cosmos Pay, a menos que o app traga o
   seu próprio cliente.** Um app sem nada configurado faz o login dos seus
   usuários pelas sources de Google e GitHub do deploy, como com X e Discord,

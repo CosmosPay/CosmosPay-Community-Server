@@ -43,6 +43,7 @@ import {
   chainListProblems,
   knownChains,
   knownMethods,
+  mailableLogoUrl,
   newWalletAppId,
   originAllowed,
   originListProblems,
@@ -73,6 +74,11 @@ export interface AppRequest {
 export interface SignInApp {
   id: string;
   name: string;
+  /**
+   * The logo the sign-in code email shows beside the name: the app's logo when it
+   * is https on one of its origins, else null (`mailableLogoUrl`).
+   */
+  emailLogoUrl: string | null;
   methods: WalletAppMethod[];
   /** The chains its users hold wallets on: a new wallet only on these. */
   chains: WalletChain[];
@@ -592,6 +598,7 @@ export class WalletAppsService {
           select: {
             id: true,
             name: true,
+            logoUrl: true,
             mode: true,
             status: true,
             review: true,
@@ -638,6 +645,7 @@ export class WalletAppsService {
     return {
       id: app.id,
       name: app.name,
+      emailLogoUrl: mailableLogoUrl(app.logoUrl, app.allowedOrigins),
       methods: knownMethods(app.methods),
       chains: knownChains(app.chains),
       returnUrls: app.returnUrls,

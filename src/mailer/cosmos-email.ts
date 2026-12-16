@@ -105,6 +105,19 @@ export function eyebrow(text: string): string {
   return `<p class="c-muted" style="${BASE}margin:0 0 14px;font-size:12px;line-height:16px;letter-spacing:.08em;text-transform:uppercase;color:${LIGHT.muted};">${escapeHtml(text)}</p>`;
 }
 
+/**
+ * An eyebrow led by a small square mark: whose email this is, as a logo and a name.
+ * The mark is decorative (the name beside it says the same), so its alt is empty.
+ */
+export function markEyebrow(text: string, markSrc: string): string {
+  return (
+    `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 14px;border-collapse:collapse;"><tr>` +
+    `<td valign="middle" style="padding:0 10px 0 0;"><img src="${escapeHtml(markSrc)}" width="28" height="28" alt="" style="display:block;border:0;border-radius:6px;"></td>` +
+    `<td valign="middle"><p class="c-ink" style="${BASE}margin:0;font-size:16px;line-height:20px;font-weight:600;color:${LIGHT.ink};">${escapeHtml(text)}</p></td>` +
+    `</tr></table>`
+  );
+}
+
 export function heading(text: string): string {
   return `<h1 class="c-ink h1" style="${BASE}margin:0 0 14px;font-size:32px;line-height:38px;font-weight:300;letter-spacing:-.02em;color:${LIGHT.ink};">${escapeHtml(text)}</h1>`;
 }

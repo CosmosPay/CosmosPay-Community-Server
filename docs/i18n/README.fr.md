@@ -1381,7 +1381,10 @@ applications). Les pages de l’application appellent les mêmes routes
   application n’est jamais envoyée vers un fournisseur OAuth direct : chaque méthode
   OAuth passe par une source Authentik. `x` et `discord` sont les sources du
   déploiement (`WALLET_AUTH_OIDC_SOURCES`). L’e-mail du code nomme l’application et
-  indique que Cosmos Pay fournit la connexion.
+  indique que Cosmos Pay fournit la connexion. Il affiche le logo de l’application à
+  côté du nom seulement quand ce logo est une URL https sur l’un des
+  `allowedOrigins` de l’application : personne ne vérifie le logo d’une application
+  isolée, donc un logo hébergé ailleurs reste sur la plateforme développeurs.
 - **Google et GitHub passent par la connexion de Cosmos Pay, sauf si l’application
   apporte son propre client.** Une application sans aucune configuration connecte
   ses utilisateurs via les sources Google et GitHub du déploiement, comme

@@ -802,7 +802,10 @@ that breaks two boundaries.
   `updatedAt`, audited in the same transaction). Sign-in answers
   `403 wallet_app_not_approved` before any other check for an active shared app that
   is not `APPROVED`, and a PATCH that changes an approved app's name, logo or origins
-  sends it back to `PENDING`: what was approved is what people see.
+  sends it back to `PENDING`: what was approved is what people see. Nobody reviews
+  an ISOLATED app, so the sign-in code email shows its logo only from one of its
+  own origins (`mailableLogoUrl`, product owner 2026-12-16): https, the URL's origin
+  exactly one of `allowedOrigins`. Never mail a logo from anywhere else.
 - **An app picks the chains its users hold wallets on** (`wallet_app.chains`,
   product owner, 2026-12-06: "not only Stellar"). `finish` in an app refuses a NEW
   wallet on any other chain (`400 wallet_app_chain_not_allowed`) but never one the

@@ -1333,7 +1333,9 @@ and `X-Cosmos-App: {appId}`.
   has, and no app is ever sent to a direct OAuth provider: every OAuth method goes
   through an Authentik source. `x` and `discord` are the deployment's sources
   (`WALLET_AUTH_OIDC_SOURCES`). The code email names the app and says Cosmos Pay
-  provides the sign-in.
+  provides the sign-in. It shows the app's logo beside the name only when the logo
+  is an https URL on one of the app's `allowedOrigins`: nobody reviews an isolated
+  app's logo, so one hosted anywhere else stays on the developer platform.
 - **Google and GitHub are Cosmos Pay's sign-in unless the app brings its own client.**
   An app with nothing set up signs its users in through the deployment's Google and
   GitHub sources, as with X and Discord, so it works the moment it is created (in its

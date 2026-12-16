@@ -67,7 +67,7 @@ export class CreateWalletAppDto {
   @ApiPropertyOptional({
     example: 'https://acme.example/logo.png',
     description:
-      'An https image the developer platform shows for the app. Never put into an email.',
+      "An https image the developer platform shows for the app. The sign-in code email shows it beside the app's name only when it is hosted on one of the app's `allowedOrigins`.",
   })
   @IsOptional()
   @IsUrl({ protocols: ['https'], require_protocol: true })
