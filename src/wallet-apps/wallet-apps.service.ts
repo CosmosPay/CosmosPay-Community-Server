@@ -8,7 +8,8 @@ import {
   type Prisma,
 } from '@generated/prisma/client';
 import type { AppConfig } from '@/config/configuration';
-import { DEFAULT_CHAIN, type Chain } from '@/chains/chains.constants';
+import { DEFAULT_CHAIN } from '@/chains/chains.constants';
+import type { WalletChain } from '@/chains/wallet-chains';
 import { ApiError, ApiErrorCode } from '@/common/errors/api-error';
 import type { GatewayConsumer } from '@/common/interfaces/gateway-consumer.interface';
 import { isUniqueViolation } from '@/common/prisma-errors';
@@ -39,6 +40,7 @@ import {
   distinct,
   isOauthMethod,
   isWalletAppId,
+  chainListProblems,
   knownChains,
   knownMethods,
   newWalletAppId,
@@ -73,7 +75,7 @@ export interface SignInApp {
   name: string;
   methods: WalletAppMethod[];
   /** The chains its users hold wallets on: a new wallet only on these. */
-  chains: Chain[];
+  chains: WalletChain[];
   returnUrls: string[];
   /**
    * The app's own Authentik source per OAuth method it saved a client for. An
@@ -277,13 +279,18 @@ export class WalletAppsService {
   }
 
   /** Refuse origins and return URLs that could never match, naming each one. */
-  private assertLists(dto: {
-    allowedOrigins?: string[];
-    returnUrls?: string[];
-  }): void {
+  private assertLists(
+    dto: {
+      allowedOrigins?: string[];
+      returnUrls?: string[];
+      chains?: string[];
+    },
+    shared: boolean,
+  ): void {
     const problems = [
       ...originListProblems(dto.allowedOrigins ?? []),
       ...returnUrlListProblems(dto.returnUrls ?? []),
+      ...chainListProblems(dto.chains ?? [], shared),
     ];
     if (problems.length > 0) {
       throw ApiError.badRequest(ApiErrorCode.ValidationFailed, problems);
@@ -292,8 +299,8 @@ export class WalletAppsService {
 
   async create(consumer: GatewayConsumer, dto: CreateWalletAppDto) {
     const organizationId = this.organizationOf(consumer);
-    this.assertLists(dto);
     const shared = dto.mode === 'shared';
+    this.assertLists(dto, shared);
     if (!shared && dto.reviewRequest !== undefined) {
       throw ApiError.badRequest(
         ApiErrorCode.ValidationFailed,
@@ -385,7 +392,7 @@ export class WalletAppsService {
         'mode is fixed when the app is created. Create another app for the other mode.',
       );
     }
-    this.assertLists(dto);
+    this.assertLists(dto, app.mode === WalletAppMode.SHARED);
     // What an approved shared app's users see and trust changed: Cosmos looks
     // at it again before it signs anyone else in.
     const rebranded =

@@ -1,7 +1,9 @@
 import {
   appIdOfRealm,
+  chainListProblems,
   distinct,
   isWalletAppId,
+  knownChains,
   knownMethods,
   newWalletAppId,
   originAllowed,
@@ -126,6 +128,22 @@ describe('wallet-app-rules', () => {
 
     it('drops repeats and blanks', () => {
       expect(distinct(['a', ' a ', '', 'b', 'a'])).toEqual(['a', 'b']);
+    });
+
+    it('keeps known wallet chains in the service’s order and drops the rest', () => {
+      expect(knownChains(['tron', 'aleo', 'eth', 'stellar', 'nope'])).toEqual([
+        'stellar',
+        'eth',
+        'tron',
+      ]);
+    });
+
+    it('holds a shared app to the Cosmos Pay Wallet’s four chains', () => {
+      expect(chainListProblems(['stellar', 'btc', 'tron'], false)).toEqual([]);
+      expect(chainListProblems(['stellar', 'arc'], true)).toEqual([]);
+      expect(chainListProblems(['stellar', 'btc', 'tron'], true)).toEqual([
+        expect.stringContaining('remove btc, tron'),
+      ]);
     });
   });
 });

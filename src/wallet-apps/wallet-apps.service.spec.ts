@@ -273,6 +273,36 @@ describe('WalletAppsService', () => {
       });
     });
 
+    it('takes any wallet chain on an isolated app, the four chains only on a shared one', async () => {
+      const { service, prisma } = makeService();
+      await service.create(consumer(), {
+        ...createDto,
+        chains: ['tron', 'btc', 'stellar'],
+      });
+      expect(prisma.walletApp.create.mock.calls[0][0].data.chains).toEqual([
+        'stellar',
+        'btc',
+        'tron',
+      ]);
+      await expect(
+        service.create(consumer(), {
+          ...createDto,
+          mode: 'shared',
+          reviewRequest: 'A loyalty program for our members.',
+          chains: ['stellar', 'btc'],
+        }),
+      ).rejects.toMatchObject({ code: ApiErrorCode.ValidationFailed });
+      expect(prisma.walletApp.create).toHaveBeenCalledTimes(1);
+
+      prisma.walletApp.findFirst.mockResolvedValue(
+        appRow({ mode: WalletAppMode.SHARED }),
+      );
+      await expect(
+        service.update(consumer(), APP_ID, { chains: ['eth'] }),
+      ).rejects.toMatchObject({ code: ApiErrorCode.ValidationFailed });
+      expect(prisma.walletApp.update).not.toHaveBeenCalled();
+    });
+
     it('creates the app with a signing key of its own, its seed sealed for it', async () => {
       const { service, prisma } = makeService();
       await service.create(consumer(), createDto);

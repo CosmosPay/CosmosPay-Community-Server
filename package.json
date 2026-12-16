@@ -61,6 +61,8 @@
     "@noble/hashes": "^2.4.0",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "@scure/base": "^2.5.1",
+    "@scure/starknet": "~2.4.0",
     "@stellar/stellar-sdk": "^17.5.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",

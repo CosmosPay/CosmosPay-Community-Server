@@ -809,7 +809,16 @@ that breaks two boundaries.
   account already has, so removing a chain locks nobody out; `walletsOf` filters the
   identity token and the users list to the app's chains. `providers` answers
   `chains` with `X-Cosmos-App`. A create that names none gets Stellar
-  (`DEFAULT_CHAIN`), as every request that names no chain does.
+  (`DEFAULT_CHAIN`), as every request that names no chain does. An isolated app's
+  chains are any `WalletChain` (`src/chains/wallet-chains.ts`: every payment network
+  but Aleo, whose only verifier is GPL), each checked by its own wallets' message
+  format in `wallet-message-signature.ts` (a `Record`, so a new payment network does
+  not compile until it says how its wallets sign); a shared app, and every request
+  without `X-Cosmos-App`, keeps the four `CHAINS` (`walletChainRefusal`,
+  `chainListProblems`), because the Cosmos Pay Wallet holds keys on those only. Where
+  the address is a hash of the key (XRP Ledger, Aptos, Movement, Cardano, TON,
+  Starknet) the signature is `<public key hex>:<signature hex>` and the address is
+  rebuilt from that key before the signature is checked: never trust the key alone.
 - **An app signs in with Cosmos's own sources unless it brings its own Google or
   GitHub client** (product owner, 2026-12-06: "simplemente usa la de cosmos", and no
   pool of secondary clients). With nothing saved, Google, GitHub, X and Discord are

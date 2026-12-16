@@ -1260,6 +1260,8 @@ Stellar-only. Die Keys des Kontos werden auf jeder Chain gleich ausgestellt (sie
 
 Arc-Konten melden sich wie Monad-Konten an: eine Zeile `chain: arc`, EIP-191 `personal_sign` und die EIP-55-Schreibweise.
 
+In einer `isolated` Wallet-App dürfen das Konto, seine Backups und seine Adressen auf jedem Netzwerk liegen, auf dem Zahlungslinks abgewickelt werden, außer Aleo, für dessen Signaturen es keinen Verifier gibt, den dieser Dienst ausliefern kann (`WALLET_CHAINS`, 35 Netzwerke). Jedes signiert die Challenge so, wie seine eigenen Wallets eine Nachricht signieren (`src/chains/wallet-message-signature.ts`): die übrigen EVM-Netzwerke wie Monad; Fogo wie Solana; Bitcoin, Litecoin, Dogecoin, Bitcoin Cash, Dash und Zcash mit einer BIP-137-signierten Nachricht (base64, mit der eigenen Magic-Zeile jeder Münze; Legacy-, P2SH-SegWit- und native SegWit-Adressen, nie Taproot); Tron mit TIP-191 (`signMessageV2`, 0x-hex); Sui mit einer Personal Message (ihre serialisierte Signatur, base64); implizite NEAR-Konten mit ed25519 über die Bytes. Auf dem XRP Ledger, Aptos, Movement, Cardano, TON und Starknet ist die Adresse ein Hash des Schlüssels, also trägt die Signatur den Schlüssel als `<public key hex>:<signature hex>`, und die Adresse muss die sein, die dieser Schlüssel ergibt: auf TON sein Wallet v5r1 oder v4r2 mit der Standard-ID, auf Starknet sein Konto in einer der beiden üblichen Kontoklassen, bereitgestellt oder nicht. Das Cosmos Pay Wallet und die `shared` Apps, deren Nutzer sich darüber anmelden, bleiben bei Stellar, Solana, Monad und Arc: eine andere Chain ohne `X-Cosmos-App` erhält `400 validation_failed`.
+
 ### Die Adressen eines Wallets auf jeder Chain
 
 Das Wallet leitet aus einem einzigen Seed eine Adresse auf Stellar, Solana, Monad und
@@ -1424,7 +1426,7 @@ Die Seiten der App rufen dieselben Routen `/v1/wallet/auth/*` mit dem gemeinsame
   wenn Authentik nicht erreichbar ist.
 - **Jede App wählt die Chains, auf denen ihre Nutzer Wallets haben.** `chains`
   (`stellar`, `solana`, `monad`, `arc`, mindestens eine; Stellar, wenn die Erstellung
-  keine nennt) wird bei der Erstellung festgelegt und kann sich später ändern.
+  keine nennt; jede Wallet-Chain in einer `isolated` App, nur diese vier in einer `shared` App, deren Nutzer ihre Wallets im Cosmos Pay Wallet haben) wird bei der Erstellung festgelegt und kann sich später ändern.
   `GET /v1/wallet/auth/providers` mit `X-Cosmos-App` antwortet mit dieser Liste,
   sodass die Seite der App diese Wallets erzeugt und jedes mit `finish` anhängt. Ein
   neues Wallet auf jeder anderen Chain erhält `400 wallet_app_chain_not_allowed`; ein
@@ -3186,6 +3188,12 @@ eingeschaltet werden.
   einzige Routengruppe eines nativen Plugins, die keinen API-Key verlangt.
 
 ## Upgrade — Breaking Changes und Deploy-Hinweise
+
+### Wallet-Apps auf jedem Netzwerk: keine Migration
+
+- `chains` einer `isolated` Wallet-App, und `chain` auf `POST /v1/wallet/auth/finish`, `PUT /v1/wallet/backup`, `PUT /v1/wallet/addresses` und `POST /v1/wallet/auth/token` mit ihrem `X-Cosmos-App`, nehmen jedes Netzwerk an, auf dem Zahlungslinks abgewickelt werden, außer Aleo. Die Chain-Spalten sind Text: nichts wird migriert. Ohne `X-Cosmos-App` und in `chains` einer `shared` App werden wie bisher nur `stellar`, `solana`, `monad` und `arc` angenommen (`400 validation_failed`).
+- Eine Wallet-Signatur darf bis zu 256 Zeichen lang sein (bisher 200), wegen der Form `<public key hex>:<signature hex>`.
+- Neue Abhängigkeiten: `@scure/base` und `@scure/starknet` (MIT), auf den bereits installierten `@noble/curves` und `@noble/hashes`.
 
 ### Plattform-Metriken: ein neues Modul, drei Tabellen und ein standardmäßig aktiver Job
 

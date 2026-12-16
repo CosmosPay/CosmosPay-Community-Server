@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { CHAINS, type Chain } from '@/chains/chains.constants';
+import { CHAINS, isChain } from '@/chains/chains.constants';
+import { WALLET_CHAINS, type WalletChain } from '@/chains/wallet-chains';
 import { returnUrlProblem } from '@/common/return-url';
 import {
   COSMOS_REALM,
@@ -115,10 +116,31 @@ export function knownMethods(values: readonly string[]): WalletAppMethod[] {
 
 /**
  * The chains of a list this service signs wallets in on, in the service's own
- * order (`CHAINS`), each once. What an app stores and answers as its `chains`.
+ * order (`WALLET_CHAINS`), each once. What an app stores and answers as its
+ * `chains`.
  */
-export function knownChains(values: readonly string[]): Chain[] {
-  return CHAINS.filter((c) => values.includes(c));
+export function knownChains(values: readonly string[]): WalletChain[] {
+  return WALLET_CHAINS.filter((c) => values.includes(c));
+}
+
+/**
+ * Problems in an app's chains, one sentence each. A shared app's users sign in
+ * through the Cosmos Pay Wallet, which holds wallets on the four `CHAINS` only;
+ * an isolated app's users hold theirs in the app's own page, on any wallet chain.
+ */
+export function chainListProblems(
+  chains: readonly string[],
+  shared: boolean,
+): string[] {
+  if (!shared) return [];
+  const outside = chains.filter((c) => !isChain(c));
+  return outside.length === 0
+    ? []
+    : [
+        `A shared app's users hold their wallets in the Cosmos Pay Wallet, on ` +
+          `${CHAINS.join(', ')} only: remove ${outside.join(', ')}, or make an ` +
+          `isolated app for those chains.`,
+      ];
 }
 
 /** Distinct values, first occurrence wins, so a stored list never repeats itself. */

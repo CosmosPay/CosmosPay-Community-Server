@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger';
-import { CHAINS } from '@/chains/chains.constants';
+import { WALLET_CHAINS } from '@/chains/wallet-chains';
 import {
   WALLET_APP_METHODS,
   WALLET_APP_MODES,
@@ -138,7 +138,7 @@ export class WalletAppEntity {
   methods!: string[];
 
   @ApiProperty({
-    enum: CHAINS,
+    enum: WALLET_CHAINS,
     isArray: true,
     example: ['stellar', 'solana'],
     description:
