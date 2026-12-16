@@ -1339,9 +1339,12 @@ apps हो सकते हैं)। App के pages वही `/v1/wallet/au
   पर नहीं भेजा जाता: हर OAuth method एक Authentik source से होकर जाता है। `x` और
   `discord` deployment के sources हैं (`WALLET_AUTH_OIDC_SOURCES`)। Code वाला ईमेल
   app का नाम लेता है और बताता है कि sign-in Cosmos Pay देता है। नाम के साथ app का
-  logo वह तभी दिखाता है जब logo app के किसी `allowedOrigins` पर https URL हो: isolated
-  app का logo कोई review नहीं करता, इसलिए कहीं और hosted logo सिर्फ़ developer
-  platform पर रहता है।
+  logo वह तभी दिखाता है जब logo का domain साबित करे कि वह app का है: वह
+  `/.well-known/cosmos-pay.json` को `{ "walletApps": ["app_…"] }` के रूप में app की
+  id के साथ serve करता है, जिसे हर बार पढ़ा जाता है जब app logo के साथ save होता है
+  (`logoInEmail` बताता है कि वह पास हुआ या नहीं)। isolated app को कोई review नहीं
+  करता, और `allowedOrigins` में domain लिखना कुछ साबित नहीं करता, इसलिए कोई भी दूसरा
+  logo सिर्फ़ developer platform पर रहता है।
 - **Google और GitHub Cosmos Pay का sign-in हैं, जब तक app अपना client न लाए।**
   जिस app में कुछ भी set up नहीं है, वह अपने users को deployment के Google और
   GitHub sources से sign in कराता है, जैसे X और Discord के साथ, इसलिए वह बनते ही
@@ -3010,6 +3013,12 @@ seal होती हैं और कभी लौटाई नहीं जा
   plugins का अकेला route group हैं जो कोई API key नहीं लेता।
 
 ## अपग्रेड — breaking changes और deploy नोट्स
+
+### Sign-in email में wallet app logos: एक migration और एक domain proof
+
+- **Migration `20261216150000_wallet_app_logo_proof`** `wallet_app` में दो nullable columns जोड़ता है (`logoVerifiedOrigin`, `logoVerifiedAt`); कुछ भी मौजूदा दोबारा नहीं लिखा जाता। नया build serve करने से पहले `migrate deploy` चलाएँ।
+- **Sign-in code वाला email किसी app का logo उसके नाम के साथ दिखा सकता है**, केवल तब जब logo का domain `walletApps` में app की id के साथ `/.well-known/cosmos-pay.json` serve करे और app उसी logo के साथ save हो (`logoUrl` के साथ `PATCH /v1/wallet-apps/{id}`)। Save उस file को वैसे पढ़ता है जैसे किसी webhook तक पहुँचा जाता है: केवल public addresses, कोई redirect नहीं, अधिकतम 5 s और 16 KiB, और न पढ़ी जा सकने वाली file बस logo को email से बाहर रखती है। इससे पहले save हुए apps का logo email में तब तक नहीं दिखता जब तक वे फिर से save न हों।
+- **नया response field `logoInEmail`** (boolean) हर wallet app पर। कोई नया route, scope या error code नहीं।
 
 ### हर network पर wallet apps: कोई migration नहीं
 

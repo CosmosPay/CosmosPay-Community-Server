@@ -946,7 +946,7 @@ Arc 账户的登录方式与 Monad 账户相同：一行 `chain: arc`、EIP-191 
 - **两种模式，创建时确定。** `isolated`：应用是一个独立的 realm，因此一个人在每个应用里各有一个账户、一个钱包和一套备份，两个应用里的同一个邮箱是两个互不相识的人。`shared`：用户用自己的 Cosmos Pay Wallet 登录。目前只有 `isolated` 应用可以登录：在钱包那一侧上线之前，已获批准的 `shared` 应用在登录路由上会得到 `400 wallet_app_unavailable`。
 - **`shared` 应用需要先获得 Cosmos Pay 的批准。** 它会触及用户自己的钱包，因此并非每个组织都能拥有：创建时须附上 `reviewRequest`（说明应用是什么、为什么需要用户自己的钱包，20 到 1000 个字符），应用以 `review.status: pending` 开始。运营方在平台控制台中批准它，或附上一条开发者能读到的说明将其拒绝（`POST /v1/admin/wallet-apps/{id}/approve` 和 `/reject`，有审计记录；如果应用在审核人读取之后发生了变化，该操作会被拒绝）。在此之前，登录路由返回 `403 wallet_app_not_approved`。被拒绝的应用可以用 `POST /v1/wallet-apps/{id}/review` 再次申请；已批准的应用一旦更改名称、logo 或来源，就会回到 pending：用户看到的就是被批准的内容。`isolated` 应用无需审核。
 - **只接受来自应用页面的请求。** 每个接受 `X-Cosmos-App` 的路由都会把浏览器的 `Origin` 与应用的 `allowedOrigins` 精确比对（https，或 localhost 上的 http），对其他任何页面都返回 `403 wallet_app_origin_not_allowed`。应用的 `returnUrls` 在其 OAuth 回调中取代 `WALLET_AUTH_RETURN_URLS`。`status: disabled` 会停止所有登录和 token 续期，但保留用户。`DELETE` 会永久删除应用，并在同一个事务中删除它的 realm：`isolated` 应用的账户、这些账户的备份以及任何未完成的登录（钱包仍留在用户的设备上）；`shared` 应用的用户保留他们的 Cosmos Pay Wallet。
-- **登录方式取决于应用和本部署。** 带上 `X-Cosmos-App` 时，`GET /v1/wallet/auth/providers` 列出应用启用的（`methods`）且能够提供的方式，`oauth/authorize` 和 `email/start` 拒绝其他任何方式。Authentik 自己的登录页永远不会提供给应用，因为它列出运营方拥有的每一扇门；也永远不会把应用直接送往某个 OAuth 提供方：每种 OAuth 方式都经过一个 Authentik source。`x` 和 `discord` 是本部署的 sources（`WALLET_AUTH_OIDC_SOURCES`）。验证码邮件会写出应用的名称，并说明登录由 Cosmos Pay 提供。只有当应用的 logo 是位于其某个 `allowedOrigins` 上的 https URL 时，邮件才会在名称旁显示它：隔离应用的 logo 无人审核，所以托管在其他地方的 logo 只显示在开发者平台上。
+- **登录方式取决于应用和本部署。** 带上 `X-Cosmos-App` 时，`GET /v1/wallet/auth/providers` 列出应用启用的（`methods`）且能够提供的方式，`oauth/authorize` 和 `email/start` 拒绝其他任何方式。Authentik 自己的登录页永远不会提供给应用，因为它列出运营方拥有的每一扇门；也永远不会把应用直接送往某个 OAuth 提供方：每种 OAuth 方式都经过一个 Authentik source。`x` 和 `discord` 是本部署的 sources（`WALLET_AUTH_OIDC_SOURCES`）。验证码邮件会写出应用的名称，并说明登录由 Cosmos Pay 提供。只有当 logo 的域名证明它属于该应用时，邮件才会在名称旁显示它：该域名以 `{ "walletApps": ["app_…"] }` 的形式提供包含应用 id 的 `/.well-known/cosmos-pay.json`，每次带 logo 保存应用时都会读取（`logoInEmail` 表示是否通过）。隔离应用无人审核，把域名写进 `allowedOrigins` 也证明不了什么，所以其他任何 logo 只显示在开发者平台上。
 - **除非应用自带客户端，否则 Google 和 GitHub 使用 Cosmos Pay 的登录。** 没有任何设置的应用会通过本部署的 Google 和 GitHub sources 让用户登录，与 X 和 Discord 一样，因此创建后即可使用（但仍在它自己的 realm 中：它的账户、钱包和身份 token 都是它自己的）。`PUT /v1/wallet-apps/{id}/oauth/{method}`（`google` 或 `github`）接收开发者的 `clientId` 和 `clientSecret`，并通过 Authentik 的 API 创建一个只属于该应用的 source，其 flow 为 `wallet-source-wa-<app>-<method>`；它只会找到通过它自己注册进来的用户，绝不会找到恰好持有相同邮箱的账户。secret 交给 Authentik，本服务从不存储，也从不在响应中返回它。`GET /v1/wallet-apps/{id}` 返回每种方式的 `clientId`，以及要在提供方控制台中登记的 `redirectUri`（在保存客户端之前就已确定），`DELETE /v1/wallet-apps/{id}/oauth/{method}` 删除该 source。保存了客户端时，该方式使用它；没有客户端时，使用本部署同名的 source，且只在 `WALLET_AUTH_OIDC_SOURCES` 列出它时提供。保存需要 `WALLET_AUTH_AUTHENTIK_API_TOKEN`；没有它时该路由返回 `503 misconfigured`，Authentik 出错时返回 `502 provider_unavailable`（再次保存可以修复只完成了一半的保存）。删除应用时会先删除它的 sources，Authentik 无法访问时则保留该应用。
 - **每个应用选择其用户持有钱包的链。** `chains`（`stellar`、`solana`、`monad`、`arc`，至少一个；创建时未指定则为 Stellar；`isolated` 应用可选任意钱包链，`shared` 应用只能选这四条，其用户的钱包在 Cosmos Pay Wallet 中）在创建时设定，之后可以更改。带上 `X-Cosmos-App` 时，`GET /v1/wallet/auth/providers` 会返回它，因此应用的页面会创建这些钱包，并用 `finish` 逐一关联。在其他任何链上的新钱包会得到 `400 wallet_app_chain_not_allowed`；账户已有的钱包永远不会被拒绝，因此移除一条链不会让任何人失去访问。身份 token 和用户列表只列出应用所选链上的钱包：其他钱包连同其备份仍留在账户中，该链恢复后它们也会回来。
 - **应用行。** 在应用中，设备签名的每个挑战（`finish`、`PUT /v1/wallet/backup`、`PUT /v1/wallet/addresses`）都在第一行之后、`chain:` 之前带有 `app: {appId}`，因此为一个应用所做的签名既打不开另一个应用，也打不开 Cosmos Pay Wallet，而后者的挑战逐字节保持不变。会话 token 携带它的 realm，`finish` 会拒绝在别处开始的会话 token（`401 wallet_session_invalid`）。
@@ -2026,6 +2026,12 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 - **受保护付款同样遵守 DeFindex 的规则**：Trustless Work 构建的每个 envelope 在被记录或签名之前都会经过检查，其 submit 只转发这些记录（见*受保护付款（Trustless Work）*）。其买家路由是原生插件中唯一不需要 API key 的路由组。
 
 ## 升级 — 破坏性变更与部署说明
+
+### 登录邮件中的钱包应用 logo：一次迁移和一次域名证明
+
+- **迁移 `20261216150000_wallet_app_logo_proof`** 为 `wallet_app` 新增两个可为空的列（`logoVerifiedOrigin`、`logoVerifiedAt`）；不改写任何现有数据。在新版本提供服务前运行 `migrate deploy`。
+- **登录验证码邮件可以在应用名称旁显示其 logo**，但仅当 logo 的域名提供在 `walletApps` 中列出应用 id 的 `/.well-known/cosmos-pay.json`，且应用以该 logo 保存（带 `logoUrl` 的 `PATCH /v1/wallet-apps/{id}`）时。保存时按访问 webhook 的方式读取该文件：只访问公网地址，不跟随重定向，最多 5 s 和 16 KiB，读取不到文件只会让邮件不显示 logo。在此之前保存的应用，要再次保存后邮件才会显示 logo。
+- **新增响应字段 `logoInEmail`**（布尔值），每个钱包应用都有。没有新路由、新 scope 或新错误码。
 
 ### 所有网络上的钱包应用：无需迁移
 

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { WalletAppLogoProof } from '@/wallet-apps/wallet-app-logo-proof';
 import { WalletAppSourcesService } from '@/wallet-apps/wallet-app-sources.service';
 import { WalletAppsService } from '@/wallet-apps/wallet-apps.service';
 
@@ -9,7 +10,7 @@ import { WalletAppsService } from '@/wallet-apps/wallet-apps.service';
  * existing paths keep their order.
  */
 @Module({
-  providers: [WalletAppsService, WalletAppSourcesService],
+  providers: [WalletAppsService, WalletAppSourcesService, WalletAppLogoProof],
   exports: [WalletAppsService],
 })
 export class WalletAppsModule {}

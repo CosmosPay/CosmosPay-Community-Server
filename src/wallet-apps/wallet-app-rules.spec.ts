@@ -92,38 +92,46 @@ describe('wallet-app-rules', () => {
     });
 
     describe('the logo the sign-in email may show', () => {
-      const origins = ['https://acme.example', 'http://localhost:4330'];
+      const proven = 'https://acme.example';
 
-      it('shows an https logo hosted on one of the app’s origins', () => {
+      it('shows an https logo on the domain that proved it is the app’s', () => {
         expect(
-          mailableLogoUrl('https://acme.example/brand/logo.png?v=2', origins),
+          mailableLogoUrl('https://acme.example/brand/logo.png?v=2', proven),
         ).toBe('https://acme.example/brand/logo.png?v=2');
+      });
+
+      it('shows nothing from a domain that never proved it, whatever the origins say', () => {
+        // The developer types `allowedOrigins`: listing a bank's site there
+        // proves nothing, so an unproven logo is never mailed.
+        expect(
+          mailableLogoUrl('https://acme.example/logo.png', null),
+        ).toBeNull();
+        expect(
+          mailableLogoUrl('https://acme.example/logo.png', undefined),
+        ).toBeNull();
       });
 
       it.each([
         ['another site', 'https://bank.example/logo.png'],
-        ['a subdomain of the origin', 'https://cdn.acme.example/logo.png'],
+        ['a subdomain of the proven one', 'https://cdn.acme.example/logo.png'],
         ['a lookalike host', 'https://acme.example.evil/logo.png'],
         ['another port', 'https://acme.example:8443/logo.png'],
-        [
-          'plain http, even on a loopback origin',
-          'http://localhost:4330/l.png',
-        ],
+        ['plain http', 'http://acme.example/logo.png'],
         ['credentials in the URL', 'https://user:pass@acme.example/logo.png'],
         ['a data URL', 'data:image/png;base64,AAAA'],
         ['something that is not a URL', 'logo.png'],
       ])('keeps out a logo on %s', (_, logo) => {
-        expect(mailableLogoUrl(logo, origins)).toBeNull();
+        expect(mailableLogoUrl(logo, proven)).toBeNull();
       });
 
       it('keeps out an app with no logo, and an overlong one', () => {
-        expect(mailableLogoUrl(null, origins)).toBeNull();
-        expect(mailableLogoUrl(undefined, origins)).toBeNull();
-        expect(mailableLogoUrl('', origins)).toBeNull();
+        expect(mailableLogoUrl(null, proven)).toBeNull();
+        expect(mailableLogoUrl(undefined, proven)).toBeNull();
+        expect(mailableLogoUrl('', proven)).toBeNull();
         expect(
           mailableLogoUrl(
             `https://acme.example/${'a'.repeat(600)}.png`,
-            origins,
+            proven,
           ),
         ).toBeNull();
       });

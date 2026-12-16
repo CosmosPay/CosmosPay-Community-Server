@@ -2076,9 +2076,16 @@ model WalletApp {
   organizationId String
 
   /// Shown to the app's users: in the subject and body of sign-in emails.
-  name    String
-  /// Shown by the developer platform only. Never put into an email.
-  logoUrl String?
+  name               String
+  /// Shown by the developer platform. The sign-in code email shows it only from
+  /// `logoVerifiedOrigin` (`mailableLogoUrl`).
+  logoUrl            String?
+  /// The logo's origin, when its `/.well-known/cosmos-pay.json` named this app the
+  /// last time the logo was saved (`WalletAppLogoProof`); null otherwise. Nobody
+  /// reviews an isolated app, so a logo is mailed only from a domain whose owner
+  /// published that; `allowedOrigins` proves nothing, anyone may type any domain.
+  logoVerifiedOrigin String?
+  logoVerifiedAt     DateTime?
 
   mode WalletAppMode
 

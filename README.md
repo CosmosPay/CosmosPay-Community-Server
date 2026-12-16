@@ -1333,9 +1333,12 @@ and `X-Cosmos-App: {appId}`.
   has, and no app is ever sent to a direct OAuth provider: every OAuth method goes
   through an Authentik source. `x` and `discord` are the deployment's sources
   (`WALLET_AUTH_OIDC_SOURCES`). The code email names the app and says Cosmos Pay
-  provides the sign-in. It shows the app's logo beside the name only when the logo
-  is an https URL on one of the app's `allowedOrigins`: nobody reviews an isolated
-  app's logo, so one hosted anywhere else stays on the developer platform.
+  provides the sign-in. It shows the app's logo beside the name only once the logo's
+  domain proves it belongs to the app: it serves `/.well-known/cosmos-pay.json` as
+  `{ "walletApps": ["app_…"] }` with the app's id, read each time the app is saved
+  with a logo (`logoInEmail` says whether it passed). Nobody reviews an isolated
+  app, and listing a domain in `allowedOrigins` proves nothing, so any other logo
+  stays on the developer platform.
 - **Google and GitHub are Cosmos Pay's sign-in unless the app brings its own client.**
   An app with nothing set up signs its users in through the deployment's Google and
   GitHub sources, as with X and Discord, so it works the moment it is created (in its
@@ -3005,6 +3008,12 @@ the service under `src/native-plugins/<slug>/`, switched on by the same
   are the one native plugin route group that takes no API key.
 
 ## Upgrading — breaking changes and deploy notes
+
+### Wallet app logos in the sign-in email: a migration and a domain proof
+
+- **Migration `20261216150000_wallet_app_logo_proof`** adds two nullable columns to `wallet_app` (`logoVerifiedOrigin`, `logoVerifiedAt`); nothing existing is rewritten. Run `migrate deploy` before the new build serves.
+- **The sign-in code email can show an app's logo beside its name**, only once the logo's domain serves `/.well-known/cosmos-pay.json` listing the app's id in `walletApps` and the app is saved with that logo (`PATCH /v1/wallet-apps/{id}` with `logoUrl`). The save reads the file as a webhook is reached: public addresses only, no redirect, 5 s and 16 KiB at most, and an unreadable file only leaves the logo out of the email. Apps saved before this have none in the email until saved again.
+- **New response field `logoInEmail`** (boolean) on every wallet app. No new route, scope or error code.
 
 ### Wallet apps on every network: no migration
 

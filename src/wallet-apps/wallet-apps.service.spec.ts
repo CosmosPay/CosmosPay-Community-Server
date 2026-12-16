@@ -12,6 +12,7 @@ import type { AppConfig } from '@/config/configuration';
 import { PrismaService } from '@/prisma/prisma.service';
 import { keyringFrom } from '@/wallet-auth/backup-cipher';
 import { verifyIdentityToken } from '@/wallet-apps/wallet-app-identity';
+import { WalletAppLogoProof } from '@/wallet-apps/wallet-app-logo-proof';
 import { WalletAppSourcesService } from '@/wallet-apps/wallet-app-sources.service';
 import { WalletAppsService } from '@/wallet-apps/wallet-apps.service';
 import {
@@ -43,6 +44,7 @@ const appRow = (over: Record<string, unknown> = {}) => ({
   id: APP_ID,
   name: 'Acme',
   logoUrl: null,
+  logoVerifiedOrigin: null,
   mode: WalletAppMode.ISOLATED,
   allowedOrigins: ['https://acme.example'],
   returnUrls: ['https://acme.example/auth/done'],
@@ -206,12 +208,15 @@ function makeService(
     save: jest.fn().mockResolvedValue(GOOGLE_SLUG),
     remove: jest.fn().mockResolvedValue(undefined),
   };
+  // The logo's domain proof: no domain proves anything unless a test says so.
+  const logoProof = { verify: jest.fn().mockResolvedValue(null) };
   const service = new WalletAppsService(
     prisma as unknown as PrismaService,
     config,
     sources as unknown as WalletAppSourcesService,
+    logoProof as unknown as WalletAppLogoProof,
   );
-  return { service, prisma, sources };
+  return { service, prisma, sources, logoProof };
 }
 
 const createDto = {
@@ -652,10 +657,13 @@ describe('WalletAppsService', () => {
       });
     });
 
-    it('hands the sign-in email the logo only when it is on one of the app’s origins', async () => {
+    it('hands the sign-in email the logo only from the domain that proved it is the app’s', async () => {
       const { service, prisma } = makeService();
       prisma.walletApp.findUnique.mockResolvedValueOnce(
-        appRow({ logoUrl: 'https://acme.example/logo.png' }),
+        appRow({
+          logoUrl: 'https://acme.example/logo.png',
+          logoVerifiedOrigin: 'https://acme.example',
+        }),
       );
       await expect(
         service.resolveForSignIn(APP_ID, 'https://acme.example'),
@@ -663,12 +671,70 @@ describe('WalletAppsService', () => {
         emailLogoUrl: 'https://acme.example/logo.png',
       });
 
+      // On one of the app's origins, but never proven: an origin is only typed.
       prisma.walletApp.findUnique.mockResolvedValueOnce(
-        appRow({ logoUrl: 'https://images.example/acme.png' }),
+        appRow({ logoUrl: 'https://acme.example/logo.png' }),
       );
       await expect(
         service.resolveForSignIn(APP_ID, 'https://acme.example'),
       ).resolves.toMatchObject({ emailLogoUrl: null });
+    });
+
+    describe('the logo’s domain proof', () => {
+      it('reads the proof when a save sends a logo, and keeps the proven origin', async () => {
+        const { service, prisma, logoProof } = makeService();
+        logoProof.verify.mockResolvedValueOnce('https://acme.example');
+        const app = await service.update(consumer(), APP_ID, {
+          logoUrl: 'https://acme.example/logo.png',
+        });
+        expect(logoProof.verify).toHaveBeenCalledWith(
+          'https://acme.example/logo.png',
+          APP_ID,
+        );
+        const { data } = prisma.walletApp.update.mock.calls[0][0];
+        expect(data).toMatchObject({
+          logoUrl: 'https://acme.example/logo.png',
+          logoVerifiedOrigin: 'https://acme.example',
+        });
+        expect(data.logoVerifiedAt).toBeInstanceOf(Date);
+        expect(app).toMatchObject({ logoInEmail: true });
+        expect(app).not.toHaveProperty('logoVerifiedOrigin');
+      });
+
+      it('clears an earlier proof when the new logo’s domain proves nothing', async () => {
+        const { service, prisma } = makeService();
+        prisma.walletApp.findFirst.mockResolvedValueOnce(
+          appRow({
+            logoUrl: 'https://acme.example/logo.png',
+            logoVerifiedOrigin: 'https://acme.example',
+          }),
+        );
+        const app = await service.update(consumer(), APP_ID, {
+          logoUrl: 'https://bank.example/logo.png',
+        });
+        expect(prisma.walletApp.update.mock.calls[0][0].data).toMatchObject({
+          logoUrl: 'https://bank.example/logo.png',
+          logoVerifiedOrigin: null,
+          logoVerifiedAt: null,
+        });
+        expect(app).toMatchObject({ logoInEmail: false });
+      });
+
+      it('reads nothing on a save that sends no logo, and never at create', async () => {
+        const { service, prisma, logoProof } = makeService();
+        await service.update(consumer(), APP_ID, { name: 'Acme Pay' });
+        await service.create(consumer(), {
+          ...createDto,
+          logoUrl: 'https://acme.example/logo.png',
+        });
+        expect(logoProof.verify).not.toHaveBeenCalled();
+        expect(
+          prisma.walletApp.update.mock.calls[0][0].data,
+        ).not.toHaveProperty('logoVerifiedOrigin');
+        expect(
+          prisma.walletApp.create.mock.calls[0][0].data,
+        ).not.toHaveProperty('logoVerifiedOrigin');
+      });
     });
 
     it.each([WalletAppReview.PENDING, WalletAppReview.REJECTED])(

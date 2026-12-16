@@ -70,9 +70,25 @@ export const WALLET_APP_NAME_MAX_CHARS = 60;
 
 /**
  * The longest logo URL kept. The developer platform shows it; the sign-in code email
- * shows it only from one of the app's origins (`mailableLogoUrl`).
+ * shows it only from a domain that proved it belongs to the app (`mailableLogoUrl`).
  */
 export const WALLET_APP_LOGO_URL_MAX_CHARS = 500;
+
+/**
+ * Where a logo's domain proves the app is its own: a JSON file at this path on the
+ * logo's origin, naming the app's id in `walletApps`
+ * (`{ "walletApps": ["app_…"] }`). Nobody reviews an isolated app, and its code
+ * email goes out under Cosmos Pay's domain, so a logo is mailed only from a domain
+ * whose owner published this (product owner, 2026-12-16). An origin in
+ * `allowedOrigins` proves nothing: a developer may type any domain there.
+ */
+export const WALLET_APP_LOGO_PROOF_PATH = '/.well-known/cosmos-pay.json';
+
+/** How long reading the proof may take, connect and read together. A save waits for it. */
+export const WALLET_APP_LOGO_PROOF_TIMEOUT_MS = 5_000;
+
+/** The largest proof file read. A real one is a few hundred bytes. */
+export const WALLET_APP_LOGO_PROOF_MAX_BYTES = 16 * 1024;
 
 /** Origins per app. A product with more front ends than this has a wildcard problem. */
 export const WALLET_APP_MAX_ORIGINS = 20;

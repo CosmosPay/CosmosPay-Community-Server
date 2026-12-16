@@ -121,6 +121,13 @@ export class WalletAppEntity {
   @ApiProperty({ nullable: true, example: 'https://acme.example/logo.png' })
   logoUrl!: string | null;
 
+  @ApiProperty({
+    example: false,
+    description:
+      "Whether the sign-in code email shows the logo beside the app's name. It does once the logo's domain serves `/.well-known/cosmos-pay.json` with this app's id in `walletApps` and the app is saved with that logo; any other logo stays on the developer platform.",
+  })
+  logoInEmail!: boolean;
+
   @ApiProperty({ enum: WALLET_APP_MODES, example: 'isolated' })
   mode!: string;
 

@@ -30,6 +30,7 @@ import {
   type AppSigningKey,
   type IdentityWallet,
 } from '@/wallet-apps/wallet-app-identity';
+import { WalletAppLogoProof } from '@/wallet-apps/wallet-app-logo-proof';
 import {
   appSourceSlug,
   sourceRedirectUri,
@@ -75,8 +76,8 @@ export interface SignInApp {
   id: string;
   name: string;
   /**
-   * The logo the sign-in code email shows beside the name: the app's logo when it
-   * is https on one of its origins, else null (`mailableLogoUrl`).
+   * The logo the sign-in code email shows beside the name: the app's logo when its
+   * domain proved it belongs to the app, else null (`mailableLogoUrl`).
    */
   emailLogoUrl: string | null;
   methods: WalletAppMethod[];
@@ -95,6 +96,7 @@ const WALLET_APP_PUBLIC_SELECT = {
   id: true,
   name: true,
   logoUrl: true,
+  logoVerifiedOrigin: true,
   mode: true,
   allowedOrigins: true,
   returnUrls: true,
@@ -132,9 +134,19 @@ export function reviewOf(row: {
 
 /** The wire shape of an app: enums lowercased, as the API spells them. */
 export function toWire(row: WalletAppRow, jwksUrl: string | null) {
-  const { review, reviewRequest, reviewNote, reviewedAt, ...rest } = row;
+  const {
+    review,
+    reviewRequest,
+    reviewNote,
+    reviewedAt,
+    logoVerifiedOrigin,
+    ...rest
+  } = row;
   return {
     ...rest,
+    // Whether the sign-in code email shows the logo: its domain proved it is the
+    // app's (`WALLET_APP_LOGO_PROOF_PATH`) when the logo was last saved.
+    logoInEmail: mailableLogoUrl(row.logoUrl, logoVerifiedOrigin) !== null,
     mode: row.mode.toLowerCase(),
     status: row.status.toLowerCase(),
     methods: knownMethods(row.methods),
@@ -242,6 +254,7 @@ export class WalletAppsService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService<AppConfig, true>,
     private readonly sources: WalletAppSourcesService,
+    private readonly logoProof: WalletAppLogoProof,
   ) {}
 
   private get walletAuth() {
@@ -410,6 +423,14 @@ export class WalletAppsService {
       app.mode === WalletAppMode.SHARED &&
       app.review === WalletAppReview.APPROVED &&
       rebranded;
+    // Every save that sends a logo reads its domain's proof again: a new logo is
+    // proven before it is mailed, and a developer who just published the proof
+    // file saves again to have it read. Never at create: the file names the app's
+    // id, which does not exist before the app does.
+    const logoProven =
+      dto.logoUrl !== undefined
+        ? await this.logoProof.verify(dto.logoUrl, app.id)
+        : undefined;
     const row = await this.prisma.walletApp.update({
       where: { id: app.id },
       data: {
@@ -422,7 +443,13 @@ export class WalletAppsService {
             }
           : {}),
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
-        ...(dto.logoUrl !== undefined ? { logoUrl: dto.logoUrl } : {}),
+        ...(dto.logoUrl !== undefined
+          ? {
+              logoUrl: dto.logoUrl,
+              logoVerifiedOrigin: logoProven ?? null,
+              logoVerifiedAt: logoProven ? new Date() : null,
+            }
+          : {}),
         ...(dto.allowedOrigins !== undefined
           ? { allowedOrigins: distinct(dto.allowedOrigins) }
           : {}),
@@ -599,6 +626,7 @@ export class WalletAppsService {
             id: true,
             name: true,
             logoUrl: true,
+            logoVerifiedOrigin: true,
             mode: true,
             status: true,
             review: true,
@@ -645,7 +673,7 @@ export class WalletAppsService {
     return {
       id: app.id,
       name: app.name,
-      emailLogoUrl: mailableLogoUrl(app.logoUrl, app.allowedOrigins),
+      emailLogoUrl: mailableLogoUrl(app.logoUrl, app.logoVerifiedOrigin),
       methods: knownMethods(app.methods),
       chains: knownChains(app.chains),
       returnUrls: app.returnUrls,
