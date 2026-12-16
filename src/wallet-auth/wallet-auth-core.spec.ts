@@ -27,6 +27,7 @@ import {
   sixDigitCode,
   verifyWalletSignature,
   sourceFlowUrl,
+  walletChainRefusal,
 } from '@/wallet-auth/wallet-auth-core';
 import {
   AUTHENTIK_INBOX_PROVEN_CLAIM,
@@ -306,6 +307,37 @@ describe('wallet-auth-core', () => {
         'Cosmos Pay Wallet session',
         'Cosmos Pay Wallet recovery setup',
       ]).not.toContain(first);
+    });
+  });
+
+  describe('walletChainRefusal', () => {
+    it('lets the four chains everywhere and the others only in an app', () => {
+      for (const chain of ['stellar', 'solana', 'monad', 'arc'] as const) {
+        expect(walletChainRefusal(chain, null)).toBeNull();
+      }
+      expect(
+        walletChainRefusal('btc', 'app_0123456789abcdef01234567'),
+      ).toBeNull();
+      expect(walletChainRefusal('btc', null)).toContain('Bitcoin');
+    });
+
+    it('binds a challenge on another network to it with the chain line', () => {
+      expect(
+        finishMessage(
+          'ana@example.com',
+          'TK31Bs4p7BZionueRbSrG5ZTfxPyHCLy3a',
+          '2026-12-16T00:00:00.000Z',
+          'tron',
+          'app_0123456789abcdef01234567',
+        ),
+      ).toBe(
+        'Cosmos Pay Wallet sign-in\n' +
+          'app: app_0123456789abcdef01234567\n' +
+          'chain: tron\n' +
+          'email: ana@example.com\n' +
+          'account: TK31Bs4p7BZionueRbSrG5ZTfxPyHCLy3a\n' +
+          'at: 2026-12-16T00:00:00.000Z',
+      );
     });
   });
 

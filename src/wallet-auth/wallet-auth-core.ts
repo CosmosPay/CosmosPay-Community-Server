@@ -5,8 +5,12 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import { Keypair } from '@stellar/stellar-sdk';
-import { normalizeAddress } from '@/chains/chain-address';
-import type { Chain } from '@/chains/chains.constants';
+import { CHAINS, isChain } from '@/chains/chains.constants';
+import {
+  normalizeWalletAddress,
+  type WalletChain,
+  walletChainName,
+} from '@/chains/wallet-chains';
 import { WalletAuthMethod, WalletAuthProvider } from '@generated/prisma/client';
 import { openJson, sealJson } from '@/common/sealed-box';
 import {
@@ -515,7 +519,7 @@ export function finishMessage(
   email: string,
   address: string,
   signedAt: string,
-  chain: Chain = 'stellar',
+  chain: WalletChain = 'stellar',
   app: string | null = null,
 ): string {
   return (
@@ -536,7 +540,7 @@ export function finishMessage(
  * Stellar G… and a Solana base58 address: the line binds a signature to the
  * chain it was made for, whatever the key.
  */
-function chainLine(chain: Chain): string {
+function chainLine(chain: WalletChain): string {
   return chain === 'stellar' ? '' : `chain: ${chain}\n`;
 }
 
@@ -564,7 +568,7 @@ export function backupMessage(
   address: string,
   box: string,
   signedAt: string,
-  chain: Chain = 'stellar',
+  chain: WalletChain = 'stellar',
   app: string | null = null,
 ): string {
   return (
@@ -579,19 +583,40 @@ export function backupMessage(
 
 /** One of a wallet's addresses: the chain and the address on it. */
 export interface ChainAddress {
-  chain: Chain;
+  chain: WalletChain;
   address: string;
+}
+
+/**
+ * Why a wallet on `chain` cannot be named in this request, or null. The four
+ * `CHAINS` everywhere; every other wallet chain only inside an app (`app` is the
+ * app id, null for the Cosmos Pay Wallet): the Cosmos Pay Wallet, and the shared
+ * apps whose users sign in through it, hold keys on those four only, so a wallet
+ * anywhere else in its realm is one no device of it could have made.
+ */
+export function walletChainRefusal(
+  chain: WalletChain,
+  app: string | null,
+): string | null {
+  if (app || isChain(chain)) return null;
+  return (
+    `The Cosmos Pay Wallet holds wallets on ${CHAINS.join(', ')} only. ` +
+    `A wallet on ${walletChainName(chain)} signs in through an isolated wallet app (X-Cosmos-App).`
+  );
 }
 
 /**
  * The list an addresses challenge covers, before it is hashed: each entry as
  * `{chain}:{address}`, the address in its chain's stored spelling (EIP-55 on
- * Monad and Arc), sorted as plain strings, one per line, no trailing newline.
+ * the EVM networks, `normalizeWalletAddress`), sorted as plain strings, one per line, no trailing newline.
  * Sorted so the order the wallet lists them in changes nothing.
  */
 export function addressList(entries: readonly ChainAddress[]): string {
   return entries
-    .map(({ chain, address }) => `${chain}:${normalizeAddress(chain, address)}`)
+    .map(
+      ({ chain, address }) =>
+        `${chain}:${normalizeWalletAddress(chain, address)}`,
+    )
     .sort()
     .join('\n');
 }
@@ -611,7 +636,7 @@ export function addressesMessage(
   account: string,
   entries: readonly ChainAddress[],
   signedAt: string,
-  chain: Chain = 'stellar',
+  chain: WalletChain = 'stellar',
   app: string | null = null,
 ): string {
   return (
@@ -635,7 +660,7 @@ export function addressesRefusal(
   account: ChainAddress,
   entries: readonly ChainAddress[],
 ): string | null {
-  const seen = new Set<Chain>();
+  const seen = new Set<WalletChain>();
   for (const entry of entries) {
     if (seen.has(entry.chain)) {
       return `List each chain once: ${entry.chain} appears more than once.`;
@@ -643,8 +668,8 @@ export function addressesRefusal(
     seen.add(entry.chain);
     if (
       entry.chain === account.chain &&
-      normalizeAddress(entry.chain, entry.address) !==
-        normalizeAddress(account.chain, account.address)
+      normalizeWalletAddress(entry.chain, entry.address) !==
+        normalizeWalletAddress(account.chain, account.address)
     ) {
       return `The ${entry.chain} entry must be the account itself.`;
     }
@@ -664,7 +689,7 @@ export function appSessionMessage(
   app: string,
   address: string,
   signedAt: string,
-  chain: Chain = 'stellar',
+  chain: WalletChain = 'stellar',
 ): string {
   return (
     `Cosmos Pay Wallet session\n` +

@@ -144,3 +144,11 @@ export const MAX_TOKEN_DECIMALS = 18;
  * whole would put an operator's memory at the mercy of the RPC provider.
  */
 export const CHAIN_RPC_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Networks a payment link settles on whose wallets cannot sign in here. Aleo:
+ * its signatures (Schnorr over its own curve, Poseidon hashing) have no verifier
+ * under a licence this service ships (only a GPL one exists, declined 2026-12-16).
+ * Every other payment network is a wallet chain (`WALLET_CHAINS`).
+ */
+export const WALLET_UNSIGNABLE_NETWORKS = ['aleo'] as const;

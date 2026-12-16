@@ -24,7 +24,7 @@ import type { Chain } from '@/chains/chains.constants';
  */
 
 /** A 64-byte ed25519 signature from base64 (the Stellar wallets) or base58 (Solana's). */
-function ed25519Signature(signature: string): Buffer | null {
+export function ed25519Signature(signature: string): Buffer | null {
   const b64 = Buffer.from(signature, 'base64');
   if (b64.length === 64) return b64;
   const b58 = decodeBase58(signature);
@@ -63,15 +63,16 @@ function evmSignature(signature: string): Buffer | null {
 }
 
 /**
- * The address that produced an EIP-191 signature over `message`, lowercase, or
- * null when the signature is malformed. High-s signatures are refused (EIP-2):
- * each has a twin that recovers the same key, and accepting both is accepting
- * two signatures for one consent.
+ * The 20-byte account (Keccak-256 of the public key, last 20 bytes) whose
+ * secp256k1 key produced `signature` over `digest`, or null when the signature
+ * is malformed. EVM chains and Tron name an account by these bytes. High-s
+ * signatures are refused (EIP-2): each has a twin that recovers the same key,
+ * and accepting both is accepting two signatures for one consent.
  */
-export function recoverEvmSigner(
-  message: Uint8Array,
+export function recoverSecp256k1Account(
+  digest: Uint8Array,
   signature: string,
-): string | null {
+): Uint8Array | null {
   try {
     const sig = evmSignature(signature);
     if (!sig) return null;
@@ -83,19 +84,28 @@ export function recoverEvmSigner(
       'compact',
     );
     if (parsed.hasHighS()) return null;
-    const point = parsed
-      .addRecoveryBit(recovery)
-      .recoverPublicKey(eip191Digest(message));
+    const point = parsed.addRecoveryBit(recovery).recoverPublicKey(digest);
     const uncompressed = point.toBytes(false);
-    const hash = keccak_256(uncompressed.subarray(1));
-    return `0x${Buffer.from(hash.subarray(12)).toString('hex')}`;
+    return keccak_256(uncompressed.subarray(1)).subarray(12);
   } catch {
     return null;
   }
 }
 
+/**
+ * The address that produced an EIP-191 signature over `message`, lowercase, or
+ * null when the signature is malformed.
+ */
+export function recoverEvmSigner(
+  message: Uint8Array,
+  signature: string,
+): string | null {
+  const account = recoverSecp256k1Account(eip191Digest(message), signature);
+  return account ? `0x${Buffer.from(account).toString('hex')}` : null;
+}
+
 /** An EVM account's EIP-191 `personal_sign` (Monad, Arc): the recovered signer is the address. */
-function verifyEip191(
+export function verifyEip191(
   address: string,
   message: Uint8Array,
   signature: string,

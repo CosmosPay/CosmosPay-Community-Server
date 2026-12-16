@@ -1237,6 +1237,8 @@ réservée à Stellar. Les clés du compte sont émises de la même façon sur c
 
 Les comptes Arc se connectent comme ceux de Monad : une ligne `chain: arc`, EIP-191 `personal_sign` et l'orthographe EIP-55.
 
+Dans une application de portefeuille `isolated`, le compte, ses sauvegardes et ses adresses peuvent être sur tout réseau où se règlent les liens de paiement, sauf Aleo, dont les signatures n’ont pas de vérificateur que ce service puisse distribuer (`WALLET_CHAINS`, 35 réseaux). Chacun signe le défi comme ses propres portefeuilles signent un message (`src/chains/wallet-message-signature.ts`) : les autres réseaux EVM comme Monad ; Fogo comme Solana ; Bitcoin, Litecoin, Dogecoin, Bitcoin Cash, Dash et Zcash avec un message signé BIP-137 (base64, avec la ligne magique propre à chaque monnaie ; adresses legacy, P2SH-SegWit et SegWit natives, jamais Taproot) ; Tron avec TIP-191 (`signMessageV2`, 0x-hex) ; Sui avec un personal message (sa signature sérialisée, base64) ; les comptes implicites NEAR avec ed25519 sur les octets. Sur le XRP Ledger, Aptos, Movement, Cardano, TON et Starknet, l’adresse est un hachage de la clé, donc la signature porte la clé sous la forme `<public key hex>:<signature hex>`, et l’adresse doit être celle que cette clé donne : sur TON son portefeuille v5r1 ou v4r2 avec l’id par défaut, sur Starknet son compte dans l’une des deux classes de compte courantes, déployé ou non. Le Cosmos Pay Wallet, et les applications `shared` dont les utilisateurs s’y connectent, restent sur Stellar, Solana, Monad et Arc : une autre chaîne sans `X-Cosmos-App` reçoit `400 validation_failed`.
+
 ### Les adresses d'un portefeuille sur chaque chaîne
 
 Le portefeuille dérive une adresse sur Stellar, Solana, Monad et Arc à partir d'une
@@ -1404,7 +1406,7 @@ applications). Les pages de l’application appellent les mêmes routes
   est injoignable.
 - **Chaque application choisit les chaînes sur lesquelles ses utilisateurs ont des
   portefeuilles.** `chains` (`stellar`, `solana`, `monad`, `arc`, au moins une ;
-  Stellar quand la création n’en nomme aucune) est fixé à la création et peut changer
+  Stellar quand la création n’en nomme aucune ; toute chaîne de portefeuille dans une application `isolated`, seulement ces quatre dans une application `shared`, dont les utilisateurs ont leurs portefeuilles dans le Cosmos Pay Wallet) est fixé à la création et peut changer
   ensuite. `GET /v1/wallet/auth/providers` avec `X-Cosmos-App` renvoie cette liste,
   si bien que la page de l’application crée ces portefeuilles et rattache chacun avec
   `finish`. Un nouveau portefeuille sur toute autre chaîne reçoit
@@ -3134,6 +3136,12 @@ plugins isolés.
   qui ne prend aucune clé API.
 
 ## Mise à niveau — changements incompatibles et notes de déploiement
+
+### Applications de portefeuille sur tous les réseaux : sans migration
+
+- `chains` d’une application de portefeuille `isolated`, et `chain` sur `POST /v1/wallet/auth/finish`, `PUT /v1/wallet/backup`, `PUT /v1/wallet/addresses` et `POST /v1/wallet/auth/token` envoyés avec son `X-Cosmos-App`, acceptent tous les réseaux où se règlent les liens de paiement, sauf Aleo. Les colonnes de chaîne sont du texte : rien n’est migré. Sans `X-Cosmos-App`, et dans `chains` d’une application `shared`, seuls `stellar`, `solana`, `monad` et `arc` sont acceptés, comme avant (`400 validation_failed`).
+- Une signature de portefeuille peut compter jusqu’à 256 caractères (200 auparavant), pour la forme `<public key hex>:<signature hex>`.
+- Nouvelles dépendances : `@scure/base` et `@scure/starknet` (MIT), sur les `@noble/curves` et `@noble/hashes` déjà installés.
 
 ### Métriques de la plateforme : un nouveau module, trois tables et un job actif par défaut
 
