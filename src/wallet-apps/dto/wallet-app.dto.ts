@@ -24,7 +24,8 @@ import {
   MinLength,
   ValidateIf,
 } from 'class-validator';
-import { CHAINS, DEFAULT_CHAIN, type Chain } from '@/chains/chains.constants';
+import { DEFAULT_CHAIN } from '@/chains/chains.constants';
+import { WALLET_CHAINS, type WalletChain } from '@/chains/wallet-chains';
 import { RETURN_URL_MAX_CHARS } from '@/wallet-auth/wallet-auth.constants';
 import {
   WALLET_APP_LOGO_URL_MAX_CHARS,
@@ -129,23 +130,25 @@ export class CreateWalletAppDto {
   methods!: WalletAppMethod[];
 
   @ApiPropertyOptional({
-    enum: CHAINS,
+    enum: WALLET_CHAINS,
     isArray: true,
     example: ['solana', 'stellar'],
     default: [DEFAULT_CHAIN],
     description:
-      'The chains the app’s users hold wallets on, at least one. A sign-in attaches ' +
-      'a new wallet only on these, and the identity token lists only the wallets on ' +
-      'these. Omitted on create: Stellar, as wherever a request names no chain. A ' +
-      'chain removed later keeps its users’ wallets and backups, and only hides them ' +
-      'from the app.',
+      'The chains the app’s users hold wallets on, at least one: any network payment ' +
+      'links settle on but Aleo in an isolated app; Stellar, Solana, Monad and Arc in ' +
+      'a shared app, whose users sign in with the Cosmos Pay Wallet. A sign-in ' +
+      'attaches a new wallet only on these, and the identity token lists only the ' +
+      'wallets on these. Omitted on create: Stellar, as wherever a request names no ' +
+      'chain. A chain removed later keeps its users’ wallets and backups, and only ' +
+      'hides them from the app.',
   })
   @IsOptional()
   @IsArray()
   @ArrayMinSize(1)
   @ArrayUnique()
-  @IsIn(CHAINS, { each: true })
-  chains?: Chain[];
+  @IsIn(WALLET_CHAINS, { each: true })
+  chains?: WalletChain[];
 
   @ApiPropertyOptional({
     example:

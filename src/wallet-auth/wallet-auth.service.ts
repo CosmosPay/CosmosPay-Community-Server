@@ -8,9 +8,12 @@ import {
 } from '@generated/prisma/client';
 import { Keypair } from '@stellar/stellar-sdk';
 import { AppConfig, type StellarNetwork } from '@/config/configuration';
-import { normalizeAddress } from '@/chains/chain-address';
-import { type Chain, DEFAULT_CHAIN } from '@/chains/chains.constants';
-import { verifyMessageSignature } from '@/chains/message-signature';
+import { DEFAULT_CHAIN } from '@/chains/chains.constants';
+import {
+  normalizeWalletAddress,
+  type WalletChain,
+} from '@/chains/wallet-chains';
+import { verifyWalletMessage } from '@/chains/wallet-message-signature';
 import { ApiError, ApiErrorCode } from '@/common/errors/api-error';
 import { OidcService } from '@/common/oidc/oidc.service';
 import { isReturnUrlAllowed, returnRedirectUrl } from '@/common/return-url';
@@ -59,6 +62,7 @@ import {
   PROVIDER_WIRE,
   addressesMessage,
   addressesRefusal,
+  walletChainRefusal,
   appSessionMessage,
   authorizationUrl,
   sourceFlowUrl,
@@ -1096,7 +1100,7 @@ export class WalletAuthService {
         'The signed timestamp is outside the accepted window.',
       );
     }
-    const { chain, address } = accountOf(dto);
+    const { chain, address } = accountOf(dto, app);
     const message = finishMessage(
       identity.email,
       address,
@@ -1273,7 +1277,7 @@ export class WalletAuthService {
         'That is not a backup box this service will keep.',
       );
     }
-    const { chain, address } = accountOf(dto);
+    const { chain, address } = accountOf(dto, app);
     const message = backupMessage(
       address,
       dto.box,
@@ -1351,13 +1355,17 @@ export class WalletAuthService {
       );
     }
     const chain = dto.chain ?? DEFAULT_CHAIN;
-    const account = normalizeAddress(chain, dto.account);
+    const account = normalizeWalletAddress(chain, dto.account);
     const entries = dto.addresses.map((entry) => ({
       chain: entry.chain,
-      address: normalizeAddress(entry.chain, entry.address),
+      address: normalizeWalletAddress(entry.chain, entry.address),
       signature: entry.signature,
     }));
-    const refusal = addressesRefusal({ chain, address: account }, entries);
+    const refusal =
+      [chain, ...entries.map((e) => e.chain)]
+        .map((c) => walletChainRefusal(c, app?.id ?? null))
+        .find((r) => r !== null) ??
+      addressesRefusal({ chain, address: account }, entries);
     if (refusal) {
       throw ApiError.badRequest(ApiErrorCode.ValidationFailed, refusal);
     }
@@ -1397,7 +1405,7 @@ export class WalletAuthService {
             entry.signature,
             dto.network,
           ))
-        : verifyMessageSignature(
+        : verifyWalletMessage(
             entry.chain,
             entry.address,
             message,
@@ -1469,7 +1477,7 @@ export class WalletAuthService {
         'The signed timestamp is outside the accepted window.',
       );
     }
-    const { chain, address } = accountOf(dto);
+    const { chain, address } = accountOf(dto, app);
     const message = appSessionMessage(app.id, address, dto.signedAt, chain);
     if (
       !(await this.signedForAccount(
@@ -1708,17 +1716,17 @@ export class WalletAuthService {
    * key count on a ledger whose account does not list it.
    */
   private async signedForAccount(
-    chain: Chain,
+    chain: WalletChain,
     address: string,
     message: string,
     signature: string,
     network?: StellarNetwork,
   ): Promise<boolean> {
-    // Solana, Monad and Arc accounts are their key: no signer set to consult, and
-    // no network call. Each chain's wallets sign the way `message-signature`
-    // describes.
+    // Every other chain's account is its key, or a hash of it the signature
+    // carries: no signer set to consult, and no network call. Each chain's
+    // wallets sign the way `wallet-message-signature` describes.
     if (chain !== 'stellar') {
-      return verifyMessageSignature(chain, address, message, signature);
+      return verifyWalletMessage(chain, address, message, signature);
     }
     if (verifyWalletSignature(address, message, signature)) return true;
     if (!isStellarAddress(address)) return false;
@@ -1997,17 +2005,25 @@ export type { ProviderIdentity };
 
 /**
  * The account a sign-in or backup request names, on its chain and in the
- * chain's stored spelling (EIP-55 on Monad). `stellarAddress` is the field's
- * original name and means Stellar; a request that sends it with another chain,
- * or sends both fields with two different accounts, is refused rather than
- * guessed at.
+ * chain's stored spelling (EIP-55 on the EVM networks). `stellarAddress` is the
+ * field's original name and means Stellar; a request that sends it with another
+ * chain, or sends both fields with two different accounts, is refused rather
+ * than guessed at, and so is a chain the realm holds no wallets on
+ * (`walletChainRefusal`: past the four `CHAINS`, apps only).
  */
-function accountOf(dto: {
-  chain?: Chain;
-  address?: string;
-  stellarAddress?: string;
-}): { chain: Chain; address: string } {
+function accountOf(
+  dto: {
+    chain?: WalletChain;
+    address?: string;
+    stellarAddress?: string;
+  },
+  app: { id: string } | null,
+): { chain: WalletChain; address: string } {
   const chain = dto.chain ?? DEFAULT_CHAIN;
+  const refusal = walletChainRefusal(chain, app?.id ?? null);
+  if (refusal) {
+    throw ApiError.badRequest(ApiErrorCode.ValidationFailed, refusal);
+  }
   if (dto.stellarAddress !== undefined) {
     if (
       chain !== 'stellar' ||
@@ -2027,5 +2043,5 @@ function accountOf(dto: {
       'address is required',
     );
   }
-  return { chain, address: normalizeAddress(chain, dto.address) };
+  return { chain, address: normalizeWalletAddress(chain, dto.address) };
 }

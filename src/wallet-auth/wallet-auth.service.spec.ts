@@ -5,6 +5,10 @@ import { keccak_256 } from '@noble/hashes/sha3.js';
 import { encodeBase58, toChecksumAddress } from '@/chains/chain-address';
 import type { Chain } from '@/chains/chains.constants';
 import { eip191Digest } from '@/chains/message-signature';
+import {
+  utxoAddressesOf,
+  utxoMessageDigest,
+} from '@/chains/utxo-message-signature';
 import { ConfigService } from '@nestjs/config';
 import {
   WalletAuthHandshakeStatus,
@@ -1933,6 +1937,81 @@ describe('WalletAuthService', () => {
         await expect(
           service.finish(appSession(), solanaBody(), FROM_APP),
         ).resolves.toMatchObject({ status: 'ready', account: 'linked' });
+      });
+
+      // A Bitcoin wallet, signing as Bitcoin wallets sign a message (BIP-137).
+      const btcKey = secp256k1.utils.randomSecretKey();
+      const btcAddress = utxoAddressesOf(
+        'btc',
+        secp256k1.getPublicKey(btcKey, true),
+      )[0];
+      const btcBody = (app: string | null) => {
+        const message = finishMessage(EMAIL, btcAddress, SIGNED_AT, 'btc', app);
+        const sig = secp256k1.sign(
+          utxoMessageDigest('btc', Buffer.from(message)),
+          btcKey,
+          { prehash: false, format: 'recovered' },
+        );
+        return {
+          chain: 'btc' as const,
+          address: btcAddress,
+          signedAt: SIGNED_AT,
+          // Header 31 + recovery id: a compressed key's P2PKH address.
+          signature: Buffer.concat([
+            Buffer.from([31 + sig[0]]),
+            Buffer.from(sig.subarray(1)),
+          ]).toString('base64'),
+        };
+      };
+
+      it('attaches a wallet on any network the app offers, here Bitcoin', async () => {
+        const { service, prisma, walletApps } = inApp();
+        walletApps.resolveForSignIn.mockResolvedValue({
+          ...APP,
+          chains: ['stellar', 'btc'],
+        });
+        prisma.walletAccount.findUnique.mockResolvedValue(null);
+        prisma.walletAccount.upsert.mockResolvedValue({
+          id: 'acc_1',
+          email: EMAIL,
+          name: 'Ada',
+          avatar: null,
+          method: WalletAuthMethod.GOOGLE,
+          chain: 'btc',
+          address: btcAddress,
+        });
+        await expect(
+          service.finish(appSession(), btcBody(APP_ID), FROM_APP),
+        ).resolves.toMatchObject({ status: 'ready', account: 'created' });
+        expect(
+          prisma.walletAccount.upsert.mock.calls[0][0].create,
+        ).toMatchObject({ realm: APP_ID, chain: 'btc', address: btcAddress });
+      });
+
+      it('refuses a Bitcoin signature made for another app', async () => {
+        const { service, prisma, walletApps } = inApp();
+        walletApps.resolveForSignIn.mockResolvedValue({
+          ...APP,
+          chains: ['btc'],
+        });
+        prisma.walletAccount.findUnique.mockResolvedValue(null);
+        await expect(
+          service.finish(
+            appSession(),
+            btcBody('app_ffffffffffffffffffffffff'),
+            FROM_APP,
+          ),
+        ).rejects.toMatchObject({ code: ApiErrorCode.WalletSignatureInvalid });
+        expect(prisma.walletAccount.upsert).not.toHaveBeenCalled();
+      });
+
+      it('refuses a wallet past the four chains in the Cosmos Pay Wallet', async () => {
+        const { service, prisma } = makeService();
+        await expect(
+          service.finish(cosmosSession(), btcBody(null)),
+        ).rejects.toMatchObject({ code: ApiErrorCode.ValidationFailed });
+        expect(prisma.walletAccount.findUnique).not.toHaveBeenCalled();
+        expect(prisma.walletAccount.upsert).not.toHaveBeenCalled();
       });
     });
 

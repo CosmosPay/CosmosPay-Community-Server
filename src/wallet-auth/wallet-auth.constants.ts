@@ -387,12 +387,32 @@ export const BACKUP_AT_REST_KEY_BYTES = 32;
 export const BACKUP_AT_REST_IV_BYTES = 12;
 
 /**
- * Longest signature a sign-in or backup request may carry: a 65-byte EVM
- * signature in 0x-hex is 132 characters, the longest of the three encodings
- * accepted (base64 ed25519 is 88, base58 up to 88). Bounded so the verifier
- * never decodes a megabyte of junk on a route the shared key reaches.
+ * Longest signature a sign-in or backup request may carry. The longest form
+ * accepted is a secp256k1 XRP Ledger key with its DER signature
+ * (`<66 hex>:<up to 144 hex>`, 211 characters); a Starknet key and signature is
+ * 195, an EVM signature in 0x-hex 132, base64 Ed25519 88 (see
+ * `wallet-message-signature`). Bounded so the verifier never decodes a megabyte
+ * of junk on a route the shared key reaches.
  */
-export const WALLET_SIGNATURE_MAX_CHARS = 200;
+export const WALLET_SIGNATURE_MAX_CHARS = 256;
+
+/**
+ * How a wallet on each chain signs a challenge, for the API reference: the
+ * format its own wallets produce, as `wallet-message-signature` checks it. One
+ * sentence shared by every wallet route that names a chain.
+ */
+export const WALLET_CHAIN_SIGNING =
+  'Stellar, Solana and Fogo sign the challenge with ed25519 over its UTF-8 bytes ' +
+  '(base64 or base58); Monad, Arc and the other EVM networks with EIP-191 ' +
+  '`personal_sign` (0x-hex); Bitcoin, Litecoin, Dogecoin, Bitcoin Cash, Dash and ' +
+  'Zcash with a BIP-137 signed message (base64; legacy, P2SH-SegWit and native ' +
+  'SegWit addresses); Tron with TIP-191 (`signMessageV2`, 0x-hex); Sui with a ' +
+  'personal message (its serialized signature, base64); NEAR implicit accounts ' +
+  'with ed25519 over the bytes (base64, base58 or hex). On the XRP Ledger, Aptos, ' +
+  'Movement, Cardano, TON ' +
+  '(wallet v4r2 or v5r1) and Starknet (the standard account of the key, deployed or not), whose ' +
+  'address is a hash of the key, the signature is `<public key hex>:<signature hex>`. ' +
+  'Chains past Stellar, Solana, Monad and Arc only in an isolated wallet app.';
 
 /**
  * The header a wallet app's pages send its app id in (`X-Cosmos-App`), on every

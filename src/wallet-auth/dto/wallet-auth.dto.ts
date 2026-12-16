@@ -16,14 +16,15 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { CHAINS, type Chain } from '@/chains/chains.constants';
+import { WALLET_CHAINS, type WalletChain } from '@/chains/wallet-chains';
 import type { StellarNetwork } from '@/config/configuration';
-import { IsChainAddress } from '@/common/validators/is-chain-address.validator';
+import { IsWalletChainAddress } from '@/common/validators/is-wallet-chain-address.validator';
 import {
   AUTHENTIK_SOURCE_SLUG,
   BACKUP_BOX_MAX_CHARS,
   RETURN_URL_MAX_CHARS,
   WALLET_ADDRESSES_MAX_ENTRIES,
+  WALLET_CHAIN_SIGNING,
   WALLET_SIGNATURE_MAX_CHARS,
 } from '@/wallet-auth/wallet-auth.constants';
 
@@ -238,26 +239,26 @@ export class FinishWalletSignInDto {
   // The ACCOUNT this identity is attached to. Not necessarily the key that
   // signs: a recovered Stellar account keeps its address and changes its signer.
   @ApiPropertyOptional({
-    enum: CHAINS,
+    enum: WALLET_CHAINS,
     default: 'stellar',
     description:
-      'Chain the account is on. Omit for Stellar. Solana signs the challenge ' +
-      'with ed25519 over its UTF-8 bytes; Monad and Arc with EIP-191 `personal_sign`.',
+      'Chain the account is on. Omit for Stellar. ' + WALLET_CHAIN_SIGNING,
   })
   @IsOptional()
-  @IsIn(CHAINS)
-  chain?: Chain;
+  @IsIn(WALLET_CHAINS)
+  chain?: WalletChain;
 
   @ApiPropertyOptional({
     description:
-      'The account on `chain`: Stellar G…, Solana base58, Monad and Arc 0x…. Send this ' +
+      'The account on `chain`, in that network’s own address form (Stellar G…, ' +
+      'Solana base58, 0x… on the EVM networks, bc1… or 1… on Bitcoin). Send this ' +
       'or `stellarAddress`, not both.',
     example: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
   })
   @ValidateIf(
     (o: { stellarAddress?: string }) => o.stellarAddress === undefined,
   )
-  @IsChainAddress('chain')
+  @IsWalletChainAddress('chain')
   address?: string;
 
   @ApiPropertyOptional({
@@ -326,26 +327,26 @@ export class FinishWalletSignInDto {
 })
 export class ReplaceWalletBackupDto {
   @ApiPropertyOptional({
-    enum: CHAINS,
+    enum: WALLET_CHAINS,
     default: 'stellar',
     description:
-      'Chain the account is on. Omit for Stellar. Solana signs the challenge ' +
-      'with ed25519 over its UTF-8 bytes; Monad and Arc with EIP-191 `personal_sign`.',
+      'Chain the account is on. Omit for Stellar. ' + WALLET_CHAIN_SIGNING,
   })
   @IsOptional()
-  @IsIn(CHAINS)
-  chain?: Chain;
+  @IsIn(WALLET_CHAINS)
+  chain?: WalletChain;
 
   @ApiPropertyOptional({
     description:
-      'The account on `chain`: Stellar G…, Solana base58, Monad and Arc 0x…. Send this ' +
+      'The account on `chain`, in that network’s own address form (Stellar G…, ' +
+      'Solana base58, 0x… on the EVM networks, bc1… or 1… on Bitcoin). Send this ' +
       'or `stellarAddress`, not both.',
     example: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
   })
   @ValidateIf(
     (o: { stellarAddress?: string }) => o.stellarAddress === undefined,
   )
-  @IsChainAddress('chain')
+  @IsWalletChainAddress('chain')
   address?: string;
 
   @ApiPropertyOptional({
@@ -396,20 +397,23 @@ export class ReplaceWalletBackupDto {
 })
 export class WalletAddressEntryDto {
   @ApiProperty({
-    enum: CHAINS,
+    enum: WALLET_CHAINS,
     example: 'solana',
-    description: 'The chain this address is on.',
+    description:
+      'The chain this address is on. Chains past Stellar, Solana, Monad and Arc ' +
+      'only in an isolated wallet app.',
   })
-  @IsIn(CHAINS)
-  chain!: Chain;
+  @IsIn(WALLET_CHAINS)
+  chain!: WalletChain;
 
   @ApiProperty({
     description:
       'The wallet’s address on `chain`, derived from the same seed as the account: ' +
-      'Stellar G…, Solana base58, Monad and Arc 0x… (stored in its EIP-55 spelling).',
+      'Stellar G…, Solana base58, 0x… on the EVM networks (stored in its EIP-55 ' +
+      'spelling), and each other network’s own address form.',
     example: '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV',
   })
-  @IsChainAddress('chain')
+  @IsWalletChainAddress('chain')
   address!: string;
 
   @ApiProperty({
@@ -432,22 +436,21 @@ export class WalletAddressEntryDto {
 })
 export class ReplaceWalletAddressesDto {
   @ApiPropertyOptional({
-    enum: CHAINS,
+    enum: WALLET_CHAINS,
     default: 'stellar',
     description:
-      'Chain the account is on. Omit for Stellar. Solana signs the challenge ' +
-      'with ed25519 over its UTF-8 bytes; Monad and Arc with EIP-191 `personal_sign`.',
+      'Chain the account is on. Omit for Stellar. ' + WALLET_CHAIN_SIGNING,
   })
   @IsOptional()
-  @IsIn(CHAINS)
-  chain?: Chain;
+  @IsIn(WALLET_CHAINS)
+  chain?: WalletChain;
 
   @ApiProperty({
     description:
-      'The account’s sign-in address on `chain`: Stellar G…, Solana base58, Monad and Arc 0x….',
+      'The account’s sign-in address on `chain`, in that network’s own address form.',
     example: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
   })
-  @IsChainAddress('chain')
+  @IsWalletChainAddress('chain')
   account!: string;
 
   @ApiProperty({
@@ -497,22 +500,22 @@ export class ReplaceWalletAddressesDto {
 })
 export class RenewWalletAppTokenDto {
   @ApiPropertyOptional({
-    enum: CHAINS,
+    enum: WALLET_CHAINS,
     default: 'stellar',
     description:
-      'Chain of the wallet that signs. Omit for Stellar. Solana signs the challenge ' +
-      'with ed25519 over its UTF-8 bytes; Monad and Arc with EIP-191 `personal_sign`.',
+      'Chain of the wallet that signs. Omit for Stellar. ' +
+      WALLET_CHAIN_SIGNING,
   })
   @IsOptional()
-  @IsIn(CHAINS)
-  chain?: Chain;
+  @IsIn(WALLET_CHAINS)
+  chain?: WalletChain;
 
   @ApiProperty({
     description:
       'The wallet on `chain`: the account’s own address or one it backed up in this app.',
     example: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
   })
-  @IsChainAddress('chain')
+  @IsWalletChainAddress('chain')
   address!: string;
 
   @ApiProperty({

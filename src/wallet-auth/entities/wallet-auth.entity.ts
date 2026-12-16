@@ -1,4 +1,4 @@
-import { CHAINS } from '@/chains/chains.constants';
+import { WALLET_CHAINS } from '@/chains/wallet-chains';
 import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger';
 
 /*
@@ -78,7 +78,7 @@ export class WalletAuthProvidersEntity {
   mfaSettingsUrl!: string | null;
 
   @ApiPropertyOptional({
-    enum: CHAINS,
+    enum: WALLET_CHAINS,
     isArray: true,
     example: ['stellar', 'solana'],
     description:
@@ -175,14 +175,14 @@ class WalletAuthIdentityEntity {
 })
 class WalletBackupEntity {
   @ApiProperty({
-    enum: CHAINS,
+    enum: WALLET_CHAINS,
     example: 'stellar',
     description: 'The chain of the backed-up account.',
   })
   chain!: string;
   @ApiProperty({
     description:
-      'The account this box restores to, on `chain` (Stellar G…, Solana base58, Monad and Arc 0x…).',
+      'The account this box restores to, on `chain` (in that network’s own address form).',
   })
   address!: string;
   @ApiProperty({
@@ -436,14 +436,14 @@ export class WalletAppTokenEntity {
 export class WalletBackupUpdatedEntity {
   @ApiProperty({ enum: ['ok'], description: 'Always `ok`.' }) status!: string;
   @ApiProperty({
-    enum: CHAINS,
+    enum: WALLET_CHAINS,
     example: 'stellar',
     description: 'The chain of the account whose box was replaced.',
   })
   chain!: string;
   @ApiProperty({
     description:
-      'The account whose box was replaced, on `chain` (Stellar G…, Solana base58, Monad and Arc 0x…).',
+      'The account whose box was replaced, on `chain` (in that network’s own address form).',
   })
   address!: string;
   @ApiProperty({
