@@ -791,11 +791,7 @@ export class WalletAuthService {
     // collects it. Only the inbox answers "who opened the sign-in". And an email
     // the provider never confirmed is not proven at all until the inbox answers.
     if (account || dto.purpose === 'recovery' || !handshake.emailVerified) {
-      const sent = await this.mintLoginCode(
-        identity,
-        handshake.idToken,
-        app?.name ?? null,
-      );
+      const sent = await this.mintLoginCode(identity, handshake.idToken, app);
       return {
         status: 'verify_email' as const,
         claimToken: sent.claimToken,
@@ -837,7 +833,7 @@ export class WalletAuthService {
         app: app?.id ?? null,
       },
       null,
-      app?.name ?? null,
+      app,
     );
     return {
       claimToken: sent.claimToken,
@@ -895,7 +891,7 @@ export class WalletAuthService {
   private async mintLoginCode(
     identity: WalletAuthIdentity,
     idToken: string | null = null,
-    appName: string | null = null,
+    app: SignInApp | null = null,
   ) {
     const claimToken = randomToken();
     const code = sixDigitCode();
@@ -916,13 +912,7 @@ export class WalletAuthService {
       },
     });
 
-    await this.deliverCode(
-      identity.email,
-      identity.name,
-      code,
-      expiresAt,
-      appName,
-    );
+    await this.deliverCode(identity.email, identity.name, code, expiresAt, app);
 
     return {
       claimToken,
@@ -1936,7 +1926,7 @@ export class WalletAuthService {
     name: string | null,
     code: string,
     expiresAt: Date,
-    appName: string | null = null,
+    app: SignInApp | null = null,
   ): Promise<void> {
     if (!this.mailer.configured) {
       throw ApiError.unavailable(
@@ -1948,7 +1938,8 @@ export class WalletAuthService {
       name: fallbackName(email, name),
       code,
       minutes: minutesUntil(expiresAt),
-      appName,
+      appName: app?.name ?? null,
+      appLogoUrl: app?.emailLogoUrl ?? null,
     });
     try {
       await this.mailer.send({ to: email, ...msg });

@@ -7,6 +7,7 @@ import {
   WALLET_APP_ID_BYTES,
   WALLET_APP_ID_PREFIX,
   WALLET_APP_ID_RE,
+  WALLET_APP_LOGO_URL_MAX_CHARS,
   WALLET_APP_LOOPBACK_HOSTS,
   WALLET_APP_METHODS,
   WALLET_APP_OAUTH_METHODS,
@@ -87,6 +88,35 @@ export function originAllowed(
 ): boolean {
   if (!origin || origin === 'null') return false;
   return allowed.includes(origin);
+}
+
+/**
+ * The logo the sign-in code email may show beside the app's name, or null for the
+ * name alone.
+ *
+ * Nobody reviews an isolated app's logo, and the email goes out under Cosmos Pay's
+ * domain, so the image has to come from a domain that proved it belongs to the app:
+ * `verifiedOrigin`, whose `WALLET_APP_LOGO_PROOF_PATH` named the app when the logo
+ * was saved (`WalletAppLogoProof`, product owner 2026-12-16). Never an origin from
+ * `allowedOrigins`: a developer may type any domain there, a bank's included. A logo
+ * anywhere else stays on the developer platform. A remote image still tells its host
+ * when the email is opened; on a proven domain that host is the app the person asked
+ * to sign in to, never a third party.
+ */
+export function mailableLogoUrl(
+  logoUrl: string | null | undefined,
+  verifiedOrigin: string | null | undefined,
+): string | null {
+  if (!logoUrl || !verifiedOrigin) return null;
+  if (logoUrl.length > WALLET_APP_LOGO_URL_MAX_CHARS) return null;
+  let url: URL;
+  try {
+    url = new URL(logoUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) return null;
+  return url.origin === verifiedOrigin ? url.href : null;
 }
 
 /** Problems in a list of origins, one sentence each, or an empty list. */

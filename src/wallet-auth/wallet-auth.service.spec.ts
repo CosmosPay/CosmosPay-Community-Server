@@ -1474,6 +1474,7 @@ describe('WalletAuthService', () => {
     const APP = {
       id: APP_ID,
       name: 'Acme',
+      emailLogoUrl: null as string | null,
       methods: ['google', 'email', 'x'],
       // Its users hold Stellar wallets only.
       chains: ['stellar'],
@@ -1798,6 +1799,25 @@ describe('WalletAuthService', () => {
       });
       expect(mailer.send.mock.calls[0][0].subject).toBe(
         'Your Acme sign-in code',
+      );
+      expect(mailer.send.mock.calls[0][0].html).not.toContain(
+        'https://acme.example/logo.png',
+      );
+    });
+
+    it('puts the app’s logo beside its name when the app has one to mail', async () => {
+      const { service, prisma, mailer, walletApps } = inApp();
+      walletApps.resolveForSignIn.mockResolvedValue({
+        ...APP,
+        emailLogoUrl: 'https://acme.example/logo.png',
+      });
+      prisma.walletLoginCode.findFirst.mockResolvedValue(null);
+      prisma.walletAccount.findUnique.mockResolvedValue(null);
+
+      await service.startEmail({ email: EMAIL }, FROM_APP);
+
+      expect(mailer.send.mock.calls[0][0].html).toContain(
+        '<img src="https://acme.example/logo.png"',
       );
     });
 

@@ -1357,7 +1357,12 @@ API key pública compartilhada e `X-Cosmos-App: {appId}`.
   todas as portas que o operador tem, e nenhum app é enviado a um provedor OAuth
   direto: todo método OAuth passa por uma source do Authentik. `x` e `discord` são
   as sources do deploy (`WALLET_AUTH_OIDC_SOURCES`). O e-mail com o código nomeia o
-  app e diz que a Cosmos Pay fornece o login.
+  app e diz que a Cosmos Pay fornece o login. Ele mostra o logo do app ao lado do
+  nome só quando o domínio do logo prova que é do app: ele serve
+  `/.well-known/cosmos-pay.json` como `{ "walletApps": ["app_…"] }` com o id do app,
+  lido cada vez que o app é salvo com um logo (`logoInEmail` diz se passou). Ninguém
+  revisa um app isolado, e pôr um domínio em `allowedOrigins` não prova nada, então
+  qualquer outro logo fica só na plataforma de desenvolvedores.
 - **Google e GitHub são o login da Cosmos Pay, a menos que o app traga o
   seu próprio cliente.** Um app sem nada configurado faz o login dos seus
   usuários pelas sources de Google e GitHub do deploy, como com X e Discord,
@@ -3081,6 +3086,12 @@ serviço em `src/native-plugins/<slug>/`, ligados pela mesma lista
   grupo de rotas de plugin nativo que não exige API key.
 
 ## Atualização — mudanças incompatíveis e notas de deploy
+
+### Logos de wallet apps no email de login: uma migração e uma prova de domínio
+
+- **A migração `20261216150000_wallet_app_logo_proof`** adiciona duas colunas anuláveis a `wallet_app` (`logoVerifiedOrigin`, `logoVerifiedAt`); nada existente é reescrito. Rode `migrate deploy` antes que a nova build atenda.
+- **O email com o código de login pode mostrar o logo de um app ao lado do nome**, só quando o domínio do logo serve `/.well-known/cosmos-pay.json` com o id do app em `walletApps` e o app é salvo com esse logo (`PATCH /v1/wallet-apps/{id}` com `logoUrl`). O salvamento lê o arquivo como se chega a um webhook: só endereços públicos, sem redirecionamentos, no máximo 5 s e 16 KiB, e um arquivo que não pode ser lido só deixa o logo fora do email. Apps salvos antes disso não o mostram no email até serem salvos de novo.
+- **Novo campo de resposta `logoInEmail`** (booleano) em cada wallet app. Sem rotas, scopes ou códigos de erro novos.
 
 ### Wallet apps em todas as redes: sem migração
 

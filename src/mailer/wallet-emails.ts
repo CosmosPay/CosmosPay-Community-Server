@@ -5,6 +5,7 @@ import {
   type EmailFooter,
   eyebrow,
   heading,
+  markEyebrow,
   notice,
   paragraph,
   steps,
@@ -61,6 +62,11 @@ export function renderLoginCodeEmail(v: {
    * heard of Cosmos knows why the code came from it.
    */
   appName?: string | null;
+  /**
+   * The app's logo, shown beside its name. Only what `mailableLogoUrl` let through:
+   * https, on one of the app's origins.
+   */
+  appLogoUrl?: string | null;
 }): RenderedEmail {
   if (v.appName) return renderAppLoginCodeEmail({ ...v, appName: v.appName });
   const subject = 'Your Cosmos Pay Wallet sign-in code';
@@ -113,6 +119,7 @@ function renderAppLoginCodeEmail(v: {
   code: string;
   minutes: number;
   appName: string;
+  appLogoUrl?: string | null;
 }): RenderedEmail {
   const app = plain(v.appName);
   const subject = `Your ${v.appName} sign-in code`;
@@ -126,7 +133,7 @@ function renderAppLoginCodeEmail(v: {
         `You received this email because someone asked for a code to sign in to ${app} with this address. Sign-in for ${app} is provided by Cosmos Pay.`,
       ),
     },
-    eyebrow(v.appName) +
+    (v.appLogoUrl ? markEyebrow(v.appName, v.appLogoUrl) : eyebrow(v.appName)) +
       heading('Your sign-in code') +
       paragraph(
         `Hi ${plain(v.name)}, use this code to sign in to **${app}**.`,
