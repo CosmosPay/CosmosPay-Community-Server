@@ -2,6 +2,12 @@
 
 All notable changes to the Cosmos Pay Community Server are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org) by [git-cliff](https://git-cliff.org).
+## [1.23.0] - 2026-12-16
+
+### Features
+- Show the app's logo in the sign-in email from its own origin (4dc8771)
+- Mail an app's logo only from a domain that proves the app (7ddc1fa)
+
 ## [1.22.0] - 2026-12-16
 
 ### Features
