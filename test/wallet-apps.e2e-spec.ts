@@ -33,6 +33,7 @@ describe('Wallet apps (e2e)', () => {
     id: APP_ID,
     name: 'Acme',
     logoUrl: null,
+    logoVerifiedOrigin: null,
     mode: 'ISOLATED',
     allowedOrigins: ['https://acme.example'],
     returnUrls: [],

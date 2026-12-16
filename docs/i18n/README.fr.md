@@ -1381,7 +1381,13 @@ applications). Les pages de l’application appellent les mêmes routes
   application n’est jamais envoyée vers un fournisseur OAuth direct : chaque méthode
   OAuth passe par une source Authentik. `x` et `discord` sont les sources du
   déploiement (`WALLET_AUTH_OIDC_SOURCES`). L’e-mail du code nomme l’application et
-  indique que Cosmos Pay fournit la connexion.
+  indique que Cosmos Pay fournit la connexion. Il affiche le logo de l’application à
+  côté du nom seulement une fois que le domaine du logo prouve qu’il appartient à
+  l’application : il sert `/.well-known/cosmos-pay.json` sous la forme
+  `{ "walletApps": ["app_…"] }` avec l’identifiant de l’application, lu à chaque
+  enregistrement de l’application avec un logo (`logoInEmail` indique s’il a réussi).
+  Personne ne vérifie une application isolée, et un domaine dans `allowedOrigins` ne
+  prouve rien, donc tout autre logo reste sur la plateforme développeurs.
 - **Google et GitHub passent par la connexion de Cosmos Pay, sauf si l’application
   apporte son propre client.** Une application sans aucune configuration connecte
   ses utilisateurs via les sources Google et GitHub du déploiement, comme
@@ -3136,6 +3142,12 @@ plugins isolés.
   qui ne prend aucune clé API.
 
 ## Mise à niveau — changements incompatibles et notes de déploiement
+
+### Logos des applications de portefeuille dans l’e-mail de connexion : une migration et une preuve de domaine
+
+- **La migration `20261216150000_wallet_app_logo_proof`** ajoute deux colonnes nullables à `wallet_app` (`logoVerifiedOrigin`, `logoVerifiedAt`) ; rien d’existant n’est réécrit. Lancez `migrate deploy` avant que le nouveau build ne serve.
+- **L’e-mail du code de connexion peut afficher le logo d’une application à côté de son nom**, seulement une fois que le domaine du logo sert `/.well-known/cosmos-pay.json` avec l’identifiant de l’application dans `walletApps` et que l’application est enregistrée avec ce logo (`PATCH /v1/wallet-apps/{id}` avec `logoUrl`). L’enregistrement lit le fichier comme on atteint un webhook : adresses publiques seulement, aucune redirection, 5 s et 16 Kio au plus, et un fichier illisible laisse seulement le logo hors de l’e-mail. Les applications enregistrées avant cela n’en affichent pas dans l’e-mail tant qu’elles ne sont pas enregistrées à nouveau.
+- **Nouveau champ de réponse `logoInEmail`** (booléen) sur chaque application de portefeuille. Aucune nouvelle route, aucun nouveau scope ni code d’erreur.
 
 ### Applications de portefeuille sur tous les réseaux : sans migration
 

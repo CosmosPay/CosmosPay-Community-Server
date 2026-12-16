@@ -48,6 +48,40 @@ describe('wallet emails', () => {
     );
   });
 
+  it('shows a wallet app’s logo beside its name, and only when given one', () => {
+    const base = {
+      name: 'Ada',
+      code: '123456',
+      minutes: 10,
+      appName: 'Acme Rewards',
+    };
+    const plain = renderLoginCodeEmail(base);
+    const branded = renderLoginCodeEmail({
+      ...base,
+      appLogoUrl: 'https://acme.example/logo.png',
+    });
+    expect(plain.html).not.toContain('acme.example/logo.png');
+    expect(branded.html).toContain(
+      '<img src="https://acme.example/logo.png" width="28" height="28" alt=""',
+    );
+    expect(branded.html).toContain('Acme Rewards');
+    // The text part has no picture to show; it stays the same.
+    expect(branded.text).toBe(plain.text);
+    expect(branded.subject).toBe(plain.subject);
+  });
+
+  it('escapes the logo URL into its attribute', () => {
+    const msg = renderLoginCodeEmail({
+      name: 'Ada',
+      code: '123456',
+      minutes: 10,
+      appName: 'Acme',
+      appLogoUrl: 'https://acme.example/l.png?a="><script>x</script>',
+    });
+    expect(msg.html).not.toContain('"><script>');
+    expect(msg.html).toContain('&quot;&gt;&lt;script&gt;');
+  });
+
   it("escapes a wallet app's name and never lets it toggle bold", () => {
     const msg = renderLoginCodeEmail({
       name: 'Ada',

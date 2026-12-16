@@ -1402,6 +1402,12 @@ Die Seiten der App rufen dieselben Routen `/v1/wallet/auth/*` mit dem gemeinsame
   OAuth-Provider geschickt: Jede OAuth-Methode läuft über eine Authentik-Source. `x`
   und `discord` sind die Sources des Deployments (`WALLET_AUTH_OIDC_SOURCES`). Die
   Code-E-Mail nennt die App und sagt, dass Cosmos Pay die Anmeldung bereitstellt.
+  Das Logo der App zeigt sie neben dem Namen erst, wenn die Domain des Logos belegt,
+  dass sie zur App gehört: Sie liefert `/.well-known/cosmos-pay.json` als
+  `{ "walletApps": ["app_…"] }` mit der ID der App, gelesen bei jedem Speichern der
+  App mit einem Logo (`logoInEmail` sagt, ob es bestanden hat). Niemand prüft eine
+  isolierte App, und eine Domain in `allowedOrigins` belegt nichts, also bleibt
+  jedes andere Logo auf der Developer Platform.
 - **Google und GitHub sind die Anmeldung von Cosmos Pay, außer die App bringt
   ihren eigenen Client mit.** Eine App, bei der nichts eingerichtet ist, meldet
   ihre Nutzer über die Google- und GitHub-Sources des Deployments an, wie bei
@@ -3188,6 +3194,12 @@ eingeschaltet werden.
   einzige Routengruppe eines nativen Plugins, die keinen API-Key verlangt.
 
 ## Upgrade — Breaking Changes und Deploy-Hinweise
+
+### Logos von Wallet-Apps in der Anmelde-E-Mail: eine Migration und ein Domain-Nachweis
+
+- **Die Migration `20261216150000_wallet_app_logo_proof`** fügt `wallet_app` zwei nullable Spalten hinzu (`logoVerifiedOrigin`, `logoVerifiedAt`); nichts Bestehendes wird umgeschrieben. Führe `migrate deploy` aus, bevor der neue Build ausliefert.
+- **Die E-Mail mit dem Anmeldecode kann das Logo einer App neben ihrem Namen zeigen**, erst wenn die Domain des Logos `/.well-known/cosmos-pay.json` mit der ID der App in `walletApps` ausliefert und die App mit diesem Logo gespeichert wird (`PATCH /v1/wallet-apps/{id}` mit `logoUrl`). Das Speichern liest die Datei so, wie ein Webhook erreicht wird: nur öffentliche Adressen, keine Weiterleitung, höchstens 5 s und 16 KiB, und eine nicht lesbare Datei lässt nur das Logo aus der E-Mail weg. Vorher gespeicherte Apps zeigen keins in der E-Mail, bis sie erneut gespeichert werden.
+- **Neues Antwortfeld `logoInEmail`** (Boolean) an jeder Wallet-App. Keine neue Route, kein neuer Scope, kein neuer Fehlercode.
 
 ### Wallet-Apps auf jedem Netzwerk: keine Migration
 
