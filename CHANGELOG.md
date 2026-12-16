@@ -2,6 +2,12 @@
 
 All notable changes to the Cosmos Pay Community Server are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org) by [git-cliff](https://git-cliff.org).
+## [1.21.2] - 2026-12-16
+
+### Miscellaneous
+- Bump the minor-and-patch group with 8 updates (0361f88)
+- Bump helmet from 8.3.0 to 9.0.0 (05bc6b3)
+
 ## [1.21.1] - 2026-12-14
 
 ### Documentation
