@@ -689,6 +689,32 @@ export class WalletAuthService {
   }
 
   /**
+   * The app a sign-in is for, as the provider's pages show it: the Authentik flow
+   * the browser opens reads it by the `state` in its URL and puts the app's name
+   * and logo beside Cosmos's. Answers on the `state` alone, like the poll, and only
+   * with what is public anyway (`WalletAppsService.brandOf`), never anything about
+   * the person. `null` for the Cosmos Pay Wallet's own sign-ins, for a state that is
+   * unknown, past its deadline or no longer pending (the provider's pages all come
+   * before the callback), and for an app disabled since.
+   */
+  async signInApp(
+    state: string,
+  ): Promise<{ app: { name: string; logoUrl: string | null } | null }> {
+    const handshake = await this.prisma.walletAuthHandshake.findUnique({
+      where: { state },
+      select: { realm: true, status: true, expiresAt: true },
+    });
+    if (
+      !handshake ||
+      handshake.status !== WalletAuthHandshakeStatus.PENDING ||
+      handshake.expiresAt.getTime() < Date.now()
+    ) {
+      return { app: null };
+    }
+    return { app: await this.walletApps.brandOf(handshake.realm) };
+  }
+
+  /**
    * Redeem a handshake with the verifier the device kept.
    *
    * The fork that matters is at the end: a NEW email gets a session token here,

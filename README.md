@@ -483,6 +483,7 @@ Paths use the OpenAPI `{param}` form.
 | POST | `/v1/wallet/auth/oauth/authorize` | `payments:write` | ✓ |
 | GET | `/v1/wallet/auth/oauth/callback/{provider}` | none — `@Public()`, a browser redirect |  |
 | GET | `/v1/wallet/auth/oauth/session/{state}` | `payments:read` | ✓ |
+| GET | `/v1/wallet/auth/oauth/session/{state}/app` | `payments:read` | ✓ |
 | POST | `/v1/wallet/auth/oauth/claim` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/email/start` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/email/verify` | `payments:write` | ✓ |
@@ -1338,7 +1339,10 @@ and `X-Cosmos-App: {appId}`.
   `{ "walletApps": ["app_…"] }` with the app's id, read each time the app is saved
   with a logo (`logoInEmail` says whether it passed). Nobody reviews an isolated
   app, and listing a domain in `allowedOrigins` proves nothing, so any other logo
-  stays on the developer platform.
+  stays on the developer platform. The provider's pages show the app the same way:
+  the operator's Authentik theme reads it by the `state` in the flow's URL
+  (`GET /v1/wallet/auth/oauth/session/{state}/app`: the name, and the logo only on
+  those terms) and puts it beside Cosmos's.
 - **Google and GitHub are Cosmos Pay's sign-in unless the app brings its own client.**
   An app with nothing set up signs its users in through the deployment's Google and
   GitHub sources, as with X and Discord, so it works the moment it is created (in its
@@ -3008,6 +3012,11 @@ the service under `src/native-plugins/<slug>/`, switched on by the same
   are the one native plugin route group that takes no API key.
 
 ## Upgrading — breaking changes and deploy notes
+
+### Wallet apps on the provider's pages: a new read route
+
+- **New route `GET /v1/wallet/auth/oauth/session/{state}/app`** (`payments:read`, the shared public key may call it): the wallet app a pending OAuth sign-in is for, its name and its logo on the code email's terms (`app` is null otherwise). No migration, no new variable, and no existing response changes.
+- **The gateway needs nothing new**: it rides the wallet route (`/v1/wallet/*`, CORS for any origin). The operator's Authentik theme calls it from the flow page to show the app beside Cosmos; a theme that does not leaves the pages as they were.
 
 ### Wallet app logos in the sign-in email: a migration and a domain proof
 

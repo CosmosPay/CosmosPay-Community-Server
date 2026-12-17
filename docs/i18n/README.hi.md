@@ -479,6 +479,7 @@ Paths OpenAPI के `{param}` रूप में लिखे गए हैं
 | POST | `/v1/wallet/auth/oauth/authorize` | `payments:write` | ✓ |
 | GET | `/v1/wallet/auth/oauth/callback/{provider}` | none — `@Public()`, a browser redirect |  |
 | GET | `/v1/wallet/auth/oauth/session/{state}` | `payments:read` | ✓ |
+| GET | `/v1/wallet/auth/oauth/session/{state}/app` | `payments:read` | ✓ |
 | POST | `/v1/wallet/auth/oauth/claim` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/email/start` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/email/verify` | `payments:write` | ✓ |
@@ -1344,7 +1345,10 @@ apps हो सकते हैं)। App के pages वही `/v1/wallet/au
   id के साथ serve करता है, जिसे हर बार पढ़ा जाता है जब app logo के साथ save होता है
   (`logoInEmail` बताता है कि वह पास हुआ या नहीं)। isolated app को कोई review नहीं
   करता, और `allowedOrigins` में domain लिखना कुछ साबित नहीं करता, इसलिए कोई भी दूसरा
-  logo सिर्फ़ developer platform पर रहता है।
+  logo सिर्फ़ developer platform पर रहता है। Provider के pages app को उसी तरह दिखाते
+  हैं: operator की Authentik theme उसे flow के URL के `state` से पढ़ती है
+  (`GET /v1/wallet/auth/oauth/session/{state}/app`: नाम, और logo केवल उन्हीं शर्तों
+  पर) और उसे Cosmos के साथ रखती है।
 - **Google और GitHub Cosmos Pay का sign-in हैं, जब तक app अपना client न लाए।**
   जिस app में कुछ भी set up नहीं है, वह अपने users को deployment के Google और
   GitHub sources से sign in कराता है, जैसे X और Discord के साथ, इसलिए वह बनते ही
@@ -3013,6 +3017,11 @@ seal होती हैं और कभी लौटाई नहीं जा
   plugins का अकेला route group हैं जो कोई API key नहीं लेता।
 
 ## अपग्रेड — breaking changes और deploy नोट्स
+
+### Provider के pages पर wallet apps: एक नया read route
+
+- **नया route `GET /v1/wallet/auth/oauth/session/{state}/app`** (`payments:read`, shared public key इसे call कर सकती है): वह wallet app जिसका कोई pending OAuth sign-in है, उसका नाम और code email की शर्तों पर उसका logo (वरना `app` null है)। कोई migration नहीं, कोई नया variable नहीं, और कोई मौजूदा response नहीं बदलता।
+- **Gateway को कुछ नया नहीं चाहिए**: यह wallet route (`/v1/wallet/*`, किसी भी origin के लिए CORS) से चलता है। Operator की Authentik theme app को Cosmos के साथ दिखाने के लिए इसे flow page से call करती है; जो theme ऐसा नहीं करती, उसमें pages पहले जैसे रहते हैं।
 
 ### Sign-in email में wallet app logos: एक migration और एक domain proof
 
