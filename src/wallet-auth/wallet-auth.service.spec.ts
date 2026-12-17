@@ -159,6 +159,7 @@ function makeService(
   const walletApps = {
     resolveForSignIn: jest.fn().mockResolvedValue(null),
     returnUrlsOf: jest.fn().mockResolvedValue(null),
+    brandOf: jest.fn().mockResolvedValue(null),
     recordUser: jest.fn().mockResolvedValue({ id: 'appuser_1' }),
     issueIdentityToken: jest
       .fn()
@@ -433,6 +434,61 @@ describe('WalletAuthService', () => {
       const { service, prisma } = makeService();
       prisma.walletAuthHandshake.findUnique.mockResolvedValue(null);
       expect(await service.pollStatus('st')).toEqual({ status: 'expired' });
+    });
+  });
+
+  describe('signInApp', () => {
+    const BRAND = {
+      name: 'Acme',
+      logoUrl: 'https://acme.example/logo.png',
+    };
+
+    it('names the app of a pending handshake, by its realm', async () => {
+      const { service, prisma, walletApps } = makeService();
+      prisma.walletAuthHandshake.findUnique.mockResolvedValue({
+        realm: 'app_0123456789abcdef01234567',
+        status: WalletAuthHandshakeStatus.PENDING,
+        expiresAt: new Date(NOW + 60_000),
+      });
+      walletApps.brandOf.mockResolvedValue(BRAND);
+      expect(await service.signInApp('st')).toEqual({ app: BRAND });
+      expect(walletApps.brandOf).toHaveBeenCalledWith(
+        'app_0123456789abcdef01234567',
+      );
+      expect(prisma.walletAuthHandshake.findUnique).toHaveBeenCalledWith({
+        where: { state: 'st' },
+        select: { realm: true, status: true, expiresAt: true },
+      });
+    });
+
+    it('names no app for the Cosmos Pay Wallet’s own sign-in', async () => {
+      const { service, prisma } = makeService();
+      prisma.walletAuthHandshake.findUnique.mockResolvedValue({
+        realm: 'cosmos',
+        status: WalletAuthHandshakeStatus.PENDING,
+        expiresAt: new Date(NOW + 60_000),
+      });
+      expect(await service.signInApp('st')).toEqual({ app: null });
+    });
+
+    it('names no app for an unknown, expired or finished handshake', async () => {
+      const { service, prisma, walletApps } = makeService();
+      walletApps.brandOf.mockResolvedValue(BRAND);
+      prisma.walletAuthHandshake.findUnique.mockResolvedValue(null);
+      expect(await service.signInApp('st')).toEqual({ app: null });
+      prisma.walletAuthHandshake.findUnique.mockResolvedValue({
+        realm: 'app_0123456789abcdef01234567',
+        status: WalletAuthHandshakeStatus.PENDING,
+        expiresAt: new Date(NOW - 1),
+      });
+      expect(await service.signInApp('st')).toEqual({ app: null });
+      prisma.walletAuthHandshake.findUnique.mockResolvedValue({
+        realm: 'app_0123456789abcdef01234567',
+        status: WalletAuthHandshakeStatus.AUTHORIZED,
+        expiresAt: new Date(NOW + 60_000),
+      });
+      expect(await service.signInApp('st')).toEqual({ app: null });
+      expect(walletApps.brandOf).not.toHaveBeenCalled();
     });
   });
 

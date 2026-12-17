@@ -481,6 +481,7 @@ Les chemins utilisent la forme OpenAPI `{param}`.
 | POST | `/v1/wallet/auth/oauth/authorize` | `payments:write` | ✓ |
 | GET | `/v1/wallet/auth/oauth/callback/{provider}` | none — `@Public()`, a browser redirect |  |
 | GET | `/v1/wallet/auth/oauth/session/{state}` | `payments:read` | ✓ |
+| GET | `/v1/wallet/auth/oauth/session/{state}/app` | `payments:read` | ✓ |
 | POST | `/v1/wallet/auth/oauth/claim` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/email/start` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/email/verify` | `payments:write` | ✓ |
@@ -1387,7 +1388,11 @@ applications). Les pages de l’application appellent les mêmes routes
   `{ "walletApps": ["app_…"] }` avec l’identifiant de l’application, lu à chaque
   enregistrement de l’application avec un logo (`logoInEmail` indique s’il a réussi).
   Personne ne vérifie une application isolée, et un domaine dans `allowedOrigins` ne
-  prouve rien, donc tout autre logo reste sur la plateforme développeurs.
+  prouve rien, donc tout autre logo reste sur la plateforme développeurs. Les pages
+  du fournisseur affichent l’application de la même façon : le thème Authentik de
+  l’opérateur la lit par le `state` de l’URL du flux
+  (`GET /v1/wallet/auth/oauth/session/{state}/app` : le nom, et le logo seulement à
+  ces conditions) et la place à côté de Cosmos.
 - **Google et GitHub passent par la connexion de Cosmos Pay, sauf si l’application
   apporte son propre client.** Une application sans aucune configuration connecte
   ses utilisateurs via les sources Google et GitHub du déploiement, comme
@@ -3142,6 +3147,11 @@ plugins isolés.
   qui ne prend aucune clé API.
 
 ## Mise à niveau — changements incompatibles et notes de déploiement
+
+### Applications de portefeuille sur les pages du fournisseur : une nouvelle route de lecture
+
+- **Nouvelle route `GET /v1/wallet/auth/oauth/session/{state}/app`** (`payments:read`, la clé publique partagée peut l’appeler) : l’application de portefeuille d’une connexion OAuth en attente, son nom et son logo aux conditions de l’e-mail du code (sinon `app` vaut null). Aucune migration, aucune nouvelle variable, et aucune réponse existante ne change.
+- **La passerelle n’a besoin de rien de nouveau** : elle passe par la route du portefeuille (`/v1/wallet/*`, CORS pour toute origine). Le thème Authentik de l’opérateur l’appelle depuis la page du flux pour afficher l’application à côté de Cosmos ; un thème qui ne l’appelle pas laisse les pages telles quelles.
 
 ### Logos des applications de portefeuille dans l’e-mail de connexion : une migration et une preuve de domaine
 

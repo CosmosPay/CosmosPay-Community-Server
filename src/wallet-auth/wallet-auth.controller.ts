@@ -65,6 +65,7 @@ import {
   WalletAppTokenEntity,
   WalletAuthProvidersEntity,
   WalletAuthReadyEntity,
+  WalletAuthSignInAppEntity,
   WalletAuthStatusEntity,
   WalletAuthVerifyEmailEntity,
   WalletBackupUpdatedEntity,
@@ -321,6 +322,27 @@ export class WalletAuthController {
   @ApiOkResponse({ type: WalletAuthStatusEntity })
   pollStatus(@Param('state') state: string) {
     return this.walletAuth.pollStatus(state);
+  }
+
+  @Get('oauth/session/:state/app')
+  @AllowPublicKey()
+  @RequirePermissions('payments:read')
+  // The provider's page asks once per page; it shares the poll's budget.
+  @RateLimit(WALLET_AUTH_POLL_RATE_LIMIT)
+  @ApiOperation({
+    summary: 'The app a sign-in is for',
+    description:
+      'For the provider’s pages (the Authentik flow the browser opens): the wallet ' +
+      'app the `state` in their URL belongs to, so they can show its name and logo ' +
+      'beside Cosmos’s. Answers on the `state` alone, like the poll, and only with ' +
+      'what is public anyway: the logo only when its domain proved the app ' +
+      '(`/.well-known/cosmos-pay.json`), as the code email does. `app` is null ' +
+      'for the Cosmos Pay Wallet’s own sign-ins and once the handshake is no ' +
+      'longer pending.',
+  })
+  @ApiOkResponse({ type: WalletAuthSignInAppEntity })
+  signInApp(@Param('state') state: string) {
+    return this.walletAuth.signInApp(state);
   }
 
   @Post('oauth/claim')

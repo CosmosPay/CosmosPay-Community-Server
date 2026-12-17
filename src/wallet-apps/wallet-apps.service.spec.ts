@@ -812,6 +812,60 @@ describe('WalletAppsService', () => {
     });
   });
 
+  describe('brandOf', () => {
+    it('shows nothing of the Cosmos Pay Wallet’s own realm', async () => {
+      const { service, prisma } = makeService();
+      await expect(service.brandOf('cosmos')).resolves.toBeNull();
+      expect(prisma.walletApp.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('shows an active app’s name, and its logo only once its domain proved it', async () => {
+      const { service, prisma } = makeService();
+      prisma.walletApp.findUnique.mockResolvedValue(
+        appRow({ logoUrl: 'https://acme.example/logo.png' }),
+      );
+      await expect(service.brandOf(APP_ID)).resolves.toEqual({
+        name: 'Acme',
+        logoUrl: null,
+      });
+      prisma.walletApp.findUnique.mockResolvedValue(
+        appRow({
+          logoUrl: 'https://acme.example/logo.png',
+          logoVerifiedOrigin: 'https://acme.example',
+        }),
+      );
+      await expect(service.brandOf(APP_ID)).resolves.toEqual({
+        name: 'Acme',
+        logoUrl: 'https://acme.example/logo.png',
+      });
+    });
+
+    it('never shows a logo hosted on another origin than the proven one', async () => {
+      const { service, prisma } = makeService();
+      prisma.walletApp.findUnique.mockResolvedValue(
+        appRow({
+          logoUrl: 'https://cdn.elsewhere.example/logo.png',
+          logoVerifiedOrigin: 'https://acme.example',
+        }),
+      );
+      await expect(service.brandOf(APP_ID)).resolves.toEqual({
+        name: 'Acme',
+        logoUrl: null,
+      });
+    });
+
+    it('shows nothing of a disabled app or an id that is not one', async () => {
+      const { service, prisma } = makeService();
+      prisma.walletApp.findUnique.mockResolvedValue(
+        appRow({ status: WalletAppStatus.DISABLED }),
+      );
+      await expect(service.brandOf(APP_ID)).resolves.toBeNull();
+      prisma.walletApp.findUnique.mockClear();
+      await expect(service.brandOf('not-an-app')).resolves.toBeNull();
+      expect(prisma.walletApp.findUnique).not.toHaveBeenCalled();
+    });
+  });
+
   describe('identity tokens', () => {
     const account = {
       email: 'ada@example.com',
