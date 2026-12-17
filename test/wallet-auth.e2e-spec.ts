@@ -84,6 +84,7 @@ describe('Wallet sign-in guards (e2e)', () => {
       update: jest.fn().mockResolvedValue({}),
       upsert: jest.fn().mockResolvedValue({}),
     },
+    walletApp: { findUnique: jest.fn().mockResolvedValue(null) },
   };
 
   beforeAll(async () => {
@@ -454,6 +455,64 @@ describe('Wallet sign-in guards (e2e)', () => {
           .send({ ...signedBody(), email: 'ada@example.com' }),
       ).expect(400);
       expect(res.body.code).toBe('validation_failed');
+    });
+  });
+
+  describe('the app a sign-in is for', () => {
+    const STATE = 'a-state-the-provider-page-read-from-its-url';
+    const path = `/v1/wallet/auth/oauth/session/${STATE}/app`;
+    const APP_ID = 'app_0123456789abcdef01234567';
+
+    beforeEach(() => {
+      prismaMock.walletApp.findUnique.mockReset().mockResolvedValue(null);
+    });
+
+    it('admits the shared public key, which is all the provider page has', async () => {
+      const res = await asPublicKey(request(http()).get(path)).expect(200);
+      // Unknown state: no app, the same answer as the Cosmos Pay Wallet's own.
+      expect(res.body).toEqual({ app: null });
+      expect(prismaMock.walletAuthHandshake.findUnique).toHaveBeenCalledWith({
+        where: { state: STATE },
+        select: { realm: true, status: true, expiresAt: true },
+      });
+    });
+
+    it('names a pending sign-in’s app, with its logo only from the proven origin', async () => {
+      prismaMock.walletAuthHandshake.findUnique.mockResolvedValueOnce({
+        realm: APP_ID,
+        status: 'PENDING',
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      prismaMock.walletApp.findUnique.mockResolvedValueOnce({
+        name: 'Acme',
+        logoUrl: 'https://acme.example/logo.png',
+        logoVerifiedOrigin: 'https://acme.example',
+        status: 'ACTIVE',
+      });
+      const res = await asPublicKey(request(http()).get(path)).expect(200);
+      expect(res.body).toEqual({
+        app: { name: 'Acme', logoUrl: 'https://acme.example/logo.png' },
+      });
+    });
+
+    it('refuses a call that did not come through the gateway', async () => {
+      const res = await request(http())
+        .get(path)
+        .set('x-consumer-username', 'cosmos_public')
+        .expect(403);
+      expect(res.body.code).toBe('gateway_required');
+      expect(prismaMock.walletAuthHandshake.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('refuses a key without payments:read', async () => {
+      const res = await request(http())
+        .get(path)
+        .set('x-gateway-secret', SECRET)
+        .set('x-consumer-username', 'cosmos_public')
+        .set('x-consumer-role', 'public')
+        .set('x-consumer-permissions', 'payments:write')
+        .expect(403);
+      expect(res.body.code).toBe('insufficient_scope');
     });
   });
 });

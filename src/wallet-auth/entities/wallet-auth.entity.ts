@@ -142,6 +142,42 @@ export class WalletAuthStatusEntity {
 
 @ApiSchema({
   description:
+    'What a sign-in page may show of a wallet app: the name its developer gave it, and its logo when its domain proved it.',
+})
+export class WalletAuthAppBrandEntity {
+  @ApiProperty({
+    example: 'Rampear',
+    description:
+      'The app’s name, as its developer typed it on the developer platform. Not reviewed: render it as text.',
+  })
+  name!: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'https://rampear.example/brand/logo-512.png',
+    description:
+      'The app’s logo, on the same terms as the sign-in code email: an https image on an origin whose `/.well-known/cosmos-pay.json` lists the app in `walletApps`. Null otherwise, and then the page shows the name only.',
+  })
+  logoUrl!: string | null;
+}
+
+@ApiSchema({
+  description:
+    'The wallet app an OAuth sign-in handshake belongs to, for the provider’s pages to show.',
+})
+export class WalletAuthSignInAppEntity {
+  @ApiProperty({
+    type: WalletAuthAppBrandEntity,
+    nullable: true,
+    description:
+      'The app, or null: for the Cosmos Pay Wallet’s own sign-ins, for a state that is unknown, past its deadline or no longer pending, and for an app disabled since.',
+  })
+  app!: WalletAuthAppBrandEntity | null;
+}
+
+@ApiSchema({
+  description:
     'The identity a wallet sign-in proved: the email address and how it was proven.',
 })
 class WalletAuthIdentityEntity {

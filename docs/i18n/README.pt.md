@@ -483,6 +483,7 @@ console chega até ela. Os caminhos usam a forma `{param}` do OpenAPI.
 | POST | `/v1/wallet/auth/oauth/authorize` | `payments:write` | ✓ |
 | GET | `/v1/wallet/auth/oauth/callback/{provider}` | none — `@Public()`, a browser redirect |  |
 | GET | `/v1/wallet/auth/oauth/session/{state}` | `payments:read` | ✓ |
+| GET | `/v1/wallet/auth/oauth/session/{state}/app` | `payments:read` | ✓ |
 | POST | `/v1/wallet/auth/oauth/claim` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/email/start` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/email/verify` | `payments:write` | ✓ |
@@ -1362,7 +1363,10 @@ API key pública compartilhada e `X-Cosmos-App: {appId}`.
   `/.well-known/cosmos-pay.json` como `{ "walletApps": ["app_…"] }` com o id do app,
   lido cada vez que o app é salvo com um logo (`logoInEmail` diz se passou). Ninguém
   revisa um app isolado, e pôr um domínio em `allowedOrigins` não prova nada, então
-  qualquer outro logo fica só na plataforma de desenvolvedores.
+  qualquer outro logo fica só na plataforma de desenvolvedores. As páginas do
+  provedor mostram o app do mesmo jeito: o tema do Authentik do operador o lê pelo
+  `state` da URL do fluxo (`GET /v1/wallet/auth/oauth/session/{state}/app`: o nome,
+  e o logo só nesses termos) e o põe ao lado da Cosmos.
 - **Google e GitHub são o login da Cosmos Pay, a menos que o app traga o
   seu próprio cliente.** Um app sem nada configurado faz o login dos seus
   usuários pelas sources de Google e GitHub do deploy, como com X e Discord,
@@ -3086,6 +3090,11 @@ serviço em `src/native-plugins/<slug>/`, ligados pela mesma lista
   grupo de rotas de plugin nativo que não exige API key.
 
 ## Atualização — mudanças incompatíveis e notas de deploy
+
+### Wallet apps nas páginas do provedor: uma nova rota de leitura
+
+- **Nova rota `GET /v1/wallet/auth/oauth/session/{state}/app`** (`payments:read`, a chave pública compartilhada pode chamá-la): o wallet app de um login OAuth pendente, o nome e o logo nos termos do email com o código (senão `app` é null). Sem migração, sem variável nova, e nenhuma resposta existente muda.
+- **O gateway não precisa de nada novo**: ela passa pela rota da wallet (`/v1/wallet/*`, CORS para qualquer origem). O tema do Authentik do operador a chama da página do fluxo para mostrar o app ao lado da Cosmos; um tema que não a chama deixa as páginas como estavam.
 
 ### Logos de wallet apps no email de login: uma migração e uma prova de domínio
 

@@ -37,6 +37,7 @@ import {
   WalletAppSourcesService,
 } from '@/wallet-apps/wallet-app-sources.service';
 import {
+  appIdOfRealm,
   appKeySealAddress,
   distinct,
   isOauthMethod,
@@ -696,6 +697,35 @@ export class WalletAppsService {
         })
       : null;
     return app?.status === WalletAppStatus.ACTIVE ? app.returnUrls : [];
+  }
+
+  /**
+   * What the provider's pages may show of the app a sign-in is for: its name, and
+   * its logo only on the code email's terms (`mailableLogoUrl`: https, on the
+   * origin whose `/.well-known/cosmos-pay.json` lists the app). Null for the Cosmos
+   * Pay Wallet's own realm and for an app that is no longer active.
+   */
+  async brandOf(
+    realm: string,
+  ): Promise<{ name: string; logoUrl: string | null } | null> {
+    const id = appIdOfRealm(realm);
+    const app =
+      id && isWalletAppId(id)
+        ? await this.prisma.walletApp.findUnique({
+            where: { id },
+            select: {
+              name: true,
+              logoUrl: true,
+              logoVerifiedOrigin: true,
+              status: true,
+            },
+          })
+        : null;
+    if (app?.status !== WalletAppStatus.ACTIVE) return null;
+    return {
+      name: app.name,
+      logoUrl: mailableLogoUrl(app.logoUrl, app.logoVerifiedOrigin),
+    };
   }
 
   /**

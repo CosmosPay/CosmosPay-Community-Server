@@ -483,6 +483,7 @@ Konsolen-Backend erreicht sie. Pfade verwenden die OpenAPI-Form `{param}`.
 | POST | `/v1/wallet/auth/oauth/authorize` | `payments:write` | ✓ |
 | GET | `/v1/wallet/auth/oauth/callback/{provider}` | none — `@Public()`, a browser redirect |  |
 | GET | `/v1/wallet/auth/oauth/session/{state}` | `payments:read` | ✓ |
+| GET | `/v1/wallet/auth/oauth/session/{state}/app` | `payments:read` | ✓ |
 | POST | `/v1/wallet/auth/oauth/claim` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/email/start` | `payments:write` | ✓ |
 | POST | `/v1/wallet/auth/email/verify` | `payments:write` | ✓ |
@@ -1407,7 +1408,10 @@ Die Seiten der App rufen dieselben Routen `/v1/wallet/auth/*` mit dem gemeinsame
   `{ "walletApps": ["app_…"] }` mit der ID der App, gelesen bei jedem Speichern der
   App mit einem Logo (`logoInEmail` sagt, ob es bestanden hat). Niemand prüft eine
   isolierte App, und eine Domain in `allowedOrigins` belegt nichts, also bleibt
-  jedes andere Logo auf der Developer Platform.
+  jedes andere Logo auf der Developer Platform. Die Seiten des Anbieters zeigen die
+  App genauso: Das Authentik-Theme des Betreibers liest sie über den `state` in der
+  URL des Flows (`GET /v1/wallet/auth/oauth/session/{state}/app`: den Namen, und das
+  Logo nur unter diesen Bedingungen) und zeigt sie neben Cosmos.
 - **Google und GitHub sind die Anmeldung von Cosmos Pay, außer die App bringt
   ihren eigenen Client mit.** Eine App, bei der nichts eingerichtet ist, meldet
   ihre Nutzer über die Google- und GitHub-Sources des Deployments an, wie bei
@@ -3194,6 +3198,11 @@ eingeschaltet werden.
   einzige Routengruppe eines nativen Plugins, die keinen API-Key verlangt.
 
 ## Upgrade — Breaking Changes und Deploy-Hinweise
+
+### Wallet-Apps auf den Seiten des Anbieters: eine neue Leseroute
+
+- **Neue Route `GET /v1/wallet/auth/oauth/session/{state}/app`** (`payments:read`, der geteilte öffentliche Schlüssel darf sie aufrufen): die Wallet-App, zu der eine offene OAuth-Anmeldung gehört, ihr Name und ihr Logo zu den Bedingungen der Code-E-Mail (sonst ist `app` null). Keine Migration, keine neue Variable, und keine bestehende Antwort ändert sich.
+- **Das Gateway braucht nichts Neues**: Sie läuft über die Wallet-Route (`/v1/wallet/*`, CORS für jeden Origin). Das Authentik-Theme des Betreibers ruft sie von der Flow-Seite auf, um die App neben Cosmos zu zeigen; ein Theme, das das nicht tut, lässt die Seiten, wie sie waren.
 
 ### Logos von Wallet-Apps in der Anmelde-E-Mail: eine Migration und ein Domain-Nachweis
 
