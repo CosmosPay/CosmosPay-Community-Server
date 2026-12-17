@@ -113,7 +113,7 @@ describe('WalletAppSourcesService', () => {
   });
 
   describe('save', () => {
-    it('creates the source, its stage, its flow and the binding', async () => {
+    it('creates the source, its stage, its flow and the bindings, signing out first', async () => {
       const { fetchMock, calls } = fakeAuthentik();
       global.fetch = fetchMock as unknown as typeof fetch;
 
@@ -129,6 +129,8 @@ describe('WalletAppSourcesService', () => {
         '/sources/oauth/',
         '/stages/identification/',
         '/flows/instances/',
+        '/stages/user_logout/',
+        '/flows/bindings/',
         '/flows/bindings/',
       ]);
       expect(posts[0].body).toMatchObject({
@@ -153,7 +155,15 @@ describe('WalletAppSourcesService', () => {
         designation: 'authentication',
         authentication: 'none',
       });
-      expect(posts[3].body).toEqual({
+      // The shared logout stage, bound first: a browser still signed in to
+      // Authentik would get the account the person picks linked to its user.
+      expect(posts[3].body).toEqual({ name: 'cosmos-wallet-source-logout' });
+      expect(posts[4].body).toEqual({
+        target: 'pk-3',
+        stage: 'pk-4',
+        order: 0,
+      });
+      expect(posts[5].body).toEqual({
         target: 'pk-3',
         stage: 'pk-2',
         order: 10,
@@ -190,9 +200,64 @@ describe('WalletAppSourcesService', () => {
       ).toBeUndefined();
       // The flow that was missing is made, and bound to the stage that existed.
       expect(
-        calls.find((c) => c.path === '/flows/bindings/' && c.method === 'POST')
-          ?.body,
-      ).toMatchObject({ stage: 'stage-1' });
+        calls.find(
+          (c) =>
+            c.path === '/flows/bindings/' &&
+            c.method === 'POST' &&
+            c.body?.stage === 'stage-1',
+        )?.body,
+      ).toMatchObject({ order: 10 });
+    });
+
+    it('binds the logout stage to a flow made before it, reusing the shared stage', async () => {
+      const { fetchMock, calls } = fakeAuthentik({
+        [`/sources/oauth/${SLUG}/`]: { pk: 'src-1' },
+        [`/stages/identification/?name=cosmos-wallet-source-${SLUG}`]: {
+          pk: 'stage-1',
+        },
+        [`/flows/instances/wallet-source-${SLUG}/`]: { pk: 'flow-1' },
+        '/flows/bindings/?target=flow-1&stage=stage-1': { pk: 'binding-1' },
+        '/stages/user_logout/?name=cosmos-wallet-source-logout': {
+          pk: 'logout-1',
+        },
+      });
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      await makeService().save(APP_ID, 'google', {
+        clientId: 'gid',
+        clientSecret: 'gsecret',
+      });
+
+      expect(calls.filter((c) => c.method === 'POST')).toEqual([
+        {
+          method: 'POST',
+          path: '/flows/bindings/',
+          body: { target: 'flow-1', stage: 'logout-1', order: 0 },
+        },
+      ]);
+    });
+
+    it('creates nothing when every object and binding exists', async () => {
+      const { fetchMock, calls } = fakeAuthentik({
+        [`/sources/oauth/${SLUG}/`]: { pk: 'src-1' },
+        [`/stages/identification/?name=cosmos-wallet-source-${SLUG}`]: {
+          pk: 'stage-1',
+        },
+        [`/flows/instances/wallet-source-${SLUG}/`]: { pk: 'flow-1' },
+        '/flows/bindings/?target=flow-1&stage=stage-1': { pk: 'binding-1' },
+        '/stages/user_logout/?name=cosmos-wallet-source-logout': {
+          pk: 'logout-1',
+        },
+        '/flows/bindings/?target=flow-1&stage=logout-1': { pk: 'binding-2' },
+      });
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      await makeService().save(APP_ID, 'google', {
+        clientId: 'gid',
+        clientSecret: 'gsecret',
+      });
+
+      expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
     });
 
     it('answers a gateway error, never the secret, when Authentik refuses', async () => {
@@ -235,7 +300,7 @@ describe('WalletAppSourcesService', () => {
   });
 
   describe('remove', () => {
-    it('deletes the flow first, then the stage and the source', async () => {
+    it('deletes the flow first, then the stage and the source, never the shared logout stage', async () => {
       const { fetchMock, calls } = fakeAuthentik({
         [`/flows/instances/wallet-source-${SLUG}/`]: { pk: 'flow-1' },
         [`/stages/identification/?name=cosmos-wallet-source-${SLUG}`]: {
