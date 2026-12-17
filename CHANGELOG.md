@@ -2,6 +2,11 @@
 
 All notable changes to the Cosmos Pay Community Server are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org) by [git-cliff](https://git-cliff.org).
+## [1.24.0] - 2026-12-17
+
+### Features
+- Name a sign-in's app for the provider's pages (5e91e10)
+
 ## [1.23.0] - 2026-12-16
 
 ### Features
