@@ -213,6 +213,20 @@ export const AUTHENTIK_SOURCE_AUTHENTICATION_FLOW =
   'default-source-authentication';
 export const AUTHENTIK_SOURCE_ENROLLMENT_FLOW = 'default-source-enrollment';
 
+/**
+ * The logout stage every wallet source flow runs first, shared by all of them
+ * (`deploy/authentik/wallet-sign-in.yaml` creates it for the deployment's own
+ * Google and GitHub flows). Authentik LINKS the account a source returns to
+ * whoever the browser is signed in as, so a flow that started signed in would
+ * hand the app that person's identity, or answer 500 when they already have an
+ * account of that source linked. Never deleted with an app: other flows use it.
+ */
+export const AUTHENTIK_SOURCE_LOGOUT_STAGE = 'cosmos-wallet-source-logout';
+
+/** Where a source flow binds that stage: before its identification stage (10). */
+export const AUTHENTIK_SOURCE_LOGOUT_ORDER = 0;
+export const AUTHENTIK_SOURCE_IDENTIFICATION_ORDER = 10;
+
 /** How long one call to Authentik's API may take. */
 export const AUTHENTIK_API_TIMEOUT_MS = 10_000;
 

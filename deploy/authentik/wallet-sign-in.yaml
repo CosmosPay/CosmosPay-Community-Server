@@ -307,11 +307,25 @@ entries:
   # source listed there without its flow here opens a page that does not exist.
   # `email` is not an Authentik source but a flow of its own (section 6).
   #
+  # Each flow signs the browser out first (`cosmos-wallet-source-logout`, order
+  # 0). Authentik LINKS the account a source returns to whoever the browser is
+  # signed in as (any matching mode): a person signed in to the developer
+  # platform who picks another Google account in an app's sign-in would hand
+  # the app their platform identity, or get a 500 when that user already has a
+  # Google account linked (the (user, source) unique constraint). The wallet
+  # asks for a fresh sign-in anyway (`max_age`). `next` survives the logout: the
+  # flow executor writes it to the session again from the page's query.
+  #
   # Wallet apps never use these two sources: an app's Google or GitHub is the
   # developer's own OAuth client, and the community server creates its source,
   # stage and `wallet-source-wa-<app>-<method>` flow, in this same shape, through
   # Authentik's API (WALLET_AUTH_AUTHENTIK_API_TOKEN). They are not in this file:
   # applying it again leaves them alone.
+
+  - model: authentik_stages_user_logout.userlogoutstage
+    id: source-logout-stage
+    identifiers:
+      name: cosmos-wallet-source-logout
 
   - model: authentik_stages_identification.identificationstage
     id: source-google-stage
@@ -333,6 +347,13 @@ entries:
       title: Sign in with Google
       designation: authentication
       authentication: none
+
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf source-google-flow
+      stage: !KeyOf source-logout-stage
+    attrs:
+      order: 0
 
   - model: authentik_flows.flowstagebinding
     identifiers:
@@ -361,6 +382,13 @@ entries:
       title: Sign in with GitHub
       designation: authentication
       authentication: none
+
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf source-github-flow
+      stage: !KeyOf source-logout-stage
+    attrs:
+      order: 0
 
   - model: authentik_flows.flowstagebinding
     identifiers:

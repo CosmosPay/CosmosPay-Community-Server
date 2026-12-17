@@ -1377,7 +1377,7 @@ API key pública compartilhada e `X-Cosmos-App: {appId}`.
   source só para esse app com o seu flow `wallet-source-wa-<app>-<method>`; essa
   source encontra apenas os usuários que ela mesma inscreveu, nunca uma conta que por
   acaso tenha o mesmo e-mail. O segredo vai para o Authentik e nunca é armazenado nem
-  respondido aqui. `GET /v1/wallet-apps/{id}` responde o `clientId` de cada método e
+  respondido aqui. O flow primeiro encerra a sessão do Authentik no navegador (o stage `cosmos-wallet-source-logout`, compartilhado por todos os flows de sources da wallet): o Authentik vincula a conta que uma source devolve a quem estiver com a sessão aberta no navegador, então sem ele uma pessoa com sessão em outro serviço da Cosmos Pay entregaria essa identidade ao app. `GET /v1/wallet-apps/{id}` responde o `clientId` de cada método e
   o `redirectUri` a registrar no console do provedor (conhecido antes de o cliente
   ser salvo), e `DELETE /v1/wallet-apps/{id}/oauth/{method}` remove a source.
   Enquanto há um cliente salvo, o método usa esse cliente; sem um, usa a source do
@@ -3090,6 +3090,11 @@ serviço em `src/native-plugins/<slug>/`, ligados pela mesma lista
   grupo de rotas de plugin nativo que não exige API key.
 
 ## Atualização — mudanças incompatíveis e notas de deploy
+
+### Os flows de sources da wallet encerram a sessão primeiro: um passo no Authentik
+
+- **Vincule o stage User Logout `cosmos-wallet-source-logout` primeiro (order 0) em `wallet-source-google` e `wallet-source-github`**: importe de novo a seção 5 de `deploy/authentik/wallet-sign-in.yaml`, que cria o stage e os dois bindings e não muda mais nada. Sem ele, um navegador com sessão aberta no Authentik que escolhe uma conta do Google ou do GitHub que ninguém vinculou acaba com essa conta vinculada ao usuário da sessão: o app recebe a identidade desse usuário, ou o callback da source responde 500 quando esse usuário já tem uma conta dessa source.
+- **Os apps com cliente próprio** (`wallet-source-wa-<app>-<method>`) recebem o stage no próximo `PUT /v1/wallet-apps/{id}/oauth/{method}`. Nenhuma rota, resposta, migração ou variável muda.
 
 ### Wallet apps nas páginas do provedor: uma nova rota de leitura
 

@@ -1359,7 +1359,7 @@ apps हो सकते हैं)। App के pages वही `/v1/wallet/au
   `wallet-source-wa-<app>-<method>` है; वह केवल उन्हीं users को ढूँढता है जिन्हें
   उसने खुद enroll किया, कभी ऐसे account को नहीं जिसके पास संयोग से वही ईमेल हो।
   Secret Authentik को जाता है और यहाँ न कभी store होता है, न किसी जवाब में लौटता
-  है। `GET /v1/wallet-apps/{id}` हर method का `clientId` और provider के console में
+  है। Flow पहले browser को Authentik से sign out करता है (stage `cosmos-wallet-source-logout`, जिसे wallet के सभी source flows साझा करते हैं): Authentik किसी source से लौटे account को उसी user से link कर देता है जो browser में signed in है, इसलिए इसके बिना किसी दूसरी Cosmos Pay सेवा में signed in व्यक्ति app को अपनी वही identity दे देता। `GET /v1/wallet-apps/{id}` हर method का `clientId` और provider के console में
   register करने के लिए `redirectUri` देता है (जो client save होने से पहले ही पता
   होता है), और `DELETE /v1/wallet-apps/{id}/oauth/{method}` source हटा देता
   है। जब तक कोई client save रहता है, method उसी का उपयोग करता है; उसके बिना
@@ -3017,6 +3017,11 @@ seal होती हैं और कभी लौटाई नहीं जा
   plugins का अकेला route group हैं जो कोई API key नहीं लेता।
 
 ## अपग्रेड — breaking changes और deploy नोट्स
+
+### Wallet के source flows पहले sign out करते हैं: Authentik में एक कदम
+
+- **User Logout stage `cosmos-wallet-source-logout` को `wallet-source-google` और `wallet-source-github` में सबसे पहले (order 0) bind करें**: `deploy/authentik/wallet-sign-in.yaml` का section 5 फिर से import करें, जो stage और दोनों bindings बनाता है और कुछ और नहीं बदलता। इसके बिना, Authentik में पहले से signed in browser अगर ऐसा Google या GitHub account चुनता है जिसे किसी ने link नहीं किया, तो वह account signed in user से link हो जाता है: app को उस user की identity मिलती है, या जब उस user के पास उस source का account पहले से हो तो source का callback 500 देता है।
+- **अपने client वाले apps** (`wallet-source-wa-<app>-<method>`) को यह stage उनके अगले `PUT /v1/wallet-apps/{id}/oauth/{method}` पर मिलता है। कोई route, response, migration या variable नहीं बदलता।
 
 ### Provider के pages पर wallet apps: एक नया read route
 
