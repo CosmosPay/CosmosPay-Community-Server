@@ -176,14 +176,15 @@ describe('ZkPaymentsService', () => {
       expect(prisma.zkPayment.create).not.toHaveBeenCalled();
     });
 
-    it('refuses an amount that leaves the merchant nothing', async () => {
-      const { service } = setup();
-      expect(
-        await codeOf(
-          service.create(devKey, { amount: '0.0000001', recipient: MERCHANT }),
-        ),
-      ).toBe(ApiErrorCode.InvalidAmount);
-    });
+    it.each(['0.0000001', '0', '922337203685.4775808'])(
+      'refuses %s: it leaves the merchant nothing, or no operation can carry it',
+      async (amount) => {
+        const { service } = setup();
+        expect(
+          await codeOf(service.create(devKey, { amount, recipient: MERCHANT })),
+        ).toBe(ApiErrorCode.InvalidAmount);
+      },
+    );
 
     it('refuses the fee account as the recipient', async () => {
       const { service } = setup();

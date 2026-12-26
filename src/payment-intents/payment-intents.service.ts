@@ -28,8 +28,12 @@ import { PrismaService } from '@/prisma/prisma.service';
 import { ConsumerResolverService } from '@/common/services/consumer-resolver.service';
 import { CustomersService } from '@/customers/customers.service';
 import { assetLabel, resolveAsset, type ResolvedAsset } from '@/stellar/asset';
+import {
+  requireStellarAmount,
+  splitStellarMerchantFee,
+} from '@/stellar/stellar-amount';
 import { STELLAR_DECIMALS } from '@/stellar/stellar.constants';
-import { fromStroops, toStroops } from '@/swaps/swap-math';
+import { fromStroops } from '@/swaps/swap-math';
 import { decimalPlaces, parseUnits } from '@/chains/units';
 import { CROSS_CHAIN_NETWORKS } from '@/cross-chain-swaps/cross-chain-networks';
 import type {
@@ -389,6 +393,7 @@ export class PaymentIntentsService {
     const network = this.resolveNetwork(consumer);
     const localConsumer = await this.resolveConsumer(consumer);
     const asset = resolveAsset(dto.assetCode, dto.assetIssuer);
+    const stroops = requireStellarAmount(dto.amount);
     // Mandatory, unlike a swap's: the MEMO_ID is what ties the on-chain payment
     // back to this intent, and half of the create's idempotency key.
     const memo = resolveOrMintMemoId(dto.memo);
@@ -404,7 +409,7 @@ export class PaymentIntentsService {
       msg: dto.msg ?? null,
       callback: dto.callback ?? null,
     };
-    const merchant = this.stellarMerchantFee(dto, asset, dto.amount, [
+    const merchant = this.stellarMerchantFee(dto, asset, stroops, [
       dto.destination,
       dto.source,
     ]);
@@ -501,10 +506,17 @@ export class PaymentIntentsService {
         'A merchant fee needs an amount: an open-amount link has nothing to take it from',
       );
     }
+    // Nothing is built from it here, so an amount no payment can carry would
+    // otherwise be stored as a link nobody can pay.
     const merchant =
       dto.amount === undefined
         ? null
-        : this.stellarMerchantFee(dto, asset, dto.amount, [dto.destination]);
+        : this.stellarMerchantFee(
+            dto,
+            asset,
+            requireStellarAmount(dto.amount),
+            [dto.destination],
+          );
 
     const existing = await this.findByMemo(localConsumer.id, memo);
     if (existing) return this.replayOf(existing, terms, merchant?.terms);
@@ -954,7 +966,7 @@ export class PaymentIntentsService {
   private stellarMerchantFee(
     dto: CreatePayPaymentIntentDto | CreateTxPaymentIntentDto,
     asset: ResolvedAsset,
-    amount: string,
+    stroops: bigint,
     others: string[],
   ): StellarMerchantFee | null {
     const terms = resolveMerchantFee(
@@ -969,8 +981,7 @@ export class PaymentIntentsService {
         "merchantFee.wallet must be another account than the payment's own",
       );
     }
-    const split = splitMerchantFee(toStroops(amount), terms);
-    assertMerchantFeeCovered(split, terms);
+    const split = splitStellarMerchantFee(stroops, terms);
     const record = merchantFeeRecord(
       terms,
       split.fee,

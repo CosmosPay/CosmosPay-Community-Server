@@ -631,6 +631,23 @@ describe('LiquidityPoolsService — commission engine', () => {
       ]);
     });
 
+    it.each(['0', '922337203685.4775808'])(
+      'refuses %s on a deposit and on a withdrawal: no operation can carry it',
+      async (amount) => {
+        for (const call of [
+          service.deposit(consumer, { ...deposit, maxAmountA: amount }),
+          service.withdraw(consumer, {
+            source: SOURCE,
+            poolId: POOL_ID,
+            shares: amount,
+            slippageBps: 0,
+          }),
+        ]) {
+          await expect(call).rejects.toMatchObject({ code: 'invalid_amount' });
+        }
+      },
+    );
+
     it('adds it on top of a deposit the payer pays it on', async () => {
       const op = await service.deposit(consumer, {
         ...deposit,

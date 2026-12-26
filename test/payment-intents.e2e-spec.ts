@@ -394,6 +394,48 @@ describe('Payment intents CRUD (e2e)', () => {
       400,
     ));
 
+  describe('an amount Stellar cannot carry (400 invalid_amount, nothing stored)', () => {
+    const wallet = Keypair.random().publicKey();
+    const ABOVE_INT64 = '922337203685.4775808';
+    // Its own consumer: the builders' rate limit is counted per caller.
+    const gw = gwAs('cosmos_amounts');
+
+    it.each([
+      ['zero', { amount: '0' }],
+      ['zero, written with decimals', { amount: '0.0000000' }],
+      ['more than int64 stroops', { amount: ABOVE_INT64 }],
+      [
+        'an amount and a fee on top that add up to more',
+        {
+          amount: '922337203685',
+          merchantFee: { fixed: '1', wallet, paidBy: 'payer' },
+        },
+      ],
+      [
+        'more than int64 stroops, with a merchant fee',
+        { amount: ABOVE_INT64, merchantFee: { bps: 100, wallet } },
+      ],
+    ])('refuses %s on both builders', async (_what, terms) => {
+      const stored = store.size;
+      for (const [to, body] of [
+        [txRoute, { source, destination, ...terms }],
+        [payRoute, { destination, ...terms }],
+      ] as const) {
+        const res = await gw(request(http()).post(to).send(body)).expect(400);
+        expect(res.body.code).toBe('invalid_amount');
+      }
+      expect(store.size).toBe(stored);
+    });
+
+    it('still builds the largest amount and the smallest', async () => {
+      for (const amount of ['922337203685.4775807', '0.0000001']) {
+        await gw(
+          request(http()).post(txRoute).send({ source, destination, amount }),
+        ).expect(201);
+      }
+    });
+  });
+
   it('lists the consumer payment intents (200)', async () => {
     const res = await gw(request(http()).get(route)).expect(200);
     expect(res.body.total).toBeGreaterThanOrEqual(1);

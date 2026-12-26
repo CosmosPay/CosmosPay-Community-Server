@@ -1,8 +1,5 @@
-import {
-  assertMerchantFeeCovered,
-  type MerchantFeeTerms,
-  splitMerchantFee,
-} from '@/common/merchant-fee/merchant-fee';
+import type { MerchantFeeTerms } from '@/common/merchant-fee/merchant-fee';
+import { splitStellarMerchantFee } from '@/stellar/stellar-amount';
 import { fromStroops, toStroops } from '@/swaps/swap-math';
 import {
   BPS_DENOMINATOR,
@@ -43,10 +40,10 @@ export interface ZkPaymentSplit {
  * merchant nothing is not a payment, and the caller refuses it as
  * `invalid_amount`.
  *
- * @throws ApiError `invalid_amount` when the merchant fee charges nothing or
- *   takes the whole amount (`assertMerchantFeeCovered`).
- * @throws RangeError when `amount` is not a Stellar amount (7 places at most),
- *   which the DTO already guarantees.
+ * @throws ApiError `invalid_amount` when the merchant fee charges nothing,
+ *   takes the whole amount or no longer fits on top (`splitStellarMerchantFee`).
+ * @throws RangeError when `amount` is not a Stellar amount, which the caller
+ *   refuses first (`requireStellarAmount`).
  */
 export function splitZkPayment(
   amount: string,
@@ -55,8 +52,7 @@ export function splitZkPayment(
 ): ZkPaymentSplit | null {
   const requested = toStroops(amount);
   const feeStroops = zkPaymentFee(requested, feeBps);
-  const merchantSplit = splitMerchantFee(requested, merchant);
-  assertMerchantFeeCovered(merchantSplit, merchant);
+  const merchantSplit = splitStellarMerchantFee(requested, merchant);
   const amountStroops = merchantSplit.total;
   const netStroops = merchantSplit.net - feeStroops;
   if (netStroops <= 0n) return null;
