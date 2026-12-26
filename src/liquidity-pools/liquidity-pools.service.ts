@@ -36,6 +36,7 @@ import {
   resolveIdempotencyKey,
   resolveSlippage,
 } from '@/stellar/stellar-operation-policy';
+import { requireStellarAmount } from '@/stellar/stellar-amount';
 import { StellarService } from '@/stellar/stellar.service';
 import { cannotHaveSettled, storedEnvelope } from '@/stellar/stored-envelope';
 import type {
@@ -270,8 +271,14 @@ export class LiquidityPoolsService {
     const funded = reserveA > 0n && reserveB > 0n;
 
     // Fill in the side the caller left out from the pool's current ratio.
-    let amountA = rawAmountA !== undefined ? toStroops(rawAmountA) : 0n;
-    let amountB = rawAmountB !== undefined ? toStroops(rawAmountB) : 0n;
+    // The pair may have been swapped into the pool's order above, so a refusal
+    // cannot name the request's own field.
+    const requested = (amount?: string) =>
+      amount === undefined
+        ? 0n
+        : requireStellarAmount(amount, 'a deposit amount');
+    let amountA = requested(rawAmountA);
+    let amountB = requested(rawAmountB);
     if (funded) {
       if (rawAmountA === undefined && rawAmountB !== undefined) {
         amountA = matchDeposit(amountB, reserveB, reserveA);
@@ -477,13 +484,7 @@ export class LiquidityPoolsService {
       );
     }
     const total = toStroops(pool.total_shares);
-    const shares = toStroops(dto.shares);
-    if (shares <= 0n) {
-      throw ApiError.badRequest(
-        ApiErrorCode.InvalidAmount,
-        'shares must be greater than zero',
-      );
-    }
+    const shares = requireStellarAmount(dto.shares, 'shares');
     if (total <= 0n) {
       throw ApiError.badRequest(
         ApiErrorCode.ValidationFailed,

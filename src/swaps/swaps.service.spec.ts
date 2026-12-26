@@ -1718,4 +1718,14 @@ describe('SwapsService merchant fee', () => {
       }),
     ).rejects.toMatchObject({ code: ApiErrorCode.InvalidAmount });
   });
+
+  it.each(['0', '922337203685.4775808'])(
+    'refuses %s, which no Stellar operation can carry',
+    async (amount) => {
+      const { service } = make();
+      await expect(
+        service.quote(consumer, { ...createDto, amount }),
+      ).rejects.toMatchObject({ code: ApiErrorCode.InvalidAmount });
+    },
+  );
 });
