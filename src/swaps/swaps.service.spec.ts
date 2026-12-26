@@ -1256,7 +1256,7 @@ describe('SwapsService platform commission fail-closed (X-Plan-Swap-Fee-Bps)', (
     const service = make('production');
 
     const err = await service
-      .quote(noPlanRate, quoteDto as any)
+      .quote(noPlanRate, quoteDto)
       .then(() => null)
       .catch((e: unknown) => e as ApiError);
 
@@ -1271,9 +1271,7 @@ describe('SwapsService platform commission fail-closed (X-Plan-Swap-Fee-Bps)', (
     // The dangerous outcome is not an error — it is a successful quote billed
     // at the platform default instead of the organization's plan rate.
     const service = make('production', { feeBps: 999 });
-    await expect(service.quote(noPlanRate, quoteDto as any)).rejects.toThrow(
-      ApiError,
-    );
+    await expect(service.quote(noPlanRate, quoteDto)).rejects.toThrow(ApiError);
   });
 
   it('uses the forwarded plan rate in production (no fallback involved)', async () => {
