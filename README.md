@@ -3013,6 +3013,11 @@ the service under `src/native-plugins/<slug>/`, switched on by the same
 
 ## Upgrading — breaking changes and deploy notes
 
+### Amounts Stellar cannot carry: `400` instead of `500` or `201`
+
+- **`POST /v1/payment-intents/tx` and `/pay` on Stellar refuse `amount: "0"` and anything above `922337203685.4775807` with `400 invalid_amount`**, and so a merchant fee on top (`paidBy: payer`) that takes the total past it. `/tx` used to answer `500`, and `/pay` stored the intent (`201`) as a link nobody could pay. For an open amount, leave `amount` out.
+- **Swaps, liquidity pools and private payments** answer the same `400` above that limit, where they used to answer `500`. No migration, no new variable and no new error code.
+
 ### Wallet source flows sign out first: an Authentik step
 
 - **Bind the User Logout stage `cosmos-wallet-source-logout` first (order 0) in `wallet-source-google` and `wallet-source-github`**: re-import section 5 of `deploy/authentik/wallet-sign-in.yaml`, which creates the stage and both bindings and changes nothing else. Without it, a browser already signed in to Authentik that picks a Google or GitHub account nobody has linked gets that account linked to the signed-in user: the app receives that user's identity, or the source callback answers 500 when the user already has an account of that source.

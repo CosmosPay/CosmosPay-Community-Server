@@ -2028,6 +2028,11 @@ registry 不被信任：`install` 在写入任何内容前验证签名，服务�
 
 ## 升级 — 破坏性变更与部署说明
 
+### Stellar 无法承载的金额：返回 `400`，不再是 `500` 或 `201`
+
+- **Stellar 上的 `POST /v1/payment-intents/tx` 和 `/pay` 以 `400 invalid_amount` 拒绝 `amount: "0"` 以及任何高于 `922337203685.4775807` 的金额**；附加在金额之上的商户费用（`paidBy: payer`）使总额超过该上限时也一样。此前 `/tx` 返回 `500`，而 `/pay` 会把该意图存下来（`201`），成为一个无人能支付的链接。如需开放金额，请省略 `amount`。
+- **兑换、流动性池和私密支付**在超过该上限时返回同样的 `400`，此前返回 `500`。无需迁移，没有新变量，也没有新的错误码。
+
 ### 钱包的 source flow 先退出登录：Authentik 中的一个步骤
 
 - **在 `wallet-source-google` 和 `wallet-source-github` 中把 User Logout stage `cosmos-wallet-source-logout` 绑定在最前面（order 0）**：重新导入 `deploy/authentik/wallet-sign-in.yaml` 的第 5 节，它会创建该 stage 和两个 binding，不改变其他任何内容。没有它时，已登录 Authentik 的浏览器若选择一个尚未被任何人关联的 Google 或 GitHub 账户，该账户会被关联到当前登录的用户：应用收到的是该用户的身份；若该用户已有这个 source 的账户，source 的回调会返回 500。

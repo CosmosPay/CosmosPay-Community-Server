@@ -11,13 +11,11 @@ import { CHAIN_ADDRESS_RULES } from '@/chains/chain-address';
 import { ApiError, ApiErrorCode } from '@/common/errors/api-error';
 import { GatewayConsumer } from '@/common/interfaces/gateway-consumer.interface';
 import {
-  assertMerchantFeeCovered,
   type MerchantFeeRecord,
   type MerchantFeeTerms,
   merchantFeeRecord,
   readMerchantFeeRecord,
   resolveMerchantFee,
-  splitMerchantFee,
 } from '@/common/merchant-fee/merchant-fee';
 import {
   commissionForSource,
@@ -47,6 +45,10 @@ import {
   resolveIdempotencyKey,
   resolveSlippage,
 } from '@/stellar/stellar-operation-policy';
+import {
+  requireStellarAmount,
+  splitStellarMerchantFee,
+} from '@/stellar/stellar-amount';
 import { StellarService } from '@/stellar/stellar.service';
 import { STELLAR_DECIMALS } from '@/stellar/stellar.constants';
 import {
@@ -723,14 +725,13 @@ export class SwapsService {
       dto.slippageBps,
       this.config.get('stellar', { infer: true }).swap,
     );
-    const sendStroops = toStroops(dto.amount);
+    const sendStroops = requireStellarAmount(dto.amount);
     const feeStroops = computeFee(sendStroops, feeBps);
     // The plan commission is a share of `amount` as before. The merchant fee
     // comes out of `amount` too (paid by the recipient) or is sent on top of it
     // (paid by the payer): `net` is what is left of `amount` to route.
     const merchant = this.merchantFeeTerms(dto);
-    const split = splitMerchantFee(sendStroops, merchant);
-    assertMerchantFeeCovered(split, merchant);
+    const split = splitStellarMerchantFee(sendStroops, merchant);
     const swapStroops = split.net - feeStroops;
     if (swapStroops <= 0n) {
       throw ApiError.badRequest(

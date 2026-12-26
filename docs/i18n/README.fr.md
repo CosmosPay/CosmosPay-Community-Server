@@ -3148,6 +3148,11 @@ plugins isolés.
 
 ## Mise à niveau — changements incompatibles et notes de déploiement
 
+### Montants que Stellar ne peut pas porter : `400` au lieu de `500` ou `201`
+
+- **`POST /v1/payment-intents/tx` et `/pay` sur Stellar refusent `amount: "0"` et tout montant supérieur à `922337203685.4775807` avec `400 invalid_amount`**, de même que des frais du marchand ajoutés au montant (`paidBy: payer`) qui portent le total au-delà. Auparavant, `/tx` répondait `500` et `/pay` enregistrait l’intention (`201`) comme un lien que personne ne pouvait payer. Pour un montant libre, omettez `amount`.
+- **Les swaps, les pools de liquidité et les paiements privés** répondent le même `400` au-delà de cette limite, là où ils répondaient `500`. Aucune migration, aucune nouvelle variable et aucun nouveau code d’erreur.
+
 ### Les flows de sources du portefeuille déconnectent d’abord : une étape dans Authentik
 
 - **Liez le stage User Logout `cosmos-wallet-source-logout` en premier (order 0) dans `wallet-source-google` et `wallet-source-github`** : réimportez la section 5 de `deploy/authentik/wallet-sign-in.yaml`, qui crée le stage et les deux bindings et ne change rien d’autre. Sans lui, un navigateur déjà connecté à Authentik qui choisit un compte Google ou GitHub que personne n’a lié voit ce compte lié à l’utilisateur connecté : l’application reçoit l’identité de cet utilisateur, ou le callback de la source répond 500 quand il a déjà un compte de cette source.

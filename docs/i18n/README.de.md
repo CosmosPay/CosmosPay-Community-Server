@@ -3199,6 +3199,11 @@ eingeschaltet werden.
 
 ## Upgrade — Breaking Changes und Deploy-Hinweise
 
+### Beträge, die Stellar nicht tragen kann: `400` statt `500` oder `201`
+
+- **`POST /v1/payment-intents/tx` und `/pay` auf Stellar lehnen `amount: "0"` und alles über `922337203685.4775807` mit `400 invalid_amount` ab**, ebenso eine aufgeschlagene Händlergebühr (`paidBy: payer`), die die Summe darüber hebt. Bisher antwortete `/tx` mit `500`, und `/pay` speicherte die Zahlungsabsicht (`201`) als Link, den niemand bezahlen konnte. Für einen offenen Betrag lassen Sie `amount` weg.
+- **Swaps, Liquiditätspools und private Zahlungen** antworten oberhalb dieser Grenze mit demselben `400`, wo sie bisher mit `500` antworteten. Keine Migration, keine neue Variable und kein neuer Fehlercode.
+
 ### Source-Flows der Wallet melden zuerst ab: ein Schritt in Authentik
 
 - **Binde die User-Logout-Stage `cosmos-wallet-source-logout` zuerst (order 0) in `wallet-source-google` und `wallet-source-github`**: Importiere Abschnitt 5 von `deploy/authentik/wallet-sign-in.yaml` erneut; er legt die Stage und beide Bindings an und ändert sonst nichts. Ohne sie wird in einem bei Authentik angemeldeten Browser ein Google- oder GitHub-Konto, das noch niemand verknüpft hat, mit dem angemeldeten Nutzer verknüpft: Die App erhält dessen Identität, oder der Callback der Source antwortet 500, wenn der Nutzer schon ein Konto dieser Source hat.

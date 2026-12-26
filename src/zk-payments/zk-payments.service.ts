@@ -20,6 +20,7 @@ import { resolveNetwork } from '@/common/stellar-network';
 import type { AppConfig, ZkNetworkConfig } from '@/config/configuration';
 import { PrismaService } from '@/prisma/prisma.service';
 import { resolveIdempotencyKey } from '@/stellar/stellar-operation-policy';
+import { requireStellarAmount } from '@/stellar/stellar-amount';
 import { STELLAR_DECIMALS } from '@/stellar/stellar.constants';
 import { ConfidentialSdk } from '@/zk-payments/confidential-sdk';
 import type { CreateZkPaymentDto } from '@/zk-payments/dto/create-zk-payment.dto';
@@ -140,6 +141,7 @@ export class ZkPaymentsService {
       STELLAR_DECIMALS,
       CHAIN_ADDRESS_RULES.stellar,
     );
+    requireStellarAmount(dto.amount);
     const split = splitZkPayment(dto.amount, ZK_PAYMENT_FEE_BPS, merchant);
     if (!split) {
       throw ApiError.badRequest(

@@ -3018,6 +3018,11 @@ seal होती हैं और कभी लौटाई नहीं जा
 
 ## अपग्रेड — breaking changes और deploy नोट्स
 
+### ऐसी राशियाँ जिन्हें Stellar ले नहीं जा सकता: `500` या `201` की जगह `400`
+
+- **Stellar पर `POST /v1/payment-intents/tx` और `/pay` अब `amount: "0"` और `922337203685.4775807` से ऊपर की हर राशि को `400 invalid_amount` से अस्वीकार करते हैं**, और राशि के ऊपर जोड़ी गई merchant fee (`paidBy: payer`) को भी, अगर उससे कुल राशि इस सीमा से ऊपर चली जाए। पहले `/tx` `500` लौटाता था, और `/pay` उस intent को (`201`) ऐसे link के रूप में store कर लेता था जिसे कोई चुका नहीं सकता था। खुली राशि के लिए `amount` छोड़ दें।
+- **Swaps, liquidity pools और private payments** इस सीमा से ऊपर वही `400` लौटाते हैं, जहाँ पहले `500` लौटाते थे। कोई migration नहीं, कोई नया variable नहीं और कोई नया error code नहीं।
+
 ### Wallet के source flows पहले sign out करते हैं: Authentik में एक कदम
 
 - **User Logout stage `cosmos-wallet-source-logout` को `wallet-source-google` और `wallet-source-github` में सबसे पहले (order 0) bind करें**: `deploy/authentik/wallet-sign-in.yaml` का section 5 फिर से import करें, जो stage और दोनों bindings बनाता है और कुछ और नहीं बदलता। इसके बिना, Authentik में पहले से signed in browser अगर ऐसा Google या GitHub account चुनता है जिसे किसी ने link नहीं किया, तो वह account signed in user से link हो जाता है: app को उस user की identity मिलती है, या जब उस user के पास उस source का account पहले से हो तो source का callback 500 देता है।
