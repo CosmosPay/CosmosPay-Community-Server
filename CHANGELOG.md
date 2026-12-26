@@ -2,6 +2,15 @@
 
 All notable changes to the Cosmos Pay Community Server are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org) by [git-cliff](https://git-cliff.org).
+## [1.24.1] - 2026-12-26
+
+### Bug Fixes
+- Sign out of Authentik before a wallet source sign-in (fd7dc17)
+- Patch axios and mysql2, send Dependabot to dev (aaaf7e8)
+
+### Miscellaneous
+- Bump the minor-and-patch group across 1 directory with 18 updates (ddd1230)
+
 ## [1.24.0] - 2026-12-17
 
 ### Features
