@@ -51,7 +51,7 @@ describe('WebhooksService destination validation', () => {
     const { service, prisma } = build();
 
     const err = await service
-      .create(consumer, { url: 'https://127.0.0.1/hooks' } as any)
+      .create(consumer, { url: 'https://127.0.0.1/hooks' })
       .then(() => null)
       .catch((e: unknown) => e as ApiError);
 
@@ -66,23 +66,23 @@ describe('WebhooksService destination validation', () => {
     const { service } = build();
 
     await expect(
-      service.create(consumer, { url: 'https://10.0.0.1/h' } as any),
+      service.create(consumer, { url: 'https://10.0.0.1/h' }),
     ).rejects.toThrow(/private/i);
 
     await expect(
-      service.create(consumer, { url: 'https://169.254.1.1/h' } as any),
+      service.create(consumer, { url: 'https://169.254.1.1/h' }),
     ).rejects.toThrow(/link-local|cloud-metadata/i);
 
     await expect(
       service.create(consumer, {
         url: 'https://169.254.169.254/latest/meta-data',
-      } as any),
+      }),
     ).rejects.toThrow(/link-local|cloud-metadata/i);
 
     await expect(
       service.create(consumer, {
         url: 'http://integrator.example.com/h',
-      } as any),
+      }),
     ).rejects.toThrow(/https scheme/i);
   });
 
