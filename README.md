@@ -1351,7 +1351,7 @@ and `X-Cosmos-App: {appId}`.
   developer's `clientId` and `clientSecret` and creates, through Authentik's API, a
   source for that app alone with its flow `wallet-source-wa-<app>-<method>`; it finds
   only the users it enrolled itself, never an account that happens to hold the same
-  email. The secret goes to Authentik and is never stored or answered here.
+  email. The secret goes to Authentik and is never stored or answered here. The flow signs the browser out of Authentik first (the stage `cosmos-wallet-source-logout`, shared by every wallet source flow): Authentik links the account a source returns to whoever the browser is signed in as, so without it a person signed in to another Cosmos Pay service would hand the app that identity.
   `GET /v1/wallet-apps/{id}` answers each method's `clientId` and the `redirectUri`
   to register in the provider's console (known before the client is saved), and
   `DELETE /v1/wallet-apps/{id}/oauth/{method}` removes the source. While a client is
@@ -3012,6 +3012,11 @@ the service under `src/native-plugins/<slug>/`, switched on by the same
   are the one native plugin route group that takes no API key.
 
 ## Upgrading — breaking changes and deploy notes
+
+### Wallet source flows sign out first: an Authentik step
+
+- **Bind the User Logout stage `cosmos-wallet-source-logout` first (order 0) in `wallet-source-google` and `wallet-source-github`**: re-import section 5 of `deploy/authentik/wallet-sign-in.yaml`, which creates the stage and both bindings and changes nothing else. Without it, a browser already signed in to Authentik that picks a Google or GitHub account nobody has linked gets that account linked to the signed-in user: the app receives that user's identity, or the source callback answers 500 when the user already has an account of that source.
+- **Apps with their own client** (`wallet-source-wa-<app>-<method>`) get the stage on their next `PUT /v1/wallet-apps/{id}/oauth/{method}`. No route, response, migration or variable changes.
 
 ### Wallet apps on the provider's pages: a new read route
 

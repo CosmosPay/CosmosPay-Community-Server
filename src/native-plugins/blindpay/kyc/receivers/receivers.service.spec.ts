@@ -144,7 +144,7 @@ describe('receiver-state assertTransition', () => {
   it('allows every declared edge in ALLOWED_TRANSITIONS', () => {
     for (const [from, tos] of Object.entries(ALLOWED_TRANSITIONS)) {
       for (const to of tos) {
-        expect(() => assertTransition(from, to as any)).not.toThrow();
+        expect(() => assertTransition(from, to)).not.toThrow();
       }
     }
   });

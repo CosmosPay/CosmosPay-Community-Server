@@ -1403,7 +1403,7 @@ applications). Les pages de l’application appellent les mêmes routes
   d’Authentik, une source pour cette seule application avec son flow
   `wallet-source-wa-<app>-<method>` ; elle ne trouve que les utilisateurs qu’elle a
   inscrits elle-même, jamais un compte qui se trouve avoir le même e-mail. Le secret
-  part chez Authentik et n’est jamais stocké ni renvoyé ici.
+  part chez Authentik et n’est jamais stocké ni renvoyé ici. Le flow déconnecte d’abord le navigateur d’Authentik (le stage `cosmos-wallet-source-logout`, partagé par tous les flows de sources du portefeuille) : Authentik associe le compte qu’une source renvoie à la personne connectée dans le navigateur, donc sans lui une personne connectée à un autre service Cosmos Pay donnerait cette identité à l’application.
   `GET /v1/wallet-apps/{id}` renvoie le `clientId` de chaque méthode et la
   `redirectUri` à enregistrer dans la console du fournisseur (connue avant que le
   client soit enregistré), et `DELETE /v1/wallet-apps/{id}/oauth/{method}` supprime
@@ -3147,6 +3147,11 @@ plugins isolés.
   qui ne prend aucune clé API.
 
 ## Mise à niveau — changements incompatibles et notes de déploiement
+
+### Les flows de sources du portefeuille déconnectent d’abord : une étape dans Authentik
+
+- **Liez le stage User Logout `cosmos-wallet-source-logout` en premier (order 0) dans `wallet-source-google` et `wallet-source-github`** : réimportez la section 5 de `deploy/authentik/wallet-sign-in.yaml`, qui crée le stage et les deux bindings et ne change rien d’autre. Sans lui, un navigateur déjà connecté à Authentik qui choisit un compte Google ou GitHub que personne n’a lié voit ce compte lié à l’utilisateur connecté : l’application reçoit l’identité de cet utilisateur, ou le callback de la source répond 500 quand il a déjà un compte de cette source.
+- **Les applications avec leur propre client** (`wallet-source-wa-<app>-<method>`) reçoivent le stage à leur prochain `PUT /v1/wallet-apps/{id}/oauth/{method}`. Aucune route, réponse, migration ni variable ne change.
 
 ### Applications de portefeuille sur les pages du fournisseur : une nouvelle route de lecture
 

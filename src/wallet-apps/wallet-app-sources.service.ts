@@ -9,6 +9,9 @@ import {
   AUTHENTIK_SOURCE_AUTHENTICATION_FLOW,
   AUTHENTIK_SOURCE_CALLBACK_PATH,
   AUTHENTIK_SOURCE_ENROLLMENT_FLOW,
+  AUTHENTIK_SOURCE_IDENTIFICATION_ORDER,
+  AUTHENTIK_SOURCE_LOGOUT_ORDER,
+  AUTHENTIK_SOURCE_LOGOUT_STAGE,
   WALLET_APP_ID_PREFIX,
   WALLET_APP_OAUTH_METHOD_LABELS,
   WALLET_APP_SOURCE_SLUG_PREFIX,
@@ -57,7 +60,7 @@ interface Page<T> {
  * developer who wants their app's name on the provider's screen (without one, the
  * app uses the deployment's sources).
  *
- * Each client the developer saves becomes four objects, the same the
+ * Each client the developer saves becomes these objects, the same the
  * deployment's own Google and GitHub buttons use
  * (`deploy/authentik/wallet-sign-in.yaml`, section 5):
  *
@@ -69,7 +72,12 @@ interface Page<T> {
  *     Authentik answers by redirecting straight to it;
  *  3. the flow `wallet-source-<slug>` the wallet sign-in opens with its
  *     authorization request as `next`;
- *  4. the binding between the two.
+ *  4. the shared logout stage bound first in that flow, so the sign-in starts
+ *     signed out of Authentik: signed in, Authentik would LINK the account the
+ *     person picks to whoever the browser was signed in as, whatever the
+ *     matching mode, and the app would get that user's identity (or a 500 when
+ *     that user already has an account of the same source);
+ *  5. the identification stage bound after it.
  *
  * The client secret goes to Authentik and nowhere else: this service stores the
  * client id only. Every write is idempotent and repairs what an earlier call left
@@ -256,19 +264,56 @@ export class WalletAppSourcesService {
       });
     }
 
-    // 4. The stage bound to the flow.
+    // 4. Signed out first. Bound before the identification stage, so a save
+    //    that stops half way leaves a flow that signs out and goes nowhere,
+    //    never one that sends a signed-in browser to the source.
+    await this.bindOnce(
+      flow!.pk,
+      await this.logoutStagePk(),
+      AUTHENTIK_SOURCE_LOGOUT_ORDER,
+    );
+
+    // 5. The stage that redirects to the source, after it.
+    await this.bindOnce(
+      flow!.pk,
+      stagePk,
+      AUTHENTIK_SOURCE_IDENTIFICATION_ORDER,
+    );
+    return slug;
+  }
+
+  /** The shared logout stage's primary key, creating the stage when missing. */
+  private async logoutStagePk(): Promise<string> {
+    const found = await this.call<Page<{ pk: string }>>(
+      'GET',
+      `/stages/user_logout/?name=${encodeURIComponent(AUTHENTIK_SOURCE_LOGOUT_STAGE)}`,
+    );
+    const existing = found?.results[0]?.pk;
+    if (existing) return existing;
+    const created = await this.call<{ pk: string }>(
+      'POST',
+      '/stages/user_logout/',
+      { name: AUTHENTIK_SOURCE_LOGOUT_STAGE },
+    );
+    return created!.pk;
+  }
+
+  /** Binds a stage to a flow at an order, unless it is bound there already. */
+  private async bindOnce(
+    flowPk: string,
+    stagePk: string,
+    order: number,
+  ): Promise<void> {
     const bindings = await this.call<Page<{ pk: string }>>(
       'GET',
-      `/flows/bindings/?target=${flow!.pk}&stage=${stagePk}`,
+      `/flows/bindings/?target=${flowPk}&stage=${stagePk}`,
     );
-    if (!bindings?.results.length) {
-      await this.call('POST', '/flows/bindings/', {
-        target: flow!.pk,
-        stage: stagePk,
-        order: 10,
-      });
-    }
-    return slug;
+    if (bindings?.results.length) return;
+    await this.call('POST', '/flows/bindings/', {
+      target: flowPk,
+      stage: stagePk,
+      order,
+    });
   }
 
   /**
@@ -278,7 +323,8 @@ export class WalletAppSourcesService {
    */
   async remove(slug: string): Promise<void> {
     // The flow first: deleting it deletes its bindings, and nothing opens the
-    // source any more even if a later step fails.
+    // source any more even if a later step fails. The logout stage stays: every
+    // wallet source flow shares it.
     await this.call(
       'DELETE',
       `/flows/instances/${AUTHENTIK_SOURCE_FLOW_PREFIX}${slug}/`,

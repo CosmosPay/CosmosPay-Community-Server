@@ -1422,7 +1422,7 @@ Die Seiten der App rufen dieselben Routen `/v1/wallet/auth/*` mit dem gemeinsame
   Authentik eine Source nur für diese App an, mit ihrem Flow
   `wallet-source-wa-<app>-<method>`; sie findet nur die Nutzer, die sie selbst
   registriert hat, nie ein Konto, das zufällig dieselbe E-Mail trägt. Das Secret geht
-  an Authentik und wird hier nie gespeichert oder zurückgegeben.
+  an Authentik und wird hier nie gespeichert oder zurückgegeben. Der Flow meldet den Browser zuerst bei Authentik ab (die Stage `cosmos-wallet-source-logout`, die alle Source-Flows der Wallet teilen): Authentik verknüpft das Konto, das eine Source zurückgibt, mit dem im Browser angemeldeten Nutzer, und ohne sie gäbe eine bei einem anderen Cosmos-Pay-Dienst angemeldete Person der App diese Identität.
   `GET /v1/wallet-apps/{id}` antwortet für jede Methode mit der `clientId` und der
   `redirectUri`, die in der Konsole des Providers einzutragen ist (bekannt, bevor der
   Client gespeichert wird), und `DELETE /v1/wallet-apps/{id}/oauth/{method}` entfernt
@@ -3198,6 +3198,11 @@ eingeschaltet werden.
   einzige Routengruppe eines nativen Plugins, die keinen API-Key verlangt.
 
 ## Upgrade — Breaking Changes und Deploy-Hinweise
+
+### Source-Flows der Wallet melden zuerst ab: ein Schritt in Authentik
+
+- **Binde die User-Logout-Stage `cosmos-wallet-source-logout` zuerst (order 0) in `wallet-source-google` und `wallet-source-github`**: Importiere Abschnitt 5 von `deploy/authentik/wallet-sign-in.yaml` erneut; er legt die Stage und beide Bindings an und ändert sonst nichts. Ohne sie wird in einem bei Authentik angemeldeten Browser ein Google- oder GitHub-Konto, das noch niemand verknüpft hat, mit dem angemeldeten Nutzer verknüpft: Die App erhält dessen Identität, oder der Callback der Source antwortet 500, wenn der Nutzer schon ein Konto dieser Source hat.
+- **Apps mit eigenem Client** (`wallet-source-wa-<app>-<method>`) erhalten die Stage beim nächsten `PUT /v1/wallet-apps/{id}/oauth/{method}`. Keine Route, Antwort, Migration oder Variable ändert sich.
 
 ### Wallet-Apps auf den Seiten des Anbieters: eine neue Leseroute
 

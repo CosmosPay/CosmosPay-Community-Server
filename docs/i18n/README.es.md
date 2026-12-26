@@ -1400,7 +1400,7 @@ API key pública compartida y `X-Cosmos-App: {appId}`.
   Authentik, una source solo para esa app con su flow
   `wallet-source-wa-<app>-<method>`; esa source encuentra solo a los usuarios que
   ella misma inscribió, nunca una cuenta que casualmente tenga el mismo email. El
-  secreto va a Authentik y aquí nunca se guarda ni se responde.
+  secreto va a Authentik y aquí nunca se guarda ni se responde. El flow primero cierra la sesión de Authentik del navegador (el stage `cosmos-wallet-source-logout`, compartido por todos los flows de sources de la wallet): Authentik vincula la cuenta que devuelve una source a quien tenga la sesión abierta en el navegador, así que sin él una persona con sesión en otro servicio de Cosmos Pay le entregaría esa identidad a la app.
   `GET /v1/wallet-apps/{id}` responde el `clientId` de cada método y el
   `redirectUri` que hay que registrar en la consola del proveedor (se conoce antes
   de guardar el cliente), y `DELETE /v1/wallet-apps/{id}/oauth/{method}` borra la
@@ -3134,6 +3134,11 @@ misma lista `PLUGINS_ENABLED` que los plugins aislados.
   del comprador son el único grupo de rutas de un plugin nativo que no lleva API key.
 
 ## Actualización — cambios incompatibles y notas de despliegue
+
+### Los flujos de sources de la wallet cierran la sesión primero: un paso en Authentik
+
+- **Vincula el stage User Logout `cosmos-wallet-source-logout` primero (order 0) en `wallet-source-google` y `wallet-source-github`**: vuelve a importar la sección 5 de `deploy/authentik/wallet-sign-in.yaml`, que crea el stage y los dos bindings y no cambia nada más. Sin él, un navegador con sesión abierta en Authentik que elige una cuenta de Google o GitHub que nadie vinculó termina con esa cuenta vinculada al usuario de la sesión: la app recibe la identidad de ese usuario, o el callback de la source responde 500 cuando ese usuario ya tiene una cuenta de esa source.
+- **Las apps con cliente propio** (`wallet-source-wa-<app>-<method>`) reciben el stage en su próximo `PUT /v1/wallet-apps/{id}/oauth/{method}`. No cambia ninguna ruta, respuesta, migración ni variable.
 
 ### Wallet apps en las páginas del proveedor: una ruta de lectura nueva
 
