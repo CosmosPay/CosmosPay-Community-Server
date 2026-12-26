@@ -70,7 +70,7 @@
     "eventemitter2": "^6.4.9",
     "helmet": "^9.0.0",
     "isolated-vm": "^7.0.3",
-    "nodemailer": "^10.6.5",
+    "nodemailer": "^11.1.0",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "reflect-metadata": "^0.2.2",
