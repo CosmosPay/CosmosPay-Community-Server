@@ -76,7 +76,7 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "stellar-confidential-token-sdk": "github:brozorec/stellar-confidential-token-sdk#aad17069714713bcb36fa376d0f2a87743e8e2a7",
-    "typescript": "^6.0.3"
+    "typescript": "^7.1.2"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
