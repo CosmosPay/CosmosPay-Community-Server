@@ -2,6 +2,14 @@
 
 All notable changes to the Cosmos Pay Community Server are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org) by [git-cliff](https://git-cliff.org).
+## [1.24.2] - 2026-12-26
+
+### Bug Fixes
+- Refuse an amount Stellar cannot carry with a 400 (efcbe50)
+
+### Documentation
+- Record the refused Stellar amounts in the upgrade notes (1f19040)
+
 ## [1.24.1] - 2026-12-26
 
 ### Bug Fixes
