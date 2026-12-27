@@ -2,6 +2,11 @@
 
 All notable changes to the Cosmos Pay Community Server are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org) by [git-cliff](https://git-cliff.org).
+## [1.24.3] - 2026-12-27
+
+### Dependencies
+- Move to Nodemailer 11 and drop the unused ts-loader (8ae777e)
+
 ## [1.24.2] - 2026-12-26
 
 ### Bug Fixes
