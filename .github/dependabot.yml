@@ -29,6 +29,12 @@ updates:
       # `npm run contracts:compile`, when no address built from the old bytecode
       # can still hold money.
       - dependency-name: solc
+      # Three tools here still need the compiler API that TypeScript 7 does not
+      # have: ts-jest (peer `<7`), typescript-eslint (`<6.1`) and @nestjs/cli
+      # (`~6.0`). With 7, `npm ci` stops on the first of them. The code itself
+      # already passes `tsc --noEmit` on 7.1. Drop this rule once all three accept 7.
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
 
   # Keep the GitHub Actions used by the workflows on their latest versions too.
   - package-ecosystem: github-actions

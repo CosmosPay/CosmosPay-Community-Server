@@ -88,6 +88,12 @@ that declare globals rather than exporting anything — have to be named. Packag
 reached through an import (`express`, `pg`, `qrcode`, `supertest`) resolve on their
 own and must not be added.
 
+**TypeScript stays on 6 until the tools accept 7.** The code passes `tsc --noEmit`
+on 7.1, but ts-jest, typescript-eslint and @nestjs/cli need the compiler API that 7
+does not have (the ranges are in `.github/dependabot.yml`). `ts-loader` is not a
+dependency: `nest build` compiles with tsc, not webpack. Only `nest build --webpack`
+would need it back, and with it all of webpack.
+
 Do not add `typeRoots` either. It looks like the natural companion to dropping
 `baseUrl` and it is the opposite: TypeScript already discovers every
 `node_modules/@types` package on its own, and naming one root NARROWS that to the
